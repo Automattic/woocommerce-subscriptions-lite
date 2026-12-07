@@ -52,6 +52,7 @@ use WC_Order_Item;
 use WC_Product;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
+use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
@@ -70,34 +71,6 @@ final class CartPlanHooks {
 	 * line item, so the symbol is greppable end-to-end.
 	 */
 	public const SELLING_PLAN_ID_KEY = '_wcsl_selling_plan_id';
-
-	/**
-	 * Cart item keys that Product Bundles, Composite Products and Mix and Match set on a child of
-	 * a container, on a normal add and while ordering again. Trusted only on add, where the
-	 * container may not be in the cart yet; checkout asks the plugin
-	 * ({@see self::CONTAINER_CHILD_CONDITIONALS}).
-	 */
-	private const CONTAINER_CHILD_KEYS = [
-		'bundled_by',
-		'order_again_bundled_by',
-		'is_order_again_bundled',
-		'composite_parent',
-		'order_again_composite_parent',
-		'is_order_again_composited',
-		'mnm_container',
-		'order_again_mnm_container',
-		'is_order_again_mnm_item',
-	];
-
-	/**
-	 * Functions of the same plugins that tell whether a cart line is a child of a container that
-	 * is in the cart.
-	 */
-	private const CONTAINER_CHILD_CONDITIONALS = [
-		'wc_pb_is_bundled_cart_item',
-		'wc_cp_is_composited_cart_item',
-		'wc_mnm_is_child_cart_item',
-	];
 
 	/**
 	 * Applicability-aware resolver:    /**
@@ -161,8 +134,7 @@ final class CartPlanHooks {
 	public function validate_plan( bool $passed, int $product_id, $quantity = 0, $variation_id = 0, $variations = [], array $cart_item_data = [] ): bool {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		if ( null === $plan_id ) {
-			$is_container_child = [] !== array_intersect_key( $cart_item_data, array_flip( self::CONTAINER_CHILD_KEYS ) );
-			if ( $is_container_child || ! $this->resolver->needs_plan( $product_id ) ) {
+			if ( ContainerProducts::maybe_is_child_cart_item( $cart_item_data ) || ! $this->resolver->needs_plan( $product_id ) ) {
 				return $passed;
 			}
 			/* translators: %s: product name */
@@ -424,7 +396,8 @@ final class CartPlanHooks {
 				'message' => sprintf( $message, $product->get_name() ),
 			];
 		}
-		if ( $this->resolver->needs_plan( $product->get_id() ) && ! self::is_container_child( $cart_item ) ) {
+		// A container decides how its children are sold, so they need no plan.
+		if ( $this->resolver->needs_plan( $product->get_id() ) && ! ContainerProducts::is_child_cart_item( $cart_item ) ) {
 			/* translators: %s: product name */
 			$message = __( '"%s" can only be purchased on a subscription plan. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
 			return [
@@ -434,22 +407,6 @@ final class CartPlanHooks {
 		}
 
 		return null;
-	}
-
-	/**
-	 * Whether a cart line is a child of a container in the cart, as the container's plugin sees
-	 * it. The container decides how its children are sold, so they need no plan.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 */
-	private static function is_container_child( array $cart_item ): bool {
-		foreach ( self::CONTAINER_CHILD_CONDITIONALS as $conditional ) {
-			if ( function_exists( $conditional ) && $conditional( $cart_item ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	/**

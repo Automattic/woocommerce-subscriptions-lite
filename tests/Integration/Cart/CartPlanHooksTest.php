@@ -852,34 +852,21 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', self::error_notices() );
 	}
 
-	/**
-	 * @testWith ["bundled_by"]
-	 *           ["order_again_bundled_by"]
-	 *           ["is_order_again_bundled"]
-	 *           ["composite_parent"]
-	 *           ["order_again_composite_parent"]
-	 *           ["is_order_again_composited"]
-	 *           ["mnm_container"]
-	 *           ["order_again_mnm_container"]
-	 *           ["is_order_again_mnm_item"]
-	 *
-	 * @param string $key Cart item key a container plugin sets on a child.
-	 */
-	public function test_a_container_child_key_passes_the_add_but_not_checkout_without_its_container( string $key ): void {
+	public function test_a_container_child_key_passes_the_add_but_not_checkout_without_its_container(): void {
 		[ $product_id ] = $this->make_product_on_plan( false );
 
-		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $key => 'x' ] ) );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ 'bundled_by' => 'x' ] ) );
 		$this->assertSame( '', self::error_notices() );
 
 		// A checkout link can set any key, with no container plugin behind it.
-		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ $key => 'x' ] );
+		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ 'bundled_by' => 'x' ] );
 		do_action( 'woocommerce_check_cart_items' );
 
 		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
 	}
 
 	public function test_a_child_of_a_container_in_the_cart_needs_no_plan(): void {
-		require_once __DIR__ . '/container-plugin-function.php';
+		require_once dirname( __DIR__ ) . '/Compatibility/container-plugin-function.php';
 		[ $product_id ] = $this->make_product_on_plan( false );
 		$container_key  = (string) WC()->cart->add_to_cart( $this->make_product() );
 		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ 'bundled_by' => $container_key ] );
