@@ -530,9 +530,12 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$_REQUEST = $_POST;
 		// phpcs:enable WordPress.Security.NonceVerification
 
-		// wp_send_json() ends the request through wp_die(); an Error escapes checkout's catch.
-		$stop = static function (): callable {
-			return static function (): void {
+		// wp_send_json() ends the request through wp_die(). WooCommerce can catch the Error thrown here
+		// and answer again, so only the output of the first wp_die() is the response.
+		$response = null;
+		$stop     = static function () use ( &$response ): callable {
+			return static function () use ( &$response ): void {
+				$response = $response ?? (string) ob_get_contents();
 				throw new Error( 'wp_die' );
 			};
 		};
@@ -545,14 +548,14 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		} catch ( Error $e ) {
 			$this->assertSame( 'wp_die', $e->getMessage() );
 		} finally {
-			$output = (string) ob_get_clean();
+			ob_end_clean();
 			remove_filter( 'wp_doing_ajax', '__return_true' );
 			remove_filter( 'wp_die_ajax_handler', $stop );
 			$_POST    = $post_before;
 			$_REQUEST = $request_before;
 		}
 
-		return (array) json_decode( $output, true );
+		return (array) json_decode( (string) $response, true );
 	}
 
 	/**
