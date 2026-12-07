@@ -46,6 +46,26 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Select plan for &ldquo;Coffee Box&rdquo;', $product->add_to_cart_description() );
 		$this->assertSame( $product->get_permalink(), $product->add_to_cart_url() );
 		$this->assertFalse( $product->supports( 'ajax_add_to_cart' ) );
+		$this->assertTrue( $product->has_options(), 'Block buttons and grouped products link to the page.' );
+	}
+
+	public function test_the_product_s_own_page_is_untouched(): void {
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->go_to( $product->get_permalink() );
+
+		$this->assertStringContainsString( 'Add to cart', $product->add_to_cart_description() );
+		$this->assertFalse( $product->has_options(), 'The form starts valid.' );
+	}
+
+	public function test_products_without_a_direct_add_keep_their_button(): void {
+		[ $parent_id ] = $this->make_variable_product();
+		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
+		$unpriced = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$unpriced->set_regular_price( '' );
+		$unpriced->set_price( '' );
+
+		$this->assertNotSame( 'Select plan', wc_get_product( $parent_id )->add_to_cart_text() );
+		$this->assertSame( 'Read more', $unpriced->add_to_cart_text(), 'Not purchasable.' );
 	}
 
 	/**
@@ -63,6 +83,7 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Add to cart', $product->add_to_cart_text() );
 		$this->assertStringContainsString( 'add-to-cart=' . $product->get_id(), $product->add_to_cart_url() );
 		$this->assertTrue( $product->supports( 'ajax_add_to_cart' ) );
+		$this->assertFalse( $product->has_options() );
 	}
 
 	public function test_an_out_of_stock_product_keeps_its_button(): void {

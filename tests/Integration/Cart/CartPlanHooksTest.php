@@ -16,6 +16,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
@@ -777,11 +778,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	private function make_order_of( int $product_id, ?int $plan_id ): WC_Order {
 		$order = wc_create_order( [ 'customer_id' => $this->create_customer() ] );
 		$order->add_product( wc_get_product( $product_id ) );
-		foreach ( $order->get_items() as $item ) {
-			if ( null !== $plan_id ) {
-				$item->update_meta_data( CartPlanHooks::SELLING_PLAN_ID_KEY, (string) $plan_id );
-				$item->save();
-			}
+		if ( null !== $plan_id ) {
+			$this->stamp_plan( $order, Plans::get( $plan_id ) );
 		}
 
 		return $order;
@@ -833,19 +831,11 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertArrayNotHasKey( CartPlanHooks::SELLING_PLAN_ID_KEY, $lines[0] );
 	}
 
-	public function test_ordering_a_renewal_order_again_takes_the_plan_of_the_subscription(): void {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id );
-		$plan_id     = (int) $this->get_contract( $contract_id )->get_selling_plan_id();
-		$product_id  = $this->make_product();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ] ) );
-		$renewal = $this->create_renewal_order( $contract_id, $customer_id );
-		$renewal->add_product( wc_get_product( $product_id ) );
+	public function test_ordering_a_one_time_line_again_is_refused_once_the_product_is_subscription_only(): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
 
-		$lines = $this->order_again( $renewal );
-
-		$this->assertCount( 1, $lines );
-		$this->assertSame( $plan_id, $lines[0][ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		$this->assertSame( [], $this->order_again( $this->make_order_of( $product_id, null ) ) );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
 	}
 
 	public function test_the_cart_check_passes_lines_that_need_no_plan_or_have_one(): void {
@@ -872,21 +862,34 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	 *           ["mnm_container"]
 	 *           ["order_again_mnm_container"]
 	 *           ["is_order_again_mnm_item"]
-	 *           ["subscription_renewal"]
-	 *           ["subscription_initial_payment"]
-	 *           ["subscription_resubscribe"]
 	 *
-	 * @param string $key Cart item key the other plugin sets on the line.
+	 * @param string $key Cart item key a container plugin sets on a child.
 	 */
-	public function test_a_line_whose_terms_are_set_elsewhere_needs_no_plan( string $key ): void {
+	public function test_a_container_child_key_passes_the_add_but_not_checkout_without_its_container( string $key ): void {
 		[ $product_id ] = $this->make_product_on_plan( false );
-		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ $key => 'value' ] );
 
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $key => 'x' ] ) );
+		$this->assertSame( '', self::error_notices() );
+
+		// A checkout link can set any key, with no container plugin behind it.
+		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ $key => 'x' ] );
 		do_action( 'woocommerce_check_cart_items' );
 
-		$this->assertCount( 1, WC()->cart->get_cart() );
-		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $key => 'value' ] ) );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
+	}
+
+	public function test_a_child_of_a_container_in_the_cart_needs_no_plan(): void {
+		require_once __DIR__ . '/container-plugin-function.php';
+		[ $product_id ] = $this->make_product_on_plan( false );
+		$container_key  = (string) WC()->cart->add_to_cart( $this->make_product() );
+		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ 'bundled_by' => $container_key ] );
+
+		do_action( 'woocommerce_check_cart_items' );
 		$this->assertSame( '', self::error_notices() );
+
+		unset( WC()->cart->cart_contents[ $container_key ] );
+		do_action( 'woocommerce_check_cart_items' );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
 	}
 
 	public function test_the_store_api_refuses_a_subscription_only_product_without_a_plan(): void {
@@ -1083,22 +1086,9 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->create_customer() );
 		[ $product_id, $plan_id ] = $this->make_product_on_plan();
 		$this->add_to_cart( $product_id, $plan_id );
-		$address = self::BILLING_ADDRESS + [
-			'company'   => '',
-			'address_2' => '',
-			'state'     => '',
-		];
 
 		$this->fail_next_query( self::plan_read() );
-		$response = $this->dispatch_store_api(
-			'POST',
-			'/checkout',
-			[
-				'billing_address'  => (object) $address,
-				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
-				'payment_method'   => 'cod',
-			]
-		);
+		$response = $this->place_store_api_order( 'cod' );
 
 		$this->assertSame( 409, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', (string) wp_json_encode( $response->get_data() ), 'Refused by the cart item validation.' );
@@ -1193,20 +1183,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) ( $classic['messages'] ?? '' ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) ( $classic['messages'] ?? '' ) );
 
-		$address = self::BILLING_ADDRESS + [
-			'company'   => '',
-			'address_2' => '',
-			'state'     => '',
-		];
-		$block   = $this->dispatch_store_api(
-			'POST',
-			'/checkout',
-			[
-				'billing_address'  => (object) $address,
-				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
-				'payment_method'   => 'cod',
-			]
-		);
+		$block = $this->place_store_api_order( 'cod' );
 		$this->assertSame( 409, $block->get_status(), (string) wp_json_encode( $block->get_data() ) );
 		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', (string) wp_json_encode( $block->get_data() ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) wp_json_encode( $block->get_data() ) );

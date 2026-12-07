@@ -111,6 +111,7 @@ final class Bootstrap {
 		// contract action endpoint the store posts to.
 		CustomerPortal\Endpoints::register();
 		CustomerPortal\Assets::register();
+		CustomerPortal\OrderAgainButton::register();
 		Lifecycle\CustomerActions::register();
 
 		// Privacy: the subscription erasure setting (also read by WooCommerce's settings REST

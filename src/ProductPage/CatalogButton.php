@@ -31,6 +31,7 @@ final class CatalogButton {
 		add_filter( 'woocommerce_product_add_to_cart_text', [ $instance, 'get_text' ], 10, 2 );
 		add_filter( 'woocommerce_product_add_to_cart_description', [ $instance, 'get_description' ], 10, 2 );
 		add_filter( 'woocommerce_product_add_to_cart_url', [ $instance, 'get_url' ], 10, 2 );
+		add_filter( 'woocommerce_product_has_options', [ $instance, 'has_options' ], 10, 2 );
 		add_filter( 'woocommerce_product_supports', [ $instance, 'is_feature_supported' ], 10, 3 );
 	}
 
@@ -73,6 +74,18 @@ final class CatalogButton {
 	}
 
 	/**
+	 * Whether the product has options to choose on its page: block buttons and grouped products
+	 * then link to it.
+	 *
+	 * @param bool       $has_options Whether the product has options.
+	 * @param WC_Product $product     Product.
+	 * @return bool
+	 */
+	public function has_options( $has_options, $product ) {
+		return self::needs_plan_selection( $product ) ? true : $has_options;
+	}
+
+	/**
 	 * Whether the product supports a feature: no AJAX add, so the button is a link.
 	 *
 	 * @param bool       $supported Whether the feature is supported.
@@ -85,7 +98,8 @@ final class CatalogButton {
 	}
 
 	/**
-	 * Whether the shopper must choose a plan on the product page before adding the product.
+	 * Whether the shopper must open the product page to choose a plan before adding the product.
+	 * Not on that page itself, whose form uses the same product data.
 	 *
 	 * @param WC_Product $product Product.
 	 */
@@ -93,6 +107,7 @@ final class CatalogButton {
 		return $product->is_type( 'simple' )
 			&& $product->is_purchasable()
 			&& $product->is_in_stock()
+			&& ! is_single( $product->get_id() )
 			&& ( new ProductPlanResolver() )->needs_plan( $product->get_id() );
 	}
 }
