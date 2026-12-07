@@ -14,8 +14,10 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\UnpaidRenewal;
@@ -49,9 +51,8 @@ final class Cancellation {
 	}
 
 	/**
-	 * Cancel a draft, active, on-hold or pending-cancellation contract now, under its lock, after
-	 * its unpaid renewal order ({@see UnpaidRenewal::cancel()}). Cancelling a cancelled contract
-	 * only cancels an order still left payable, and succeeds.
+	 * Cancel a draft, active, on-hold or pending-cancellation contract now, under its lock.
+	 * Repeating it on a cancelled contract only cancels an order still left payable, and succeeds.
 	 *
 	 * @param int $contract_id Contract id.
 	 * @return ContractView|WP_Error|null The cancelled contract; a lock conflict when another
@@ -79,40 +80,7 @@ final class Cancellation {
 				throw new LifecycleNotAllowedException( 'Only a draft, active, on-hold or pending-cancellation contract can be cancelled.' );
 			}
 
-			// Before the contract, so a cancel that fails part way can be repeated.
-			UnpaidRenewal::cancel( $lock );
-
-			$cancelled_contract = $contract;
-			if ( ContractStatus::CANCELLED !== $status ) {
-				$cancelled_contract = Contracts::update(
-					$contract_id,
-					[
-						'extension_slug'   => Package::EXTENSION_SLUG,
-						'status'           => ContractStatus::CANCELLED,
-						'next_payment_gmt' => null,
-					],
-					$lock
-				);
-				if ( null === $cancelled_contract ) {
-					return null;
-				}
-
-				History::add( $cancelled_contract, History::TYPE_CANCELLED );
-
-				HoldAnchor::clear( $lock );
-			}
-
-			/**
-			 * Fires after a contract is cancelled, also for a repeated cancel. Runs under the
-			 * contract lock: a callback writes the contract with `HeldLocks::get( $id )`, since
-			 * an unlocked write is refused, and passes `$contract->get_extension_slug()` as the
-			 * owner; a non-owner slug throws.
-			 *
-			 * @param ContractView $cancelled_contract The cancelled contract.
-			 */
-			do_action( 'woocommerce_subscriptions_lite_contract_cancelled', $cancelled_contract );
-
-			return $cancelled_contract;
+			return $this->cancel_now( $contract, UnpaidRenewal::find_payable( $contract ), $lock );
 		} finally {
 			if ( $acquired ) {
 				HeldLocks::release( $lock );
@@ -121,11 +89,58 @@ final class Cancellation {
 	}
 
 	/**
+	 * Cancel `$contract` and its payable renewal under the held lock.
+	 *
+	 * @param ContractView   $contract        Contract in a cancellable status, or already cancelled.
+	 * @param CycleView|null $payable_renewal Its renewal whose order can still be paid, if any.
+	 * @param ContractLock   $lock            The held lock on the contract.
+	 * @return ContractView|null The cancelled contract; null when it no longer exists.
+	 */
+	private function cancel_now( ContractView $contract, ?CycleView $payable_renewal, ContractLock $lock ): ?ContractView {
+		// Before the contract: if this throws, the subscription can still be cancelled again.
+		if ( null !== $payable_renewal ) {
+			UnpaidRenewal::cancel( $payable_renewal, $lock );
+		}
+
+		$cancelled_contract = $contract;
+		if ( ContractStatus::CANCELLED !== $contract->get_status() ) {
+			$cancelled_contract = Contracts::update(
+				$contract->get_id(),
+				[
+					'extension_slug'   => Package::EXTENSION_SLUG,
+					'status'           => ContractStatus::CANCELLED,
+					'next_payment_gmt' => null,
+				],
+				$lock
+			);
+			if ( null === $cancelled_contract ) {
+				return null;
+			}
+
+			History::add( $cancelled_contract, History::TYPE_CANCELLED );
+
+			HoldAnchor::clear( $lock );
+		}
+
+		/**
+		 * Fires after a contract is cancelled, also for a repeated cancel. Runs under the
+		 * contract lock: a callback writes the contract with `HeldLocks::get( $id )`, since
+		 * an unlocked write is refused, and passes `$contract->get_extension_slug()` as the
+		 * owner; a non-owner slug throws.
+		 *
+		 * @param ContractView $cancelled_contract The cancelled contract.
+		 */
+		do_action( 'woocommerce_subscriptions_lite_contract_cancelled', $cancelled_contract );
+
+		return $cancelled_contract;
+	}
+
+	/**
 	 * Wind an active or on-hold contract down at the end of the current period, under its
 	 * lock: it moves to pending-cancellation and, when it has no end date yet, ends at its
 	 * next-due moment (the hold anchor for a held contract). Repeating it on a
-	 * pending-cancellation contract writes nothing and still succeeds. With a renewal order that
-	 * can still be paid, no paid period is left to wait for: the contract is cancelled now.
+	 * pending-cancellation contract writes nothing and still succeeds. A contract
+	 * with a renewal order that can still be paid is cancelled now instead.
 	 *
 	 * @param int $contract_id Contract id.
 	 * @return ContractView|WP_Error|null The pending-cancellation or cancelled contract; a lock conflict when another
@@ -153,8 +168,9 @@ final class Cancellation {
 				throw new LifecycleNotAllowedException( 'Only an active or on-hold contract can be cancelled at period end.' );
 			}
 
-			if ( UnpaidRenewal::has_payable_order( $contract_id ) ) {
-				return $this->cancel( $contract_id );
+			$payable_renewal = UnpaidRenewal::find_payable( $contract );
+			if ( null !== $payable_renewal ) {
+				return $this->cancel_now( $contract, $payable_renewal, $lock );
 			}
 
 			$pending_contract = $contract;

@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use Error;
 use RuntimeException;
 use WC_Order;
 
@@ -423,20 +424,20 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	 * @return array{0: int, 1: WC_Order} Contract id, renewal order.
 	 */
 	private function seed_renewal( string $status, string $order_status, string $cycle_status ): array {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id, [ 'status' => $status ] );
+		$contract_id = $this->seed_contract(
+			[
+				'status'           => $status,
+				'next_payment_gmt' => ContractStatus::ACTIVE === $status ? '2099-01-01 00:00:00' : null,
+			]
+		);
 		$order       = $this->create_renewal_order(
 			$contract_id,
-			$customer_id,
+			1,
 			[
 				'status'       => $order_status,
 				'cycle_status' => $cycle_status,
 			]
 		);
-		if ( ContractStatus::ON_HOLD === $status ) {
-			// Held for the renewal payment, not by the customer: no hold anchor.
-			$this->store_hold_anchor( $contract_id, null );
-		}
 
 		return [ $contract_id, $order ];
 	}
@@ -570,29 +571,33 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	public function test_an_order_that_cannot_be_cancelled_is_logged_and_the_contract_is_cancelled(): void {
 		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING );
 		$this->capture_log();
-		$fail = static function (): void {
-			throw new RuntimeException( 'Order storage is down.' );
-		};
-		add_action( 'woocommerce_before_order_object_save', $fail );
+		add_action(
+			'woocommerce_before_order_object_save',
+			static function (): void {
+				throw new RuntimeException( 'Order storage is down.' );
+			}
+		);
 
-		try {
-			( new Cancellation() )->cancel( $contract_id );
-		} finally {
-			remove_action( 'woocommerce_before_order_object_save', $fail );
-		}
+		( new Cancellation() )->cancel( $contract_id );
 
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
 		$this->assertTrue( $this->has_logged( sprintf( 'UnpaidRenewal: renewal order %d could not be cancelled with contract %d', $order->get_id(), $contract_id ) ) );
 	}
 
-	public function test_a_lock_conflict_leaves_the_renewal_order_payable(): void {
-		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING );
-		$this->hold_lock( $contract_id, 'renewal' );
+	public function test_an_error_in_an_order_callback_is_logged_and_the_contract_is_cancelled(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
+		$this->capture_log();
+		add_action(
+			'woocommerce_order_status_cancelled',
+			static function (): void {
+				throw new Error( 'Broken callback.' );
+			}
+		);
 
-		$conflict = ( new Cancellation() )->cancel( $contract_id );
+		( new Cancellation() )->cancel( $contract_id );
 
-		$this->assert_lock_conflict( $conflict, $contract_id, 'renewal' );
-		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
+		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
+		$this->assertTrue( $this->has_logged( sprintf( 'UnpaidRenewal: cancelling renewal order %d with contract %d was cut short: Broken callback.', $order->get_id(), $contract_id ) ) );
 	}
 }
