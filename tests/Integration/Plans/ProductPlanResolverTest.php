@@ -58,6 +58,23 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		);
 	}
 
+	/**
+	 * Create a saved variable product with one variation.
+	 *
+	 * @return array{0: int, 1: int} Parent id, variation id.
+	 */
+	private function make_variable_product(): array {
+		$parent = new WC_Product_Variable();
+		$parent->set_name( 'Coffee subscription box' );
+		$parent_id = (int) $parent->save();
+
+		$variation = new WC_Product_Variation();
+		$variation->set_parent_id( $parent_id );
+		$variation->set_regular_price( '30.00' );
+
+		return [ $parent_id, (int) $variation->save() ];
+	}
+
 	public function test_unknown_product_resolves_to_no_plans(): void {
 		$this->assertSame( [], ( new ProductPlanResolver() )->get_plans_for_product( 999999 ) );
 	}
@@ -134,14 +151,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 	public function test_variation_id_resolves_to_the_parent_applicability(): void {
 		$plan_id = $this->make_plan()->get_id();
 
-		$parent = new WC_Product_Variable();
-		$parent->set_name( 'Coffee subscription box' );
-		$parent_id = (int) $parent->save();
-
-		$variation = new WC_Product_Variation();
-		$variation->set_parent_id( $parent_id );
-		$variation->set_regular_price( '30.00' );
-		$variation_id = (int) $variation->save();
+		[ $parent_id, $variation_id ] = $this->make_variable_product();
 
 		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
@@ -201,7 +211,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertFalse( $resolver->is_plan_applicable_to_product( $applicable, 999999 ), 'No plan applies to an unknown product.' );
 	}
 
-	public function test_needs_plan_is_true_only_for_a_subscription_only_product_with_a_plan(): void {
+	public function test_needs_plan_is_true_only_for_a_subscription_only_product(): void {
 		$product_id = $this->make_product();
 		$plan_id    = $this->make_plan()->get_id();
 		$store      = new ApplicabilityStore();
@@ -220,18 +230,12 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $resolver->needs_plan( $product_id ), 'Subscription-only.' );
 
 		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
-		$this->assertFalse( $resolver->needs_plan( $product_id ), 'No plan is left to choose.' );
+		$this->assertTrue( $resolver->needs_plan( $product_id ), 'Still not sold one-time when no plan is left.' );
 	}
 
 	public function test_needs_plan_reads_the_parent_of_a_variation(): void {
 		$this->make_plan();
-		$parent = new WC_Product_Variable();
-		$parent->set_name( 'Coffee subscription box' );
-		$parent_id = (int) $parent->save();
-		$variation = new WC_Product_Variation();
-		$variation->set_parent_id( $parent_id );
-		$variation->set_regular_price( '30.00' );
-		$variation_id = (int) $variation->save();
+		[ $parent_id, $variation_id ] = $this->make_variable_product();
 		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
 
 		$resolver = new ProductPlanResolver();
@@ -250,6 +254,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 'external', wc_get_product( $product_id )->get_type() );
 		$this->assertFalse( ( new ProductPlanResolver() )->needs_plan( $product_id ) );
+		$this->assertSame( [], ( new ProductPlanResolver() )->get_plans_for_product( $product_id ) );
 	}
 
 	public function test_get_line_plan_resolves_a_billable_lite_plan_in_any_status(): void {

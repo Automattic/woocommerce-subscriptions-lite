@@ -69,19 +69,21 @@ final class ProductPlanResolver {
 
 	/**
 	 * The applicability of a product, read from its parent for a variation; null
-	 * for an unknown product.
+	 * for an unknown product or a product type that cannot carry plans, whose meta
+	 * can remain from an earlier type.
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 */
 	private function get_applicability( int $product_id ): ?ProductApplicability {
 		$product = wc_get_product( $product_id );
-		if ( ! $product instanceof WC_Product ) {
+		if ( $product instanceof WC_Product && $product->get_parent_id() > 0 ) {
+			$product = wc_get_product( $product->get_parent_id() );
+		}
+		if ( ! $product instanceof WC_Product || ! in_array( $product->get_type(), ApplicabilityStore::SUPPORTED_PRODUCT_TYPES, true ) ) {
 			return null;
 		}
 
-		$parent_id = (int) $product->get_parent_id();
-
-		return $this->store->get( $parent_id > 0 ? $parent_id : $product_id );
+		return $this->store->get( $product->get_id() );
 	}
 
 	/**
@@ -122,24 +124,18 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * Whether a product is sold only on a plan: it does not allow one-time purchase and the
-	 * picker has at least one plan to offer. A product left without plans sells one-time.
+	 * Whether a product is sold only on a plan: it sells on plans and does not allow
+	 * one-time purchase. True also when none of its plans is available, so the product
+	 * cannot be bought until the merchant offers a plan or allows one-time purchase.
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 */
 	public function needs_plan( int $product_id ): bool {
 		$applicability = $this->get_applicability( $product_id );
-		if ( null === $applicability || $applicability->allows_one_time() ) {
-			return false;
-		}
 
-		// The meta outlives a change to a product type that has no picker.
-		$supported_types = array_merge( ApplicabilityStore::SUPPORTED_PRODUCT_TYPES, [ 'variation' ] );
-		if ( ! in_array( wc_get_product( $product_id )->get_type(), $supported_types, true ) ) {
-			return false;
-		}
-
-		return [] !== $this->get_plans_for_product( $product_id );
+		return null !== $applicability
+			&& ProductApplicability::MODE_DISABLE !== $applicability->get_mode()
+			&& ! $applicability->allows_one_time();
 	}
 
 	/**
