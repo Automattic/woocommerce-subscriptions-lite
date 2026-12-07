@@ -24,8 +24,10 @@
  *     onto the order line item; `Checkout\ContractCreationHandler`
  *     reads it. Fires for both classic and Blocks checkout.
  *  7. `woocommerce_check_cart_items` / `woocommerce_store_api_validate_cart_item` -
- *     refuse checkout while a line's plan could not be read for its pricing, or
- *     while a subscription-only product has no valid plan.
+ *     refuse checkout while a line's plan could not be read, is no longer
+ *     available, or is missing on a subscription-only product.
+ *  8. `woocommerce_order_again_cart_item_data` - put the plan of the ordered line
+ *     back on the cart item; 1. then refuses it when the plan is no longer offered.
  *
  * A failed plan read fails closed where money is decided: the add is refused,
  * checkout is refused or stopped, and the shopper never sees the database error.
@@ -45,10 +47,15 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use Exception;
 use RuntimeException;
+use WC_Abstract_Order;
 use WC_Cart;
+use WC_Order;
+use WC_Order_Item;
 use WC_Product;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
@@ -67,6 +74,26 @@ final class CartPlanHooks {
 	 * line item, so the symbol is greppable end-to-end.
 	 */
 	public const SELLING_PLAN_ID_KEY = '_wcsl_selling_plan_id';
+
+	/**
+	 * Cart item keys of lines whose terms are set elsewhere, so they need no Lite plan: children
+	 * of a Product Bundles, Composite Products or Mix and Match container, in the cart and while
+	 * ordering again, and carts WooCommerce Subscriptions builds to pay or restart a subscription.
+	 */
+	private const PLAN_EXEMPT_KEYS = [
+		'bundled_by',
+		'order_again_bundled_by',
+		'is_order_again_bundled',
+		'composite_parent',
+		'order_again_composite_parent',
+		'is_order_again_composited',
+		'mnm_container',
+		'order_again_mnm_container',
+		'is_order_again_mnm_item',
+		'subscription_renewal',
+		'subscription_initial_payment',
+		'subscription_resubscribe',
+	];
 
 	/**
 	 * Applicability-aware resolver: the plans that apply to a product. The
@@ -107,13 +134,14 @@ final class CartPlanHooks {
 		add_action( 'woocommerce_checkout_create_order_line_item', [ $instance, 'copy_to_line_item_meta' ], 10, 3 );
 		add_action( 'woocommerce_check_cart_items', [ $instance, 'check_cart_items' ] );
 		add_action( 'woocommerce_store_api_validate_cart_item', [ $instance, 'validate_cart_item' ], 10, 2 );
+		add_filter( 'woocommerce_order_again_cart_item_data', [ $instance, 'restore_plan' ], 10, 3 );
 	}
 
 	/**
 	 * Block the add when the selected plan does not apply to this product, or when a
 	 * subscription-only product comes without a plan. Runs for the product form, AJAX,
 	 * the Store API and "order again"; a direct `WC_Cart::add_to_cart()` skips it, and
-	 * {@see self::get_line_plan_error()} checks its line at checkout.
+	 * {@see self::validate_cart_item()} checks its line at checkout.
 	 *
 	 * The unused arguments are untyped: WooCommerce passes an empty string as the
 	 * variation id when the shopper has not chosen a variation.
@@ -128,10 +156,12 @@ final class CartPlanHooks {
 	public function validate_plan( bool $passed, int $product_id, $quantity = 0, $variation_id = 0, $variations = [], array $cart_item_data = [] ): bool {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		if ( null === $plan_id ) {
-			if ( self::is_container_child( $cart_item_data ) || ! $this->resolver->needs_plan( $product_id ) ) {
+			if ( ! $this->is_plan_missing( $product_id, $cart_item_data ) ) {
 				return $passed;
 			}
-			wc_add_notice( esc_html( self::get_plan_required_message( $product_id ) ), 'error' );
+			/* translators: %s: product name */
+			$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
+			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
 			return false;
 		}
 		try {
@@ -142,10 +172,9 @@ final class CartPlanHooks {
 			return false;
 		}
 		if ( ! $applicable ) {
-			wc_add_notice(
-				__( 'The selected subscription plan is not available for this product.', 'woocommerce-subscriptions-lite' ),
-				'error'
-			);
+			/* translators: %s: product name */
+			$message = __( 'The selected subscription plan is not available for "%s".', 'woocommerce-subscriptions-lite' );
+			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
 			return false;
 		}
 		return $passed;
@@ -160,8 +189,7 @@ final class CartPlanHooks {
 	 * paths and never modifies this accumulator, and it does not fire at all on a
 	 * direct `WC()->cart->add_to_cart()`. So any `_wcsl_selling_plan_id` already in
 	 * this accumulator is dropped first and re-added only when it applies to the
-	 * product. The stored value is one validated here, on every
-	 * add path.
+	 * product.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data accumulator.
 	 * @param int                  $product_id     Parent product id (plans attach to the parent).
@@ -309,93 +337,125 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Refuse classic checkout while a line's plan could not be read for its pricing in this
-	 * request, or while a subscription-only product has no valid plan. Checkout calculates the
-	 * totals before this check; the cart and checkout pages run it before their totals, so
-	 * their render may not show the first notice.
+	 * Put the plan of the ordered line on the cart item when the shopper orders again. A renewal
+	 * order's lines carry no plan, so theirs is the subscription's.
+	 *
+	 * A failed read throws: adding the line without its plan would sell it one-time.
+	 *
+	 * @param array<string, mixed> $cart_item_data Cart item data.
+	 * @param WC_Order_Item        $order_item     Line of the order being ordered again.
+	 * @param WC_Abstract_Order    $order          The order.
+	 * @return array<string, mixed>
+	 * @throws RuntimeException When the subscription cannot be read.
+	 */
+	public function restore_plan( array $cart_item_data, $order_item, $order ): array {
+		$plan_id = (int) $order_item->get_meta( self::SELLING_PLAN_ID_KEY );
+		if ( $plan_id <= 0 && $order instanceof WC_Order && RenewalOrderBuilder::CREATED_VIA === $order->get_created_via() ) {
+			$plan_id = self::get_renewal_plan_id( $order->get_id() );
+		}
+		if ( $plan_id > 0 ) {
+			$cart_item_data[ self::SELLING_PLAN_ID_KEY ] = $plan_id;
+		}
+
+		return $cart_item_data;
+	}
+
+	/**
+	 * The plan id of the Lite subscription a renewal order bills, or 0.
+	 *
+	 * @param int $order_id Renewal order id.
+	 * @throws RuntimeException When the subscription cannot be read.
+	 */
+	private static function get_renewal_plan_id( int $order_id ): int {
+		foreach ( Contracts::find_cycles_by_order( $order_id ) as $cycle ) {
+			$contract = Contracts::get( $cycle->get_contract_id() );
+			if ( null !== $contract && Package::EXTENSION_SLUG === $contract->get_extension_slug() ) {
+				return (int) $contract->get_selling_plan_id();
+			}
+		}
+
+		return 0;
+	}
+
+	/**
+	 * Refuse classic checkout for the lines {@see self::validate_cart_item()} refuses. Checkout
+	 * calculates the totals before this check; the cart and checkout pages run it before their
+	 * totals, so their render may not show a failed pricing read.
 	 */
 	public function check_cart_items(): void {
 		$cart = WC()->cart;
 		if ( ! $cart instanceof WC_Cart ) {
 			return;
 		}
-		foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
-			if ( isset( $this->unpriced_cart_items[ (string) $cart_item_key ] ) ) {
-				wc_add_notice( self::get_checkout_failed_message(), 'error' );
-				return;
-			}
-		}
-		foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
+		foreach ( $cart->get_cart() as $cart_item ) {
 			try {
-				$error = $this->get_line_plan_error( $cart_item );
-			} catch ( RuntimeException $e ) {
-				PlanReadFailureLog::log( (string) $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
-				$error = self::get_checkout_failed_message();
-			}
-			if ( null !== $error ) {
-				wc_add_notice( esc_html( $error ), 'error' );
+				$this->validate_cart_item( $cart_item['data'] ?? null, $cart_item );
+			} catch ( RouteException $e ) {
+				if ( ! wc_has_notice( $e->getMessage(), 'error' ) ) {
+					wc_add_notice( $e->getMessage(), 'error' );
+				}
 			}
 		}
 	}
 
 	/**
-	 * Refuse Store API (block) checkout for a line whose plan could not be read for its pricing
-	 * in this request, or for a subscription-only product without a valid plan.
+	 * Refuse Store API (block) checkout for a line whose plan could not be read in this request
+	 * or is no longer available, and for a subscription-only product without a plan.
 	 *
-	 * @param WC_Product           $product   Product of the cart item (unused).
+	 * @param WC_Product|null      $product   Product of the cart item (unused).
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @throws RouteException When the line cannot be checked out.
 	 */
 	public function validate_cart_item( $product, array $cart_item = [] ): void {
 		$cart_item_key = (string) ( $cart_item['key'] ?? '' );
-		if ( isset( $this->unpriced_cart_items[ $cart_item_key ] ) ) {
+		$product_id    = (int) ( $cart_item['product_id'] ?? 0 );
+		$has_plan      = (int) ( $cart_item[ self::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0;
+		$is_read       = ! isset( $this->unpriced_cart_items[ $cart_item_key ] );
+		$plan          = null;
+		if ( $is_read ) {
+			try {
+				$plan = $this->resolve_line_plan( $cart_item );
+			} catch ( RuntimeException $e ) {
+				PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
+				$is_read = false;
+			}
+		}
+		if ( ! $is_read ) {
 			throw new RouteException( 'woocommerce_subscriptions_lite_plan_read_failed', esc_html( self::get_checkout_failed_message() ), 409 );
 		}
-		try {
-			$error = $this->get_line_plan_error( $cart_item );
-		} catch ( RuntimeException $e ) {
-			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
-			throw new RouteException( 'woocommerce_subscriptions_lite_plan_read_failed', esc_html( self::get_checkout_failed_message() ), 409 );
-		}
-		if ( null !== $error ) {
-			throw new RouteException( 'woocommerce_subscriptions_lite_plan_required', esc_html( $error ), 409 );
-		}
-	}
-
-	/**
-	 * Why a cart line cannot be checked out: its product is subscription-only and the line has no
-	 * valid plan, because the plan is gone or the line never had one. Null for any other line.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private function get_line_plan_error( array $cart_item ): ?string {
-		$product_id = (int) ( $cart_item['product_id'] ?? 0 );
-		if ( self::is_container_child( $cart_item ) || ! $this->resolver->needs_plan( $product_id ) ) {
-			return null;
-		}
-		if ( $this->resolve_line_plan( $cart_item ) instanceof PlanView ) {
-			return null;
-		}
-		if ( empty( $cart_item[ self::SELLING_PLAN_ID_KEY ] ) ) {
-			return self::get_plan_required_message( $product_id );
-		}
-
-		return sprintf(
+		if ( $has_plan && null === $plan ) {
 			/* translators: %s: product name */
-			__( 'The subscription plan you selected for "%s" is no longer available. Please update your cart to continue.', 'woocommerce-subscriptions-lite' ),
-			wc_get_product( $product_id )->get_name()
-		);
+			$message = __( 'The subscription plan you selected for "%s" is no longer available. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
+			throw new RouteException( 'woocommerce_subscriptions_lite_plan_unavailable', esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 409 );
+		}
+		if ( ! $has_plan && $this->is_plan_missing( $product_id, $cart_item ) ) {
+			/* translators: %s: product name */
+			$message = __( '"%s" can only be purchased on a subscription plan. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
+			throw new RouteException( 'woocommerce_subscriptions_lite_plan_required', esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 409 );
+		}
 	}
 
 	/**
-	 * Whether a cart line is a child of a Product Bundles, Composite Products or Mix and Match
-	 * container. The container decides how its children are sold, so they need no plan.
+	 * Whether a line without a plan needs one: its product is subscription-only and its terms are
+	 * not set elsewhere ({@see self::PLAN_EXEMPT_KEYS}).
 	 *
-	 * @param array<string, mixed> $cart_item Cart item row or cart item data.
+	 * @param int                  $product_id Product (or variation) id.
+	 * @param array<string, mixed> $cart_item  Cart item row or cart item data.
 	 */
-	private static function is_container_child( array $cart_item ): bool {
-		return isset( $cart_item['bundled_by'] ) || isset( $cart_item['composite_parent'] ) || isset( $cart_item['mnm_container'] );
+	private function is_plan_missing( int $product_id, array $cart_item ): bool {
+		return [] === array_intersect_key( $cart_item, array_flip( self::PLAN_EXEMPT_KEYS ) )
+			&& $this->resolver->needs_plan( $product_id );
+	}
+
+	/**
+	 * The product name for a customer message.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	private static function get_product_name( int $product_id ): string {
+		$product = wc_get_product( $product_id );
+
+		return $product instanceof WC_Product ? $product->get_name() : '';
 	}
 
 	/**
@@ -426,19 +486,6 @@ final class CartPlanHooks {
 	 */
 	private static function get_add_failed_message(): string {
 		return __( 'The subscription could not be added right now. Please try again.', 'woocommerce-subscriptions-lite' );
-	}
-
-	/**
-	 * The error for a subscription-only product without a plan, on add to cart and at checkout.
-	 *
-	 * @param int $product_id Product (or variation) id.
-	 */
-	private static function get_plan_required_message( int $product_id ): string {
-		return sprintf(
-			/* translators: %s: product name */
-			__( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' ),
-			wc_get_product( $product_id )->get_name()
-		);
 	}
 
 	/**

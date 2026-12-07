@@ -24,8 +24,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product_External;
 use WC_Product_Simple;
-use WC_Product_Variable;
-use WC_Product_Variation;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver
@@ -56,23 +54,6 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 			},
 			$plans
 		);
-	}
-
-	/**
-	 * Create a saved variable product with one variation.
-	 *
-	 * @return array{0: int, 1: int} Parent id, variation id.
-	 */
-	private function make_variable_product(): array {
-		$parent = new WC_Product_Variable();
-		$parent->set_name( 'Coffee subscription box' );
-		$parent_id = (int) $parent->save();
-
-		$variation = new WC_Product_Variation();
-		$variation->set_parent_id( $parent_id );
-		$variation->set_regular_price( '30.00' );
-
-		return [ $parent_id, (int) $variation->save() ];
 	}
 
 	public function test_unknown_product_resolves_to_no_plans(): void {
