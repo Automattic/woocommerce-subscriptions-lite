@@ -3,8 +3,9 @@
  * Cancellation - cancel a subscription now or at the end of the current period.
  *
  * Both modes clear the contract's next-due moment, which is what stops renewals, and its
- * {@see HoldAnchor}. An in-flight charge cycle is left to the renewal path. Both run under
- * the engine's contract lock ({@see HeldLocks}).
+ * {@see HoldAnchor}. Cancelling now also cancels a renewal order that can still be paid; one
+ * whose payment awaits confirmation is left to {@see Settlement}. Both run under the engine's
+ * contract lock ({@see HeldLocks}).
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle
  */
@@ -16,6 +17,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\UnpaidRenewal;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use WP_Error;
 
@@ -46,8 +49,9 @@ final class Cancellation {
 	}
 
 	/**
-	 * Cancel a draft, active, on-hold or pending-cancellation contract now, under its lock.
-	 * Cancelling a cancelled contract writes nothing and still succeeds.
+	 * Cancel a draft, active, on-hold or pending-cancellation contract now, under its lock, after
+	 * its unpaid renewal order ({@see UnpaidRenewal::cancel()}). Cancelling a cancelled contract
+	 * only cancels an order still left payable, and succeeds.
 	 *
 	 * @param int $contract_id Contract id.
 	 * @return ContractView|WP_Error|null The cancelled contract; a lock conflict when another
@@ -74,6 +78,9 @@ final class Cancellation {
 			if ( ContractStatus::CANCELLED !== $status && ! self::can_cancel( $status ) ) {
 				throw new LifecycleNotAllowedException( 'Only a draft, active, on-hold or pending-cancellation contract can be cancelled.' );
 			}
+
+			// Before the contract, so a cancel that fails part way can be repeated.
+			UnpaidRenewal::cancel( $lock );
 
 			$cancelled_contract = $contract;
 			if ( ContractStatus::CANCELLED !== $status ) {
@@ -117,10 +124,11 @@ final class Cancellation {
 	 * Wind an active or on-hold contract down at the end of the current period, under its
 	 * lock: it moves to pending-cancellation and, when it has no end date yet, ends at its
 	 * next-due moment (the hold anchor for a held contract). Repeating it on a
-	 * pending-cancellation contract writes nothing and still succeeds.
+	 * pending-cancellation contract writes nothing and still succeeds. With a renewal order that
+	 * can still be paid, no paid period is left to wait for: the contract is cancelled now.
 	 *
 	 * @param int $contract_id Contract id.
-	 * @return ContractView|WP_Error|null The pending-cancellation contract; a lock conflict when another
+	 * @return ContractView|WP_Error|null The pending-cancellation or cancelled contract; a lock conflict when another
 	 *                                    operation holds the lock; null when it does not exist or is not Lite's.
 	 * @throws LifecycleNotAllowedException If the contract is not active, on hold or pending cancellation.
 	 */
@@ -143,6 +151,10 @@ final class Cancellation {
 			$status = $contract->get_status();
 			if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD, ContractStatus::PENDING_CANCELLATION ], true ) ) {
 				throw new LifecycleNotAllowedException( 'Only an active or on-hold contract can be cancelled at period end.' );
+			}
+
+			if ( UnpaidRenewal::has_payable_order( $contract_id ) ) {
+				return $this->cancel( $contract_id );
 			}
 
 			$pending_contract = $contract;

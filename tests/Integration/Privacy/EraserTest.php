@@ -274,6 +274,24 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ History::TYPE_PERSONAL_DATA_REMOVED ], $this->get_history_types( $contract_id ), 'The cancellation entry goes with the rest of the history.' );
 	}
 
+	public function test_erasing_a_running_subscription_cancels_its_unpaid_renewal_order(): void {
+		$this->set_erasure( true );
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+		$order       = $this->create_renewal_order(
+			$contract_id,
+			$this->customer_id,
+			[
+				'status'       => 'failed',
+				'cycle_status' => 'failed',
+			]
+		);
+
+		$this->erase();
+
+		$this->assertSame( 'cancelled', wc_get_order( $order->get_id() )->get_status() );
+		$this->assert_erased( $contract_id );
+	}
+
 	public function test_an_ended_subscriptions_history_is_replaced_by_one_entry_crediting_the_store_manager(): void {
 		$this->set_erasure( true );
 		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );

@@ -572,6 +572,10 @@ final class Settlement {
 				$this->settle_paid( $renewal_order, $contract, $cycle, $utc_now, $lock );
 			} elseif ( $renewal_order->has_status( OrderStatus::FAILED ) ) {
 				$this->settle_failed( $renewal_order, $contract, $cycle, $utc_now, $lock );
+				if ( ContractStatus::CANCELLED === $contract->get_status() ) {
+					// Refused after the subscription was cancelled: a failed order could be paid again.
+					UnpaidRenewal::cancel( $lock );
+				}
 			} elseif ( $renewal_order->has_status( OrderStatus::ON_HOLD ) ) {
 				$this->settle_in_progress( $contract, $cycle, $lock );
 			} elseif ( self::is_dead( $renewal_order ) ) {

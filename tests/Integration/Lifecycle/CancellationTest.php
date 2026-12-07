@@ -1,7 +1,8 @@
 <?php
 /**
  * Integration tests for Cancellation: cancel now (-> cancelled, next-due moment and hold
- * anchor cleared) and cancel at period end (-> pending-cancellation, end date stamped).
+ * anchor cleared, unpaid renewal order cancelled) and cancel at period end
+ * (-> pending-cancellation, end date stamped).
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -10,17 +11,21 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Lifecycle;
 
+use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use RuntimeException;
+use WC_Order;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation
@@ -332,9 +337,9 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * In-flight charge cycles belong to the renewal path: cancel leaves a pending cycle as is.
+	 * A pending cycle with no order has nothing to pay: cancel leaves it as is.
 	 */
-	public function test_cancel_leaves_a_pending_cycle_untouched(): void {
+	public function test_cancel_leaves_a_pending_cycle_without_an_order_untouched(): void {
 		$contract_id = $this->seed_contract();
 		$this->add_cycle_with_lock(
 			$contract_id,
@@ -407,5 +412,187 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( ContractView::class, $cancelled );
 		$this->assertSame( $status, $cancelled->get_status() );
 		$this->assert_lock_released( $contract_id );
+	}
+
+	/**
+	 * A contract with a renewal order in `$order_status`, billing a `$cycle_status` cycle.
+	 *
+	 * @param string $status       Contract status.
+	 * @param string $order_status Renewal order status.
+	 * @param string $cycle_status Cycle status.
+	 * @return array{0: int, 1: WC_Order} Contract id, renewal order.
+	 */
+	private function seed_renewal( string $status, string $order_status, string $cycle_status ): array {
+		$customer_id = $this->create_customer();
+		$contract_id = $this->create_contract( $customer_id, [ 'status' => $status ] );
+		$order       = $this->create_renewal_order(
+			$contract_id,
+			$customer_id,
+			[
+				'status'       => $order_status,
+				'cycle_status' => $cycle_status,
+			]
+		);
+		if ( ContractStatus::ON_HOLD === $status ) {
+			// Held for the renewal payment, not by the customer: no hold anchor.
+			$this->store_hold_anchor( $contract_id, null );
+		}
+
+		return [ $contract_id, $order ];
+	}
+
+	/**
+	 * Assert the contract, its newest cycle and the renewal order are cancelled and the order
+	 * cannot be paid.
+	 *
+	 * @param int $contract_id Contract id.
+	 * @param int $order_id    Renewal order id.
+	 */
+	private function assert_cancelled_with_order( int $contract_id, int $order_id ): void {
+		$order = wc_get_order( $order_id );
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( CycleStatus::CANCELLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( OrderStatus::CANCELLED, $order->get_status() );
+		$this->assertFalse( $order->needs_payment() );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	/**
+	 * Renewal orders the customer can still pay: cancel method, contract, order and cycle status.
+	 *
+	 * @return array<string, array{0: string, 1: string, 2: string, 3: string}>
+	 */
+	public function provide_payable_renewals(): array {
+		return [
+			'cancel, pending order'              => [ 'cancel', ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'cancel, failed order'               => [ 'cancel', ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED ],
+			'cancel, interrupted renewal'        => [ 'cancel', ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'cancel, winding down'               => [ 'cancel', ContractStatus::PENDING_CANCELLATION, OrderStatus::FAILED, CycleStatus::FAILED ],
+			'at period end, pending order'       => [ 'cancel_at_period_end', ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'at period end, failed order'        => [ 'cancel_at_period_end', ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED ],
+			'at period end, interrupted renewal' => [ 'cancel_at_period_end', ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING ],
+		];
+	}
+
+	/**
+	 * @dataProvider provide_payable_renewals
+	 *
+	 * @param string $method       Cancellation method under test.
+	 * @param string $status       Contract status.
+	 * @param string $order_status Renewal order status.
+	 * @param string $cycle_status Cycle status.
+	 */
+	public function test_a_payable_renewal_order_is_cancelled_with_the_contract( string $method, string $status, string $order_status, string $cycle_status ): void {
+		[ $contract_id, $order ] = $this->seed_renewal( $status, $order_status, $cycle_status );
+		$history_before          = $this->get_history_types( $contract_id );
+		$cancelled               = $this->capture_action( 'woocommerce_subscriptions_lite_contract_cancelled' );
+		$wound_down              = $this->capture_action( 'woocommerce_subscriptions_lite_contract_pending_cancellation' );
+
+		$result = ( new Cancellation() )->$method( $contract_id );
+
+		$this->assertInstanceOf( ContractView::class, $result );
+		$this->assertSame( ContractStatus::CANCELLED, $result->get_status() );
+		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
+		$this->assertCount( 1, $cancelled );
+		$this->assertCount( 0, $wound_down );
+		$this->assertSame( array_merge( $history_before, [ History::TYPE_CANCELLED ] ), $this->get_history_types( $contract_id ), 'No hold or failure is recorded.' );
+		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), sprintf( 'Order cancelled because subscription #%d was cancelled.', $contract_id ) ) );
+	}
+
+	public function test_cancel_leaves_an_order_awaiting_confirmation_to_resolve_as_paid(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::ON_HOLD, CycleStatus::PROCESSING );
+
+		( new Cancellation() )->cancel( $contract_id );
+
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( OrderStatus::ON_HOLD, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertSame( CycleStatus::PROCESSING, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+
+		wc_get_order( $order->get_id() )->payment_complete();
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertTrue( wc_get_order( $order->get_id() )->is_paid() );
+		$this->assertSame( CycleStatus::BILLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( ContractStatus::CANCELLED, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+	}
+
+	public function test_an_order_refused_after_the_cancel_is_cancelled_then(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::ON_HOLD, CycleStatus::PROCESSING );
+		( new Cancellation() )->cancel( $contract_id );
+
+		wc_get_order( $order->get_id() )->update_status( OrderStatus::FAILED );
+
+		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
+		$types = $this->get_history_types( $contract_id );
+		$this->assertContains( History::TYPE_RENEWAL_FAILED, $types );
+		$this->assertNotContains( History::TYPE_HELD, $types );
+	}
+
+	public function test_cancel_at_period_end_leaves_an_order_awaiting_confirmation(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::ON_HOLD, CycleStatus::PROCESSING );
+
+		( new Cancellation() )->cancel_at_period_end( $contract_id );
+
+		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( OrderStatus::ON_HOLD, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertSame( CycleStatus::PROCESSING, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+	}
+
+	public function test_cancel_leaves_a_paid_renewal_order(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::COMPLETED, CycleStatus::BILLED );
+
+		( new Cancellation() )->cancel( $contract_id );
+
+		$this->assertSame( OrderStatus::COMPLETED, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertSame( CycleStatus::BILLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+	}
+
+	public function test_a_payment_arriving_for_the_cancelled_order_is_flagged_for_a_refund(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING );
+		( new Cancellation() )->cancel( $contract_id );
+
+		wc_get_order( $order->get_id() )->payment_complete();
+
+		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), 'Refund this payment' ) );
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( CycleStatus::CANCELLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+	}
+
+	public function test_a_repeated_cancel_cancels_an_order_left_payable(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::CANCELLED, OrderStatus::PENDING, CycleStatus::CANCELLED );
+
+		( new Cancellation() )->cancel( $contract_id );
+
+		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
+	}
+
+	public function test_an_order_that_cannot_be_cancelled_is_logged_and_the_contract_is_cancelled(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING );
+		$this->capture_log();
+		$fail = static function (): void {
+			throw new RuntimeException( 'Order storage is down.' );
+		};
+		add_action( 'woocommerce_before_order_object_save', $fail );
+
+		try {
+			( new Cancellation() )->cancel( $contract_id );
+		} finally {
+			remove_action( 'woocommerce_before_order_object_save', $fail );
+		}
+
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertTrue( $this->has_logged( sprintf( 'UnpaidRenewal: renewal order %d could not be cancelled with contract %d', $order->get_id(), $contract_id ) ) );
+	}
+
+	public function test_a_lock_conflict_leaves_the_renewal_order_payable(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ON_HOLD, OrderStatus::PENDING, CycleStatus::PENDING );
+		$this->hold_lock( $contract_id, 'renewal' );
+
+		$conflict = ( new Cancellation() )->cancel( $contract_id );
+
+		$this->assert_lock_conflict( $conflict, $contract_id, 'renewal' );
+		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
 	}
 }
