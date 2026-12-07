@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use WC_Product_External;
 use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
@@ -198,6 +199,57 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $resolver->is_plan_applicable_to_product( $applicable, $product_id ) );
 		$this->assertFalse( $resolver->is_plan_applicable_to_product( $other, $product_id ), 'A plan not attached to the product does not apply.' );
 		$this->assertFalse( $resolver->is_plan_applicable_to_product( $applicable, 999999 ), 'No plan applies to an unknown product.' );
+	}
+
+	public function test_needs_plan_is_true_only_for_a_subscription_only_product_with_a_plan(): void {
+		$product_id = $this->make_product();
+		$plan_id    = $this->make_plan()->get_id();
+		$store      = new ApplicabilityStore();
+		$resolver   = new ProductPlanResolver();
+
+		$this->assertFalse( $resolver->needs_plan( $product_id ), 'No applicability stored.' );
+		$this->assertFalse( $resolver->needs_plan( 999999 ), 'Unknown product.' );
+
+		$store->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], true ) );
+		$this->assertFalse( $resolver->needs_plan( $product_id ), 'Sold both ways.' );
+
+		$store->set( $product_id, new ProductApplicability( ProductApplicability::MODE_DISABLE, [], false ) );
+		$this->assertFalse( $resolver->needs_plan( $product_id ), 'Plans are disabled for the product.' );
+
+		$store->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+		$this->assertTrue( $resolver->needs_plan( $product_id ), 'Subscription-only.' );
+
+		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
+		$this->assertFalse( $resolver->needs_plan( $product_id ), 'No plan is left to choose.' );
+	}
+
+	public function test_needs_plan_reads_the_parent_of_a_variation(): void {
+		$this->make_plan();
+		$parent = new WC_Product_Variable();
+		$parent->set_name( 'Coffee subscription box' );
+		$parent_id = (int) $parent->save();
+		$variation = new WC_Product_Variation();
+		$variation->set_parent_id( $parent_id );
+		$variation->set_regular_price( '30.00' );
+		$variation_id = (int) $variation->save();
+		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
+
+		$resolver = new ProductPlanResolver();
+
+		$this->assertTrue( $resolver->needs_plan( $parent_id ) );
+		$this->assertTrue( $resolver->needs_plan( $variation_id ) );
+	}
+
+	public function test_needs_plan_is_false_for_a_product_type_without_a_plan_picker(): void {
+		$this->make_plan();
+		$product_id = $this->make_product();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
+
+		// The applicability meta stays when the merchant changes the product type.
+		( new WC_Product_External( $product_id ) )->save();
+
+		$this->assertSame( 'external', wc_get_product( $product_id )->get_type() );
+		$this->assertFalse( ( new ProductPlanResolver() )->needs_plan( $product_id ) );
 	}
 
 	public function test_get_line_plan_resolves_a_billable_lite_plan_in_any_status(): void {

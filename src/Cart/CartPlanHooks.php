@@ -6,12 +6,14 @@
  * cart and into the order's line-item meta:
  *
  *  1. `woocommerce_add_to_cart_validation` - reject the add when the posted plan
- *     id does not apply to the product (URL-tamper defense). Applicability is
+ *     id does not apply to the product (URL-tamper defense), or when a
+ *     subscription-only product comes without a plan. Applicability is
  *     Lite-owned, so the engine is not a backstop; the resolver is the gate.
  *  2. `woocommerce_add_cart_item_data` - attach the validated plan id to the
  *     cart item (a plain int; part of the cart_id hash, so the same product on
  *     two plans is two rows, and it survives session restore with no hydration
- *     filter).
+ *     filter). Refuses a subscription-only product without a plan on the adds
+ *     that skip the validation filter.
  *  3. `woocommerce_before_calculate_totals` - price the line at the plan's
  *     cycle-1 recurring amount so cart, checkout, and the order total reflect
  *     what the picker promised.
@@ -108,14 +110,14 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Block the add when the selected plan id does not apply to this product.
-	 * One-time purchases (no plan selected) always pass.
+	 * Block the add when the selected plan id does not apply to this product, or
+	 * when no plan is selected for a subscription-only product.
 	 *
 	 * `woocommerce_add_to_cart_validation` fires from the front-end form,
-	 * `WC_AJAX::add_to_cart`, the Store API `CartController`, and session
-	 * restore - every external entry point. The classic/AJAX paths carry the
-	 * selection in `$_POST`; the Store API carries it in the `$cart_item_data`
-	 * body, so both are checked. Direct programmatic `WC()->cart->add_to_cart()`
+	 * `WC_AJAX::add_to_cart`, the Store API `CartController`, and "order again".
+	 * The product form, classic or block, posts the selection in `$_POST`. The
+	 * Store API add-item route and "order again" carry a plan only when an
+	 * extension fills `$cart_item_data`. A direct `WC()->cart->add_to_cart()`
 	 * does not fire this filter, which is why {@see self::add_cart_item_data()}
 	 * re-checks. Trailing filter args are unused but keep the last (used)
 	 * `$cart_item_data` in position.
@@ -125,18 +127,20 @@ final class CartPlanHooks {
 	 * @param int                  $quantity       Add-to-cart quantity (unused).
 	 * @param int                  $variation_id   Variation id (unused).
 	 * @param array<mixed>         $variations     Variation attributes (unused).
-	 * @param array<string, mixed> $cart_item_data Store API cart item data body.
+	 * @param array<string, mixed> $cart_item_data Store API or "order again" cart item data.
 	 */
 	public function validate_plan( bool $passed, int $product_id, int $quantity = 0, int $variation_id = 0, array $variations = [], array $cart_item_data = [] ): bool {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
-		if ( null === $plan_id ) {
-			return $passed;
-		}
 		try {
-			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
+			$needs_plan = null === $plan_id && $this->resolver->needs_plan( $product_id );
+			$applicable = null === $plan_id || $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
 		} catch ( RuntimeException $e ) {
 			self::log_read_failure( sprintf( 'failed to read the plans of product %d on add to cart', $product_id ), $e );
 			wc_add_notice( self::get_add_failed_message(), 'error' );
+			return false;
+		}
+		if ( $needs_plan ) {
+			wc_add_notice( self::get_plan_required_message( $product_id ), 'error' );
 			return false;
 		}
 		if ( ! $applicable ) {
@@ -156,29 +160,32 @@ final class CartPlanHooks {
 	 *
 	 * `validate_plan()` only rejects (with a notice) on the customer-facing add
 	 * paths and never modifies this accumulator, and it does not fire at all on a
-	 * direct `WC()->cart->add_to_cart()`. So any client-supplied
-	 * `_wcsl_selling_plan_id` - which the Store API seeds into this accumulator from
-	 * the request body verbatim - is dropped first and re-added only when it
-	 * applies to the product. The stored value is one validated here, on every
-	 * add path.
+	 * direct `WC()->cart->add_to_cart()`. So any `_wcsl_selling_plan_id` already in
+	 * this accumulator is dropped first and re-added only when it applies to the
+	 * product. The stored value is one validated here, on every add path, and a
+	 * subscription-only product is never added without one.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data accumulator.
 	 * @param int                  $product_id     Parent product id (plans attach to the parent).
 	 * @return array<string, mixed>
-	 * @throws Exception When the plans cannot be read: `WC_Cart::add_to_cart()` shows the message
-	 *                   and adds nothing, rather than adding the product as a one-time purchase.
+	 * @throws RouteException When a subscription-only product has no applicable plan: the Store API
+	 *                        runs this before the validation filter and returns the error, and
+	 *                        `WC_Cart::add_to_cart()` shows the message and adds nothing.
+	 * @throws Exception      When the plans cannot be read: nothing is added, rather than adding the
+	 *                        product as a one-time purchase.
 	 */
 	public function add_cart_item_data( array $cart_item_data, int $product_id ): array {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		unset( $cart_item_data[ self::SELLING_PLAN_ID_KEY ] );
-		if ( null === $plan_id ) {
-			return $cart_item_data;
-		}
 		try {
-			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
+			$applicable = null !== $plan_id && $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
+			$needs_plan = ! $applicable && $this->resolver->needs_plan( $product_id );
 		} catch ( RuntimeException $e ) {
 			self::log_read_failure( sprintf( 'failed to read the plans of product %d on add to cart', $product_id ), $e );
 			throw new Exception( esc_html( self::get_add_failed_message() ) );
+		}
+		if ( $needs_plan ) {
+			throw new RouteException( 'woocommerce_subscriptions_lite_plan_required', esc_html( self::get_plan_required_message( $product_id ) ), 400 );
 		}
 		if ( $applicable ) {
 			$cart_item_data[ self::SELLING_PLAN_ID_KEY ] = $plan_id;
@@ -371,6 +378,19 @@ final class CartPlanHooks {
 	}
 
 	/**
+	 * The error for a subscription-only product added without a plan.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	private static function get_plan_required_message( int $product_id ): string {
+		return sprintf(
+			/* translators: %s: product name */
+			__( '&quot;%s&quot; is only available on a subscription. Please choose a plan on the product page.', 'woocommerce-subscriptions-lite' ),
+			esc_html( wc_get_product( $product_id )->get_name() )
+		);
+	}
+
+	/**
 	 * The error for a checkout refused because a line's plan could not be read.
 	 */
 	private static function get_checkout_failed_message(): string {
@@ -413,12 +433,12 @@ final class CartPlanHooks {
 
 	/**
 	 * The selected plan id for this add-to-cart, from `$_POST` (classic + AJAX)
-	 * or, failing that, the Store API `cart_item_data` body. Null when neither
+	 * or, failing that, the cart item data an extension filled. Null when neither
 	 * carries a positive id. Whichever source it comes from, the value is only
 	 * ever trusted after `ProductPlanResolver::is_plan_applicable_to_product()` - this
 	 * method just reads and sanitizes the candidate.
 	 *
-	 * @param array<string, mixed> $cart_item_data Store API cart item data body.
+	 * @param array<string, mixed> $cart_item_data Cart item data.
 	 */
 	private function get_candidate_plan_id_for_cart_item( array $cart_item_data ): ?int {
 		$posted = self::get_posted_plan_id();

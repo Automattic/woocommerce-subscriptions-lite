@@ -27,7 +27,10 @@ use Error;
 use Exception;
 use WC_Order;
 use WC_Order_Item_Product;
+use WC_Product_Attribute;
 use WC_Product_Simple;
+use WC_Product_Variable;
+use WC_Product_Variation;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks
@@ -156,7 +159,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 	public function test_validation_rejects_a_plan_that_does_not_apply(): void {
 		// The customer-facing add-to-cart paths (form handler, AJAX, Store API,
-		// session restore) run this filter; `WC_Cart::add_to_cart()` itself does
+		// order again) run this filter; `WC_Cart::add_to_cart()` itself does
 		// not, so validation is exercised through the filter as those paths do.
 		$product_id  = $this->make_product();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
@@ -208,8 +211,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_validation_rejects_a_store_api_injected_plan(): void {
-		// The Store API add-item endpoint carries the selection in the
-		// cart_item_data body (NOT $_POST); validation must read it there too.
+		// An extension can fill cart_item_data for the Store API or an order-again
+		// item (NOT $_POST); validation must read the plan there too.
 		$product_id  = $this->make_product();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		$other_id    = (int) $this->make_plan( 'week' )->get_id();
@@ -569,6 +572,162 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
 		return [ $product_id, $plan_id ];
+	}
+
+	/**
+	 * A product sold only on a plan, and the plan id.
+	 *
+	 * @return array{0: int, 1: int} Product id, plan id.
+	 */
+	private function make_subscription_only_product(): array {
+		$product_id = $this->make_product( '20.00' );
+		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+
+		return [ $product_id, $plan_id ];
+	}
+
+	/**
+	 * A variable product sold only on a plan, with one variation.
+	 *
+	 * @return array{0: int, 1: int, 2: int} Parent id, variation id, plan id.
+	 */
+	private function make_subscription_only_variable_product(): array {
+		$attribute = new WC_Product_Attribute();
+		$attribute->set_name( 'Size' );
+		$attribute->set_options( [ 'Small' ] );
+		$attribute->set_visible( true );
+		$attribute->set_variation( true );
+		$parent = new WC_Product_Variable();
+		$parent->set_name( 'Snack crate' );
+		$parent->set_attributes( [ $attribute ] );
+		$parent_id = (int) $parent->save();
+
+		$variation = new WC_Product_Variation();
+		$variation->set_parent_id( $parent_id );
+		$variation->set_attributes( [ 'size' => 'Small' ] );
+		$variation->set_regular_price( '30.00' );
+		$variation_id = (int) $variation->save();
+
+		$plan_id = (int) $this->make_plan()->get_id();
+		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+
+		return [ $parent_id, $variation_id, $plan_id ];
+	}
+
+	public function test_validation_refuses_a_subscription_only_product_without_a_plan(): void {
+		[ $product_id ] = $this->make_subscription_only_product();
+
+		$passed = apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 );
+
+		$this->assertFalse( $passed );
+		$this->assertSame( '&quot;Coffee beans&quot; is only available on a subscription. Please choose a plan on the product page.', self::error_notices() );
+	}
+
+	public function test_validation_refuses_a_variation_of_a_subscription_only_product_without_a_plan(): void {
+		[ $parent_id, $variation_id ] = $this->make_subscription_only_variable_product();
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $parent_id, 1, $variation_id, [ 'attribute_size' => 'Small' ] ), 'The product form.' );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $variation_id, 1 ), 'AJAX add to cart passes the variation as the product.' );
+	}
+
+	public function test_a_subscription_only_product_is_added_with_its_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_subscription_only_product();
+
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
+		$passed                                      = apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 );
+		$key = $this->add_to_cart( $product_id, $plan_id );
+
+		$this->assertTrue( $passed );
+		$this->assertSame( $plan_id, WC()->cart->get_cart_item( $key )[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	public function test_validation_passes_a_plan_less_add_of_products_sold_one_time(): void {
+		[ $sold_both_ways ] = $this->make_product_on_plan();
+		$without_plans      = $this->make_product();
+
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $sold_both_ways, 1 ) );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $without_plans, 1 ) );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	public function test_a_direct_add_of_a_subscription_only_product_without_its_plan_adds_nothing(): void {
+		// `WC_Cart::add_to_cart()` does not run the validation filter.
+		[ $product_id ] = $this->make_subscription_only_product();
+		$other_plan_id  = (int) $this->make_plan( 'week' )->get_id();
+
+		$this->assertSame( '', $this->add_to_cart( $product_id, null ), 'No plan.' );
+		$this->assertStringContainsString( 'is only available on a subscription.', self::error_notices() );
+		$this->assertSame( '', $this->add_to_cart( $product_id, $other_plan_id ), 'A plan that does not apply.' );
+		$this->assertSame( [], WC()->cart->get_cart() );
+	}
+
+	public function test_the_store_api_refuses_a_subscription_only_product_without_a_plan(): void {
+		[ $product_id ]     = $this->make_subscription_only_product();
+		[ , $variation_id ] = $this->make_subscription_only_variable_product();
+		$simple_response    = $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'       => $product_id,
+				'quantity' => 1,
+			]
+		);
+		$variation_response = $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'        => $variation_id,
+				'quantity'  => 1,
+				'variation' => [
+					[
+						'attribute' => 'Size',
+						'value'     => 'Small',
+					],
+				],
+			]
+		);
+		$simple_body        = $simple_response->get_data();
+		$variation_body     = $variation_response->get_data();
+
+		$this->assertSame( 400, $simple_response->get_status(), (string) wp_json_encode( $simple_body ) );
+		$this->assertSame( 'woocommerce_subscriptions_lite_plan_required', $simple_body['code'] );
+		$this->assertSame( '&quot;Coffee beans&quot; is only available on a subscription. Please choose a plan on the product page.', $simple_body['message'] );
+		$this->assertSame( 400, $variation_response->get_status(), (string) wp_json_encode( $variation_body ) );
+		$this->assertSame( 'woocommerce_subscriptions_lite_plan_required', $variation_body['code'] );
+		$this->assertSame( [], WC()->cart->get_cart() );
+	}
+
+	public function test_the_store_api_adds_a_product_sold_both_ways_without_a_plan(): void {
+		[ $product_id ] = $this->make_product_on_plan();
+
+		$response = $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'       => $product_id,
+				'quantity' => 1,
+			]
+		);
+
+		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertCount( 1, WC()->cart->get_cart() );
+	}
+
+	public function test_a_plan_less_add_of_a_subscription_only_product_is_refused_when_the_plans_cannot_be_read(): void {
+		[ $product_id ] = $this->make_subscription_only_product();
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+		$passed = apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 );
+		$key    = $this->add_to_cart( $product_id, null );
+
+		$this->assertFalse( $passed );
+		$this->assertSame( '', $key, 'A direct add is refused too.' );
+		$this->assertStringContainsString( 'The subscription could not be added right now.', self::error_notices() );
+		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices(), 'The database error is not shown.' );
+		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
 
 	public function test_validation_refuses_the_add_when_the_plans_cannot_be_read(): void {

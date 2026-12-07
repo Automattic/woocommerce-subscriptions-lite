@@ -122,6 +122,27 @@ final class ProductPlanResolver {
 	}
 
 	/**
+	 * Whether a product is sold only on a plan: it does not allow one-time purchase and the
+	 * picker has at least one plan to offer. A product left without plans sells one-time.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	public function needs_plan( int $product_id ): bool {
+		$applicability = $this->get_applicability( $product_id );
+		if ( null === $applicability || $applicability->allows_one_time() ) {
+			return false;
+		}
+
+		// The meta outlives a change to a product type that has no picker.
+		$supported_types = array_merge( ApplicabilityStore::SUPPORTED_PRODUCT_TYPES, [ 'variation' ] );
+		if ( ! in_array( wc_get_product( $product_id )->get_type(), $supported_types, true ) ) {
+			return false;
+		}
+
+		return [] !== $this->get_plans_for_product( $product_id );
+	}
+
+	/**
 	 * The plan a cart or order line carries: a Lite plan in any status, so a line
 	 * keeps its plan when the plan is archived after it was added, with billable
 	 * terms ({@see BillingTerms::from_plan()}). Null for a non-positive id, an
