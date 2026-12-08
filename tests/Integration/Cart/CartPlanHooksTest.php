@@ -27,7 +27,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Error;
 use Exception;
-use WC_Order;
 use WC_Order_Item_Product;
 use WC_Product_Attribute;
 use WC_Product_Simple;
@@ -36,6 +35,7 @@ use WC_Product_Variation;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts
  */
 final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
@@ -738,46 +738,6 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
 
-	/**
-	 * Order an order again as its customer, the way the My account button does.
-	 *
-	 * @param WC_Order $order The order; completed here.
-	 * @return array<int, array<string, mixed>> Cart lines.
-	 */
-	private function order_again( WC_Order $order ): array {
-		$order->set_status( 'completed' );
-		$order->save();
-		wp_set_current_user( $order->get_customer_id() );
-		$_GET['order_again'] = (string) $order->get_id();
-		$_GET['_wpnonce']    = wp_create_nonce( 'woocommerce-order_again' );
-		// WooCommerce redirects to the cart and exits.
-		$stop = static function (): void {
-			throw new Error( 'redirected' );
-		};
-		add_filter( 'wp_redirect', $stop );
-		try {
-			WC()->cart->get_cart_from_session();
-			$this->fail( 'Ordering again must redirect to the cart.' );
-		} catch ( Error $e ) {
-			$this->assertSame( 'redirected', $e->getMessage() );
-		} finally {
-			remove_filter( 'wp_redirect', $stop );
-			unset( $_GET['order_again'], $_GET['_wpnonce'] );
-		}
-
-		return array_values( WC()->cart->get_cart() );
-	}
-
-	public function test_ordering_a_one_time_line_again_is_refused_once_the_product_is_subscription_only(): void {
-		[ $product_id ] = $this->make_product_on_plan( false );
-
-		$order = wc_create_order( [ 'customer_id' => $this->create_customer() ] );
-		$order->add_product( wc_get_product( $product_id ) );
-
-		$this->assertSame( [], $this->order_again( $order ) );
-		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
-	}
-
 	public function test_the_cart_check_passes_lines_that_need_no_plan_or_have_one(): void {
 		[ $subscription_only, $plan_id ] = $this->make_product_on_plan( false );
 		[ $sold_both_ways ]              = $this->make_product_on_plan();
@@ -793,18 +753,14 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * @testWith ["order_again_bundled_by", "bundled_by"]
-	 *           ["order_again_composite_parent", "composite_parent"]
-	 *           ["order_again_mnm_container", "mnm_container"]
+	 * @testWith ["bundled_by"]
+	 *           ["composite_parent"]
+	 *           ["mnm_container"]
 	 *
-	 * @param string $order_again_key Key a container plugin sets on a child while ordering again.
-	 * @param string $parent_key      Key that names the container on a child line.
+	 * @param string $parent_key Key that names the container on a child line.
 	 */
-	public function test_a_child_key_passes_the_add_only_while_ordering_again( string $order_again_key, string $parent_key ): void {
+	public function test_a_container_key_does_not_pass_an_add_without_a_plan( string $parent_key ): void {
 		[ $product_id ] = $this->make_product_on_plan( false );
-
-		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $order_again_key => 'x' ] ) );
-		$this->assertSame( '', self::error_notices() );
 
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $parent_key => 'x' ] ) );
 	}

@@ -30,16 +30,6 @@ final class ContainerProducts {
 	];
 
 	/**
-	 * Cart item data keys the plugins set on a child while ordering again. Otherwise they add
-	 * children without the add-to-cart validation.
-	 */
-	private const ORDER_AGAIN_CHILD_KEYS = [
-		'order_again_bundled_by',
-		'order_again_composite_parent',
-		'order_again_mnm_container',
-	];
-
-	/**
 	 * Whether a cart line is a child of a container that is in the cart. False when the plugin
 	 * that would own the container is not active.
 	 *
@@ -53,17 +43,5 @@ final class ContainerProducts {
 		}
 
 		return false;
-	}
-
-	/**
-	 * Whether an item being added has a key the plugins set on a child while ordering again. The
-	 * child is not linked to its container yet, so their functions cannot tell. A checkout link can
-	 * set the same keys: check the cart line with {@see self::is_child_cart_item()} before it is
-	 * paid for.
-	 *
-	 * @param array<string, mixed> $cart_item_data Cart item data.
-	 */
-	public static function has_order_again_child_key( array $cart_item_data ): bool {
-		return [] !== array_intersect_key( $cart_item_data, array_flip( self::ORDER_AGAIN_CHILD_KEYS ) );
 	}
 }

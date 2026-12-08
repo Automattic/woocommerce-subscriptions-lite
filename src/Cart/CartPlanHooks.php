@@ -130,7 +130,7 @@ final class CartPlanHooks {
 	public function validate_plan( bool $passed, int $product_id, $quantity = 0, $variation_id = 0, $variations = [], array $cart_item_data = [] ): bool {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		if ( null === $plan_id ) {
-			if ( ContainerProducts::has_order_again_child_key( $cart_item_data ) || ! $this->resolver->needs_plan( $product_id ) ) {
+			if ( ! $this->resolver->needs_plan( $product_id ) ) {
 				return $passed;
 			}
 			/* translators: %s: product name */
