@@ -30,6 +30,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\Schedule;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\SubscriptionData;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -217,6 +218,7 @@ final class DetailRenderer {
 			<?php
 			PageController::render_flash_notice();
 			self::render_lock_notice( $contract );
+			self::render_newer_terms_notice( $contract );
 			?>
 
 			<?php
@@ -264,6 +266,24 @@ final class DetailRenderer {
 					(string) wp_date( $format, $lock['locked_until']->getTimestamp() )
 				)
 			)
+		);
+	}
+
+	/**
+	 * Inline notice when a newer version of the plugin saved the contract's terms, so this one
+	 * may not read all of them.
+	 *
+	 * @param ContractView $contract The contract being viewed.
+	 */
+	private static function render_newer_terms_notice( ContractView $contract ): void {
+		$snapshot = ContractTerms::get_snapshot_for( $contract );
+		if ( null === $snapshot || ! $snapshot->is_newer_version() ) {
+			return;
+		}
+
+		printf(
+			'<div class="notice notice-warning inline wc-subs-lite-newer-terms-notice"><p>%s</p></div>',
+			esc_html__( 'The terms of this subscription were saved by a newer version of the plugin. Some of them may be missing here.', 'woocommerce-subscriptions-lite' )
 		);
 	}
 

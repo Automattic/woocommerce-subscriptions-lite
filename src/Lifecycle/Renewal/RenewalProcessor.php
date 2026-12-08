@@ -24,12 +24,13 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use DateTimeImmutable;
 use DateTimeZone;
 use WC_Order;
@@ -66,10 +67,10 @@ final class RenewalProcessor {
 	 */
 	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock ): ?WC_Order {
 		$contract_id = $contract->get_id();
-		$terms       = ContractPlans::get_billing_terms_for( $contract );
+		$terms       = ContractTerms::get_billing_terms_for( $contract );
 		$head        = Cycles::get_latest( $contract_id );
 		if ( null === $terms || null === $head ) {
-			$this->log( 'warning', sprintf( 'contract %d cannot be renewed: it has no plan with valid billing terms, or no billing chain; its next payment date is cleared.', $contract_id ), $contract_id );
+			$this->log( 'warning', sprintf( 'contract %d cannot be renewed: it has no valid saved billing terms, or no billing chain; its next payment date is cleared.', $contract_id ), $contract_id );
 			Contracts::update(
 				$contract_id,
 				[
@@ -168,7 +169,7 @@ final class RenewalProcessor {
 	 * @param DateTimeImmutable $anchor   The due moment.
 	 * @param DateTimeImmutable $now      The current moment.
 	 * @param bool              $manual   Whether a person asked.
-	 * @param BillingTerms      $terms    The plan's billing terms.
+	 * @param BillingTerms      $terms    The contract's billing terms.
 	 * @param ContractLock      $lock     The held lock.
 	 */
 	private function take_cycle( ContractView $contract, CycleView $head, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, BillingTerms $terms, ContractLock $lock ): ?CycleView {
@@ -209,17 +210,20 @@ final class RenewalProcessor {
 		// A due date off the billing-day schedule re-anchors it on its own day.
 		BillingDay::store_reanchored_day( $lock, $period_end );
 
+		$plan_snapshot = $contract->get_plan_snapshot();
+
 		// Null when the position is taken, which the lock leaves to a writer outside Lite.
 		return Contracts::add_cycle(
 			$contract->get_id(),
 			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'status'         => CycleStatus::PENDING,
-				'count'          => (int) $head->get_count() + 1,
-				'starts_at_gmt'  => $starts_at,
-				'ends_at_gmt'    => $ends_at,
-				'expected_total' => $contract->get_billing_total(),
-				'currency'       => $contract->get_currency() ?? get_woocommerce_currency(),
+				'extension_slug'   => Package::EXTENSION_SLUG,
+				'status'           => CycleStatus::PENDING,
+				'count'            => (int) $head->get_count() + 1,
+				'starts_at_gmt'    => $starts_at,
+				'ends_at_gmt'      => $ends_at,
+				'expected_total'   => $contract->get_billing_total(),
+				'currency'         => $contract->get_currency() ?? get_woocommerce_currency(),
+				'plan_snapshot_id' => null === $plan_snapshot ? null : $plan_snapshot->get_id(),
 			],
 			$lock
 		);
@@ -232,7 +236,7 @@ final class RenewalProcessor {
 	 * @param ContractView      $contract The contract.
 	 * @param CycleView         $head     The billed head.
 	 * @param DateTimeImmutable $now      The current moment.
-	 * @param BillingTerms      $terms    The plan's billing terms.
+	 * @param BillingTerms      $terms    The contract's billing terms.
 	 * @param ContractLock      $lock     The held lock.
 	 */
 	private function reapply_schedule( ContractView $contract, CycleView $head, DateTimeImmutable $now, BillingTerms $terms, ContractLock $lock ): void {
@@ -264,8 +268,8 @@ final class RenewalProcessor {
 
 	/**
 	 * The order of a taken cycle: its linked order when it has one that can still be paid,
-	 * else a new draft built and linked in one compare-and-set (a cancelled, trashed or
-	 * deleted order is replaced).
+	 * else a new draft from the contract's current items and total, linked in one
+	 * compare-and-set with what it bills (a cancelled, trashed or deleted order is replaced).
 	 *
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $cycle    The taken cycle.
@@ -278,7 +282,9 @@ final class RenewalProcessor {
 			return $replaced;
 		}
 
-		$order = ( new RenewalOrderBuilder() )->build( $contract, $cycle );
+		$builder           = new RenewalOrderBuilder();
+		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $builder->get_billed_items( $contract, $cycle ) );
+		$order             = $builder->build( $contract, $cycle );
 		if ( null === $order ) {
 			// The renewal is owed but cannot be billed: fail the cycle and hold the contract, as
 			// for a dead order. Renew now retries it once the cause (a deleted product, a
@@ -300,25 +306,28 @@ final class RenewalProcessor {
 			return null;
 		}
 
+		if ( $replaced instanceof WC_Order ) {
+			// Should the dead order still be paid (a late gateway confirmation), settlement finds
+			// the renewal it was replaced on. Marked before the link, so a cycle never moves to a
+			// new order without it; the mark has no effect while the cycle has the dead order.
+			Settlement::mark_replaced( $replaced, $contract->get_id(), $cycle->get_id() );
+		}
+
 		$linked = Contracts::transition_cycle(
 			$cycle->get_id(),
 			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'from_status'    => CycleStatus::PENDING,
-				'to_status'      => CycleStatus::PENDING,
-				'order_id'       => $order->get_id(),
+				'extension_slug'    => Package::EXTENSION_SLUG,
+				'from_status'       => CycleStatus::PENDING,
+				'to_status'         => CycleStatus::PENDING,
+				'order_id'          => $order->get_id(),
+				'expected_total'    => $order->get_total(),
+				'items_snapshot_id' => $items_snapshot_id,
 			],
 			$lock
 		);
 		if ( ! $linked ) {
 			$order->delete( true );
 			return null;
-		}
-
-		if ( $replaced instanceof WC_Order ) {
-			// Should the dead order still be paid (a late gateway confirmation), settlement
-			// finds the renewal it was replaced on and never bills it twice.
-			Settlement::mark_replaced( $replaced, $contract->get_id(), $cycle->get_id() );
 		}
 
 		return $order;

@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use WC_Cart;
 use WC_Order;
 use WC_Order_Item_Product;
@@ -268,7 +269,7 @@ final class PaymentRequirement {
 		$total    = 0.0;
 		$has_plan = false;
 		foreach ( $order->get_items() as $item ) {
-			if ( $item instanceof WC_Order_Item_Product && (int) $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) > 0 ) {
+			if ( $item instanceof WC_Order_Item_Product && $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) ) {
 				$has_plan = true;
 				$total   += (float) $item->get_total() + (float) $item->get_total_tax();
 			}

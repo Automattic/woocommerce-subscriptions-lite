@@ -3,7 +3,7 @@
  * Schedule meta box - the contract's billing cadence and schedule dates.
  *
  * A side-column box gathering the "when" of a subscription: the billing cadence,
- * fixed length and native trial read off the contract's live plan,
+ * fixed length, native trial and discount read off the contract's saved terms,
  * followed by the start, next-payment, last-payment and end dates. Kept beside
  * the main detail so the {@see SubscriptionData} box stays a compact status
  * summary, mirroring how the order edit screen keeps schedule-like facts out of
@@ -16,11 +16,12 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes;
 
-use RuntimeException;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\Formatting;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,14 +40,18 @@ final class Schedule {
 	}
 
 	/**
-	 * Compose the schedule rows: the plan cadence rows (when the plan resolves)
-	 * followed by the schedule dates.
+	 * Compose the schedule rows: the billing and discount rows of the saved terms (none when
+	 * the contract has no terms), followed by the schedule dates.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @return array<int, array{label: string, value: string}>
 	 */
 	private static function rows( ContractView $contract ): array {
-		$rows = self::plan_rows( $contract );
+		$snapshot = ContractTerms::get_snapshot_for( $contract );
+		$rows     = null === $snapshot ? [] : array_merge(
+			self::billing_rows( $snapshot->get_billing_terms() ),
+			self::discount_rows( $snapshot->get_pricing_terms(), (string) $contract->get_currency() )
+		);
 
 		$rows[] = [
 			'label' => __( 'Start date', 'woocommerce-subscriptions-lite' ),
@@ -69,32 +74,13 @@ final class Schedule {
 	}
 
 	/**
-	 * Plan-detail rows from the contract's live plan: the billing cadence, the
-	 * fixed length when the plan is close-ended, and a native trial when present.
-	 * Empty when the plan does not resolve, so the box shows only the dates. When the
-	 * plan cannot be read, one billing row says so and the failure is logged.
+	 * Billing rows: the cadence, the fixed length when the subscription is close-ended, and a
+	 * native trial when present. Empty without valid billing terms.
 	 *
-	 * @param ContractView $contract The contract.
+	 * @param BillingTerms|null $terms The contract's saved billing terms.
 	 * @return array<int, array{label: string, value: string}>
 	 */
-	private static function plan_rows( ContractView $contract ): array {
-		try {
-			$terms = ContractPlans::get_billing_terms_for( $contract );
-		} catch ( RuntimeException $e ) {
-			wc_get_logger()->error(
-				sprintf( 'Schedule: failed to read the plan of contract %d: %s', (int) $contract->get_id(), $e->getMessage() ),
-				[
-					'source'      => Package::EXTENSION_SLUG,
-					'contract_id' => (int) $contract->get_id(),
-				]
-			);
-			return [
-				[
-					'label' => __( 'Billing', 'woocommerce-subscriptions-lite' ),
-					'value' => esc_html__( 'Could not be loaded.', 'woocommerce-subscriptions-lite' ),
-				],
-			];
-		}
+	private static function billing_rows( ?BillingTerms $terms ): array {
 		if ( null === $terms ) {
 			return [];
 		}
@@ -129,5 +115,26 @@ final class Schedule {
 		}
 
 		return $rows;
+	}
+
+	/**
+	 * The discount row; none when there is no discount to show.
+	 *
+	 * @param PricingTerms $terms    The contract's saved pricing terms.
+	 * @param string       $currency The contract's currency code.
+	 * @return array<int, array{label: string, value: string}>
+	 */
+	private static function discount_rows( PricingTerms $terms, string $currency ): array {
+		$discount = PlanOptionFormatter::format_terms_discount( $terms, $currency );
+		if ( '' === $discount ) {
+			return [];
+		}
+
+		return [
+			[
+				'label' => __( 'Discount', 'woocommerce-subscriptions-lite' ),
+				'value' => wp_kses_post( $discount ),
+			],
+		];
 	}
 }

@@ -1,7 +1,7 @@
 <?php
 /**
  * Integration tests for Reactivation: on-hold -> active with the next payment recomputed
- * forward from the hold anchor on the plan's cadence.
+ * forward from the hold anchor on the cadence of the contract's saved terms.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -15,9 +15,9 @@ use DateTimeZone;
 use RuntimeException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
@@ -33,38 +33,29 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 final class ReactivationTest extends LiteIntegrationTestCase {
 
 	/**
-	 * Selling plan id that resolves to no plan, for the no-cadence floor.
-	 */
-	private const MISSING_PLAN_ID = 999999;
-
-	/**
-	 * Seed an on-hold contract on a plan, optionally with a stored hold anchor.
+	 * Seed an on-hold contract with the terms of a plan, optionally with a stored hold anchor.
 	 *
-	 * @param string|null $next_payment_gmt Next-payment GMT string, or null.
-	 * @param int         $selling_plan_id  Selling plan id.
-	 * @param string|null $anchor           Hold anchor meta value, or null for none.
-	 * @param string      $status           Contract status.
+	 * @param string|null   $next_payment_gmt Next-payment GMT string, or null.
+	 * @param PlanView|null $plan             Plan whose terms are saved, or null for no terms.
+	 * @param string|null   $anchor           Hold anchor meta value, or null for none.
+	 * @param string        $status           Contract status.
 	 */
-	private function seed_held_contract( ?string $next_payment_gmt, int $selling_plan_id, ?string $anchor = null, string $status = ContractStatus::ON_HOLD ): int {
+	private function seed_held_contract( ?string $next_payment_gmt, ?PlanView $plan, ?string $anchor = null, string $status = ContractStatus::ON_HOLD ): int {
 		$contract_id = $this->seed_contract(
 			[
 				'status'           => $status,
-				'selling_plan_id'  => $selling_plan_id,
+				'selling_plan_id'  => null === $plan ? null : $plan->get_id(),
 				'next_payment_gmt' => $next_payment_gmt,
 			]
 		);
+		if ( null !== $plan ) {
+			$this->store_terms( $contract_id, $plan );
+		}
 		if ( null !== $anchor ) {
 			Contracts::update_meta( $contract_id, Package::EXTENSION_SLUG, HoldAnchor::META_KEY, $anchor );
 		}
 
 		return $contract_id;
-	}
-
-	/**
-	 * A monthly Lite plan id.
-	 */
-	private function make_monthly_plan_id(): int {
-		return (int) $this->make_plan( 'month' )->get_id();
 	}
 
 	/**
@@ -87,7 +78,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_resumes_and_keeps_a_future_next_payment(): void {
-		$contract_id = $this->seed_held_contract( '2026-07-01 00:00:00', $this->make_monthly_plan_id() );
+		$contract_id = $this->seed_held_contract( '2026-07-01 00:00:00', $this->make_plan() );
 
 		$reactivated = ( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-06-15 00:00:00' ) );
 
@@ -100,7 +91,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 
 	public function test_reactivate_rolls_a_past_due_date_forward_by_whole_cadences(): void {
 		// 2026-02-01 -> 03-01 -> 04-01 -> 05-01, the first date after 2026-04-15.
-		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $this->make_monthly_plan_id() );
+		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $this->make_plan() );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 00:00:00' ) );
 
@@ -108,7 +99,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_rearms_from_the_hold_anchor(): void {
-		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_monthly_plan_id(), null, ContractStatus::ACTIVE );
+		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_plan(), null, ContractStatus::ACTIVE );
 		( new Hold() )->hold( $contract_id );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-06-01 00:00:00' ) );
@@ -120,7 +111,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_rolls_a_past_due_anchor_forward(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2026-02-01 00:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2026-02-01 00:00:00' );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 00:00:00' ) );
 
@@ -144,7 +135,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_rolls_a_past_anchor_on_the_stored_billing_day(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2026-02-28 10:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2026-02-28 10:00:00' );
 		$this->store_billing_day( $contract_id, 31 );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-03-10 00:00:00' ) );
@@ -154,7 +145,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_without_a_billing_day_keeps_the_anchor_day(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2026-02-28 10:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2026-02-28 10:00:00' );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-03-10 00:00:00' ) );
 
@@ -163,7 +154,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_reanchors_an_anchor_off_the_billing_day_schedule(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2026-01-29 10:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2026-01-29 10:00:00' );
 		$this->store_billing_day( $contract_id, 1 );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-03-10 00:00:00' ) );
@@ -176,7 +167,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	 * Hold clears the next payment, so one set while held was re-armed deliberately and wins.
 	 */
 	public function test_reactivate_prefers_a_next_payment_set_while_held_over_the_anchor(): void {
-		$contract_id = $this->seed_held_contract( '2099-06-01 00:00:00', $this->make_monthly_plan_id(), '2099-01-01 00:00:00' );
+		$contract_id = $this->seed_held_contract( '2099-06-01 00:00:00', $this->make_plan(), '2099-01-01 00:00:00' );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-06-01 00:00:00' ) );
 
@@ -185,7 +176,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_ignores_a_malformed_anchor(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), 'not-a-date' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), 'not-a-date' );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-06-01 00:00:00' ) );
 
@@ -196,7 +187,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_without_an_anchor_leaves_the_contract_unscheduled(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id() );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan() );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 00:00:00' ) );
 
@@ -207,24 +198,32 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 
 	public function test_reactivate_floors_past_due_one_cadence_after_now_when_the_roll_cap_exhausts(): void {
 		// Daily cadence, about 6.5 years past due: more rolls than the cap allows.
-		$contract_id = $this->seed_held_contract( '2020-01-01 00:00:00', (int) $this->make_plan( 'day' )->get_id() );
+		$contract_id = $this->seed_held_contract( '2020-01-01 00:00:00', $this->make_plan( 'day' ) );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-07-06 00:00:00' ) );
 
 		$this->assertSame( '2026-07-07 00:00:00', $this->get_contract( $contract_id )->get_next_payment_gmt(), 'As for any roll, the next due moment is in the future.' );
 	}
 
-	public function test_reactivate_floors_past_due_at_now_without_a_plan(): void {
-		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', self::MISSING_PLAN_ID );
+	public function test_reactivate_floors_past_due_at_now_without_saved_terms(): void {
+		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', null );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 09:30:00' ) );
 
 		$this->assertSame( '2026-04-15 09:30:00', $this->get_contract( $contract_id )->get_next_payment_gmt() );
 	}
 
-	public function test_reactivate_rolls_past_due_by_the_cadence_of_an_archived_plan(): void {
-		$plan        = $this->make_plan( 'month', 1, null, [ 'status' => PlanStatus::ARCHIVED ] );
-		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $plan->get_id() );
+	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan.
+	 */
+	public function test_reactivate_rolls_past_due_by_the_saved_cadence_after_the_plan_changes( string $change ): void {
+		$plan        = $this->make_plan();
+		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $plan );
+		$this->change_plan( $plan->get_id(), $change );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 09:30:00' ) );
 
@@ -233,7 +232,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 
 	public function test_reactivate_floors_past_due_at_now_without_a_usable_cadence(): void {
 		$plan        = $this->make_unvalidated_plan( 'fortnight' );
-		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $plan->get_id() );
+		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $plan );
 
 		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 09:30:00' ) );
 
@@ -241,7 +240,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_fires_the_reactivated_action_with_the_resulting_view(): void {
-		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_monthly_plan_id() );
+		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_plan() );
 		$received    = [];
 		add_action(
 			'woocommerce_subscriptions_lite_contract_reactivated',
@@ -262,7 +261,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	 * reactivation that could not be retried on an active contract.
 	 */
 	public function test_a_failed_anchor_clear_does_not_abort_the_reactivation(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2099-01-01 00:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2099-01-01 00:00:00' );
 		$fired       = 0;
 		add_action(
 			'woocommerce_subscriptions_lite_contract_reactivated',
@@ -295,7 +294,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	 * would skip the charge the renewal owes.
 	 */
 	public function test_reactivate_rejects_an_active_contract_and_leaves_its_date(): void {
-		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $this->make_monthly_plan_id(), null, ContractStatus::ACTIVE );
+		$contract_id = $this->seed_held_contract( '2026-02-01 00:00:00', $this->make_plan(), null, ContractStatus::ACTIVE );
 
 		try {
 			( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-04-15 00:00:00' ) );
@@ -313,7 +312,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	 * @param string $status Stored status reactivation must reject.
 	 */
 	public function test_reactivate_rejects_a_contract_that_is_not_on_hold( string $status ): void {
-		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_monthly_plan_id(), null, $status );
+		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_plan(), null, $status );
 
 		try {
 			( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-06-01 00:00:00' ) );
@@ -339,7 +338,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivate_rejects_an_unregistered_stored_status(): void {
-		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_monthly_plan_id() );
+		$contract_id = $this->seed_held_contract( '2099-01-01 00:00:00', $this->make_plan() );
 		$this->store_raw_status( $contract_id, 'legacy-paused' );
 
 		$this->expectException( LifecycleNotAllowedException::class );
@@ -390,7 +389,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reactivation_while_another_operation_holds_the_lock_returns_the_conflict_and_stays_on_hold(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2099-01-01 00:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2099-01-01 00:00:00' );
 		$this->hold_lock( $contract_id, 'cancel' );
 
 		$conflict = ( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-02-01 00:00:00' ) );
@@ -408,7 +407,7 @@ final class ReactivationTest extends LiteIntegrationTestCase {
 	 * reactivation reads after acquiring, sees the cancel and refuses, so nothing re-arms.
 	 */
 	public function test_reactivation_after_a_concurrent_cancel_reads_the_cancelled_status(): void {
-		$contract_id = $this->seed_held_contract( null, $this->make_monthly_plan_id(), '2099-01-01 00:00:00' );
+		$contract_id = $this->seed_held_contract( null, $this->make_plan(), '2099-01-01 00:00:00' );
 		$cancel_lock = $this->hold_lock( $contract_id, 'cancel' );
 		Contracts::update(
 			$contract_id,

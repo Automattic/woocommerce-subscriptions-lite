@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepositor
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
@@ -393,7 +394,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			[ CartPlanHooks::SELLING_PLAN_ID_KEY => 999999 ]
 		);
 
-		$this->assertSame( '', $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) );
+		$this->assertFalse( $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) );
 	}
 
 	public function test_get_item_data_adds_a_plan_label_row(): void {
@@ -439,7 +440,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( '<span class="wc-subscriptions-lite-cadence">/ month</span>', $html, 'The cadence is wrapped so it can be styled.' );
 	}
 
-	public function test_copy_to_line_item_meta_writes_the_plan_id(): void {
+	public function test_copy_to_line_item_meta_saves_the_plan_terms(): void {
 		$plan  = $this->make_plan();
 		$order = wc_create_order();
 		$item  = new WC_Order_Item_Product();
@@ -451,7 +452,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			[ CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id() ]
 		);
 
-		$this->assertSame( (int) $plan->get_id(), (int) $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) );
+		$this->assertEquals( PlanSnapshot::from_plan( $plan ), PlanSnapshot::from_order_item( $item ) );
+		$this->assertFalse( $item->meta_exists( CartPlanHooks::SELLING_PLAN_ID_KEY ), 'The plan id is in the saved terms.' );
 	}
 
 	public function test_copy_to_line_item_meta_skips_one_time_lines(): void {
@@ -459,7 +461,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 		( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', [] );
 
-		$this->assertSame( '', $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) );
+		$this->assertFalse( $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) );
 	}
 
 	public function test_register_wires_the_default_hooks(): void {
@@ -477,25 +479,20 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertNotFalse( has_action( 'woocommerce_checkout_create_order_line_item' ) );
 	}
 
-	public function test_the_written_meta_is_read_back_by_the_contract_handler(): void {
-		// The 1774 bridge: a plan id written here is exactly what
-		// ContractCreationHandler reads off the order line item.
+	public function test_the_saved_terms_are_not_shown_with_the_order_line(): void {
 		$plan  = $this->make_plan();
-		$order = wc_create_order();
-		$item  = new WC_Order_Item_Product();
-		$item->set_order_id( $order->get_id() );
+		$order = $this->create_subscription_order( $this->create_customer() );
+		$this->stamp_plan( $order, $plan );
+		$items = wc_get_order( $order->get_id() )->get_items();
+		$item  = reset( $items );
+		$item->add_meta_data( '_visible', 'yes' );
+		$item->save();
 
-		( new CartPlanHooks() )->copy_to_line_item_meta(
-			$item,
-			'cart-key',
-			[ CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id() ]
-		);
+		// The admin order screen passes '' to show underscored keys too.
+		$shown = wp_list_pluck( $item->get_all_formatted_meta_data( '' ), 'key' );
 
-		$this->assertSame(
-			(int) $plan->get_id(),
-			(int) $item->get_meta( '_wcsl_selling_plan_id' ),
-			'The order line item carries the key the contract handler reads.'
-		);
+		$this->assertTrue( $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) );
+		$this->assertSame( [ '_visible' ], array_values( $shown ) );
 	}
 
 	/**
@@ -925,7 +922,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			$this->assertSame( 'Your subscription could not be processed right now. Please try again.', $e->getMessage() );
 		}
 
-		$this->assertSame( '', $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) );
+		$this->assertFalse( $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
 

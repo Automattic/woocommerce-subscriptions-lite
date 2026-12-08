@@ -14,10 +14,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\CustomerPortal;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\EngineDataProvider;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -127,7 +123,7 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $window['has_more'] );
 	}
 
-	public function test_list_cadence_is_read_from_each_contracts_live_plan(): void {
+	public function test_list_cadence_is_read_from_each_contracts_saved_terms(): void {
 		$customer_id = $this->create_customer();
 		$this->create_contract(
 			$customer_id,
@@ -156,28 +152,14 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ '1 year', '2 week' ], $cadence );
 	}
 
-	public function test_detail_cadence_follows_a_live_plan_edit(): void {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id );
-		$plan        = Plans::update(
-			(int) Contracts::get( $contract_id )->get_selling_plan_id(),
-			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'billing_policy' => [
-					'period'   => 'week',
-					'interval' => 3,
-				],
-			]
-		);
-		$this->assertInstanceOf( PlanView::class, $plan );
-
-		$detail = $this->provider->get_contract( $contract_id, $customer_id );
-
-		$this->assertSame( 'week', $detail['billing_period'] );
-		$this->assertSame( 3, $detail['billing_interval'] );
-	}
-
-	public function test_cadence_is_kept_when_the_plan_is_archived(): void {
+	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan.
+	 */
+	public function test_the_saved_cadence_is_kept_after_the_plan_changes( string $change ): void {
 		$customer_id = $this->create_customer();
 		$contract_id = $this->create_contract(
 			$customer_id,
@@ -186,8 +168,8 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 				'interval' => 2,
 			]
 		);
-
-		$this->set_plan_status( (int) Contracts::get( $contract_id )->get_selling_plan_id(), PlanStatus::ARCHIVED );
+		$this->change_plan( (int) $this->get_contract( $contract_id )->get_selling_plan_id(), $change );
+		$this->fail_every_query( self::plan_read() );
 
 		$detail = $this->provider->get_contract( $contract_id, $customer_id );
 		$rows   = $this->provider->get_contracts_for_customer( $customer_id );
@@ -198,31 +180,10 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 		$this->assertSame( 2, $rows[0]['billing_interval'] );
 	}
 
-	public function test_cadence_is_empty_for_a_plan_owned_by_another_extension(): void {
+	public function test_cadence_is_empty_without_saved_terms(): void {
 		$customer_id = $this->create_customer();
 		$contract_id = $this->create_contract( $customer_id );
-		$foreign     = $this->make_plan( 'week', 2, null, [ 'extension_slug' => self::FOREIGN_EXTENSION_SLUG ] );
-		$updated     = Contracts::update(
-			$contract_id,
-			[
-				'extension_slug'  => Package::EXTENSION_SLUG,
-				'selling_plan_id' => $foreign->get_id(),
-			]
-		);
-		$this->assertNotNull( $updated );
-
-		$detail = $this->provider->get_contract( $contract_id, $customer_id );
-		$rows   = $this->provider->get_contracts_for_customer( $customer_id );
-
-		$this->assertSame( '', $detail['billing_period'] );
-		$this->assertSame( '', $rows[0]['billing_period'] );
-	}
-
-	public function test_cadence_degrades_to_empty_when_the_plan_is_gone(): void {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id );
-
-		( new PlanRepository() )->delete( (int) Contracts::get( $contract_id )->get_selling_plan_id() );
+		$this->remove_terms( $contract_id );
 
 		$detail = $this->provider->get_contract( $contract_id, $customer_id );
 		$rows   = $this->provider->get_contracts_for_customer( $customer_id );
@@ -231,6 +192,23 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 		$this->assertSame( 0, $detail['billing_interval'] );
 		$this->assertSame( '', $rows[0]['billing_period'] );
 		$this->assertSame( 0, $rows[0]['billing_interval'] );
+	}
+
+	public function test_the_list_runs_as_many_queries_for_three_contracts_as_for_one(): void {
+		global $wpdb;
+
+		$customer_id = $this->create_customer();
+		$this->create_contract( $customer_id );
+		$before = $wpdb->num_queries;
+		$this->assertCount( 1, $this->provider->get_contracts_for_customer( $customer_id ) );
+		$for_one = $wpdb->num_queries - $before;
+		$this->create_contract( $customer_id );
+		$this->create_contract( $customer_id );
+
+		$before = $wpdb->num_queries;
+		$this->assertCount( 3, $this->provider->get_contracts_for_customer( $customer_id ) );
+
+		$this->assertSame( $for_one, $wpdb->num_queries - $before );
 	}
 
 	public function test_drafts_are_hidden_from_the_customer(): void {

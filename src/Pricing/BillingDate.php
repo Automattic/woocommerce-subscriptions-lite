@@ -3,7 +3,7 @@
  * BillingDate - a renewal date and the billing day it re-anchored the schedule to, if any.
  *
  * {@see BillingTerms} returns one for each date it rolls to. A due date more than a day off
- * the billing-day schedule (after a plan cadence change) re-anchors: later month and year
+ * the billing-day schedule (after the contract's cadence changed) re-anchors: later month and year
  * steps keep that date's own store-calendar day, which the caller stores with
  * {@see BillingDay::store_reanchored_day()} under the lock it writes the date with.
  *

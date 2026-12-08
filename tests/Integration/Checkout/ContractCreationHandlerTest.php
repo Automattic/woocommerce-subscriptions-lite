@@ -22,13 +22,16 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\ScheduledActions;
@@ -44,8 +47,6 @@ use WC_Product_Simple;
  */
 final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
-	private const SELLING_PLAN_META = '_wcsl_selling_plan_id';
-
 	/**
 	 * Make every product line of an order applicable to all Lite plans and stamp
 	 * `$plan` on each - the production shape after add-to-cart.
@@ -59,7 +60,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 				$item->get_product_id(),
 				new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL )
 			);
-			$item->add_meta_data( self::SELLING_PLAN_META, (string) $plan->get_id(), true );
+			$item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array(), true );
 			$item->save();
 		}
 		$order->save();
@@ -87,7 +88,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 				new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL )
 			);
 			$item = $order->get_item( $item_id );
-			$item->add_meta_data( self::SELLING_PLAN_META, (string) $plan->get_id(), true );
+			$item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array(), true );
 			$item->save();
 		}
 
@@ -378,7 +379,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		// Stamp the plan but leave the product's mode at 'disable': the cart priced the
 		// line on the stamped plan, so checkout trusts the stamp like the cart does.
 		foreach ( $order->get_items() as $item ) {
-			$item->add_meta_data( self::SELLING_PLAN_META, (string) $plan->get_id(), true );
+			$item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array(), true );
 			$item->save();
 		}
 		$order->save();
@@ -404,7 +405,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$store       = new ApplicabilityStore();
 		foreach ( $order->get_items() as $item ) {
 			$store->set( $item->get_product_id(), new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan->get_id(), $other->get_id() ] ) );
-			$item->add_meta_data( self::SELLING_PLAN_META, (string) $plan->get_id(), true );
+			$item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array(), true );
 			$item->save();
 		}
 		$order->save();
@@ -422,44 +423,94 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
-	public function test_a_deleted_plan_defers_without_a_contract(): void {
-		$customer_id = $this->create_customer();
-		$plan        = $this->make_plan();
-		$order       = $this->create_subscription_order( $customer_id );
-		$this->apply_and_stamp( $order, $plan );
+	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan.
+	 */
+	public function test_a_plan_changed_between_checkout_and_payment_keeps_the_terms_from_checkout( string $change ): void {
+		$plan  = $this->make_plan( 'month' );
+		$order = $this->create_subscription_order( $this->create_customer() );
+		$this->check_out( $order, $plan );
 
-		( new PlanRepository() )->delete( $plan->get_id(), Package::EXTENSION_SLUG );
-		$order->update_status( 'processing' );
+		$this->change_plan( $plan->get_id(), $change );
+		$order->update_status( OrderStatus::PROCESSING );
 
-		$this->assertSame( [], Contracts::list_for_customer( $customer_id ) );
-		$this->assertSame( ContractCreationHandler::REASON_PLAN_UNAVAILABLE, $this->deferral_reason( $order ) );
+		$this->assert_created_on_monthly_terms( $order, $plan );
+	}
+
+	/**
+	 * Write the plan on each order line with the production checkout hook.
+	 *
+	 * @param WC_Order $order The order.
+	 * @param PlanView $plan  The plan in the cart.
+	 */
+	private function check_out( WC_Order $order, PlanView $plan ): void {
+		foreach ( $order->get_items() as $item ) {
+			( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
+			$item->save();
+		}
+	}
+
+	/**
+	 * Assert the order has one active contract that renews monthly on the terms of `$plan`.
+	 *
+	 * @param WC_Order $order The paid order.
+	 * @param PlanView $plan  The plan as it was at checkout.
+	 */
+	private function assert_created_on_monthly_terms( WC_Order $order, PlanView $plan ): void {
+		$contracts = Contracts::find_by_origin_order( $order->get_id() );
+		$this->assertCount( 1, $contracts );
+		$contract = $this->get_contract( $contracts[0]->get_id() );
+		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
+		$this->assertSame( '2026-02-15 00:00:00', $contract->get_next_payment_gmt() );
+		$this->assertSame( $plan->get_id(), $contract->get_selling_plan_id() );
+		$this->assertEquals( PlanSnapshot::from_plan( $plan ), ContractTerms::get_snapshot_for( $contract ) );
+		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
 	/**
 	 * The order classification checks plan-unavailable before divergent plans and mixed carts:
-	 * a line whose plan is gone defers the whole order even beside a billable line.
+	 * a line whose saved terms are unreadable defers the whole order even beside a billable line.
 	 *
 	 * @testWith [false]
 	 *           [true]
 	 *
 	 * @param bool $with_one_time_line Whether the order also has a one-time line.
 	 */
-	public function test_a_deleted_plan_beside_a_billable_line_defers_as_plan_unavailable( bool $with_one_time_line ): void {
+	public function test_unreadable_terms_beside_a_billable_line_defer_as_plan_unavailable( bool $with_one_time_line ): void {
 		$customer_id = $this->create_customer();
-		$monthly     = $this->make_plan( 'month' );
-		$doomed      = $this->make_plan( 'week' );
+		$weekly      = $this->make_plan( 'week' );
 		$order       = $this->create_subscription_order( $customer_id );
-		$this->apply_and_stamp( $order, $monthly );
-		$this->add_line( $order, 'Weekly Box', $doomed );
+		$this->apply_and_stamp( $order, $this->make_plan( 'month' ) );
+		$this->add_line( $order, 'Weekly Box', $weekly );
+		$this->break_saved_terms( $order, $weekly );
 		if ( $with_one_time_line ) {
 			$this->add_line( $order, 'One-time Mug', null );
 		}
 
-		( new PlanRepository() )->delete( $doomed->get_id(), Package::EXTENSION_SLUG );
 		$order->update_status( 'processing' );
 
 		$this->assertSame( [], Contracts::list_for_customer( $customer_id ), 'No contract for the remaining billable line.' );
 		$this->assertSame( ContractCreationHandler::REASON_PLAN_UNAVAILABLE, $this->deferral_reason( $order ) );
+	}
+
+	/**
+	 * Make the terms of `$plan` saved on the order's lines unreadable.
+	 *
+	 * @param WC_Order $order The order.
+	 * @param PlanView $plan  The plan whose lines to change.
+	 */
+	private function break_saved_terms( WC_Order $order, PlanView $plan ): void {
+		foreach ( $order->get_items() as $item ) {
+			$plan_snapshot = PlanSnapshot::from_order_item( $item );
+			if ( null !== $plan_snapshot && $plan->get_id() === $plan_snapshot->get_selling_plan_id() ) {
+				$item->update_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, [ 'schema_version' => 1 ] );
+				$item->save();
+			}
+		}
 	}
 
 	public function test_a_plan_archived_after_add_to_cart_still_creates_the_contract(): void {
@@ -552,10 +603,10 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$plan        = $this->make_plan();
 		$order       = $this->create_subscription_order( $customer_id );
 		$this->apply_and_stamp( $order, $plan );
-		$first = ( new ContractCreationHandler() )->create_contract( $order, $plan );
+		$first = ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) );
 		$this->assertInstanceOf( ContractView::class, $first );
 
-		$this->assertNull( ( new ContractCreationHandler() )->create_contract( $order, $plan ), 'The creation key is taken.' );
+		$this->assertNull( ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) ), 'The creation key is taken.' );
 
 		$this->assertCount( 1, Contracts::list_for_customer( $customer_id ) );
 	}
@@ -577,7 +628,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$refused = false;
 		try {
-			( new ContractCreationHandler() )->create_contract( $order, $plan );
+			( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) );
 		} catch ( DomainException $e ) {
 			$refused = true;
 		}
@@ -936,35 +987,106 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Leave a Lite draft for a paid order whose activation was cut short.
+	 * Leave a Lite draft for a paid order whose creation was cut short at one write.
 	 *
-	 * @param WC_Order $order The order, stamped with its plan.
+	 * @param WC_Order    $order The order, stamped with its plan.
+	 * @param string|null $write Regex of the write that fails; the activation by default.
+	 * @param int         $skip  Matching writes to let through first.
 	 * @return int The draft id.
 	 */
-	private function leave_draft( WC_Order $order ): int {
-		$contracts = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS );
-		$fail      = static function ( string $query ) use ( $contracts ): string {
-			return 0 === strpos( $query, "UPDATE `{$contracts}`" ) && false !== strpos( $query, "'" . ContractStatus::ACTIVE . "'" ) ? '' : $query;
-		};
-		add_filter( 'query', $fail );
-		try {
-			$order->update_status( OrderStatus::PROCESSING );
-		} finally {
-			remove_filter( 'query', $fail );
-		}
+	private function leave_draft( WC_Order $order, ?string $write = null, int $skip = 0 ): int {
+		$this->fail_next_query( $write ?? self::activation(), $skip );
+		$order->update_status( OrderStatus::PROCESSING );
 		$drafts = Contracts::find_by_origin_order( $order->get_id() );
+		$this->assertCount( 1, $drafts );
 		$this->assertSame( ContractStatus::DRAFT, $drafts[0]->get_status() );
 
 		return $drafts[0]->get_id();
 	}
 
-	public function test_a_draft_whose_plan_no_longer_resolves_is_a_failed_resume_until_the_cap(): void {
+	/**
+	 * Regex for a write to the contract that sets `$text`.
+	 *
+	 * @param string $text Column or value in the statement.
+	 */
+	private static function contract_update( string $text ): string {
+		return '/^UPDATE `?' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`? .*' . preg_quote( $text, '/' ) . '/s';
+	}
+
+	/**
+	 * Regex for the contract's activation.
+	 */
+	private static function activation(): string {
+		return self::contract_update( "'" . ContractStatus::ACTIVE . "'" );
+	}
+
+	/**
+	 * Regex for an insert into an engine table.
+	 *
+	 * @param string $table A `SchemaInstaller::TABLE_*` constant.
+	 */
+	private static function insert_into( string $table ): string {
+		return '/^INSERT INTO `?' . preg_quote( SchemaInstaller::get_table_name( $table ), '/' ) . '`? /';
+	}
+
+	/**
+	 * The writes after the draft, in order.
+	 *
+	 * @return array<string, array{0: string, 1: int, 2: bool, 3: int}> Regex, matches to let through,
+	 *                                                                  whether the draft has its terms, its cycles.
+	 */
+	public function provide_creation_writes(): array {
+		return [
+			'the plan snapshot'  => [ self::snapshot_insert(), 0, false, 0 ],
+			'its link'           => [ self::contract_update( 'plan_snapshot_id' ), 0, false, 0 ],
+			'the items snapshot' => [ self::snapshot_insert(), 1, true, 0 ],
+			'cycle 1'            => [ self::insert_into( SchemaInstaller::TABLE_CYCLES ), 0, true, 0 ],
+			'the billing day'    => [ self::insert_into( SchemaInstaller::TABLE_CONTRACT_META ), 0, true, 1 ],
+			'the activation'     => [ self::activation(), 0, true, 1 ],
+		];
+	}
+
+	/**
+	 * The plan is deleted and cannot be read, so every run works from the saved terms alone.
+	 *
+	 * @dataProvider provide_creation_writes
+	 *
+	 * @param string $write     Regex of the write that fails.
+	 * @param int    $skip      Matching writes to let through first.
+	 * @param bool   $has_terms Whether the draft is left with its terms.
+	 * @param int    $cycles    How many cycles the draft is left with.
+	 */
+	public function test_a_creation_cut_short_at_any_write_is_completed_by_the_resume( string $write, int $skip, bool $has_terms, int $cycles ): void {
+		$plan  = $this->make_plan( 'month' );
+		$order = $this->create_subscription_order( $this->create_customer() );
+		$this->check_out( $order, $plan );
+		$this->change_plan( $plan->get_id(), 'deleted' );
+		$this->fail_every_query( self::plan_read() );
+
+		$draft_id = $this->leave_draft( $order, $write, $skip );
+		$this->assertSame( $has_terms, null !== $this->get_contract( $draft_id )->get_plan_snapshot() );
+		$this->assertCount( $cycles, Contracts::get_cycles( $draft_id ) );
+
+		do_action( 'woocommerce_subscriptions_lite_resume_checkout', $order->get_id() );
+
+		$this->assert_created_on_monthly_terms( $order, $plan );
+		$contract = $this->get_contract( $draft_id );
+		$billed   = Contracts::get_cycles( $draft_id );
+		$items    = Contracts::get_snapshots( $draft_id, [ 'type' => SnapshotType::ITEMS ] );
+		$this->assertCount( 1, $billed );
+		$this->assertCount( 1, $items );
+		$this->assertSame( $contract->get_plan_snapshot()->get_id(), $billed[0]->get_plan_snapshot_id() );
+		$this->assertSame( $items[0]->get_id(), $billed[0]->get_items_snapshot_id() );
+		$this->assertSame( 15, BillingDay::read( $draft_id ) );
+	}
+
+	public function test_a_draft_without_usable_terms_is_a_failed_resume_until_the_cap(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_plan();
 		$order       = $this->create_subscription_order( $customer_id );
 		$this->apply_and_stamp( $order, $plan );
-		$draft_id = $this->leave_draft( $order );
-		( new PlanRepository() )->delete( $plan->get_id(), Package::EXTENSION_SLUG );
+		$draft_id = $this->leave_draft( $order, self::snapshot_insert() );
+		$this->break_saved_terms( $order, $plan );
 		$this->capture_log();
 		// Only the run's own reschedule may satisfy the pending check below.
 		ScheduledActions::unschedule( 'woocommerce_subscriptions_lite_resume_checkout', [ 'order_id' => $order->get_id() ] );
@@ -972,7 +1094,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		do_action( 'woocommerce_subscriptions_lite_resume_checkout', $order->get_id() );
 
 		$this->assertSame( ContractStatus::DRAFT, $this->get_contract( $draft_id )->get_status() );
-		$this->assertTrue( $this->has_logged( 'cannot be resumed: its plan no longer resolves' ) );
+		$this->assertTrue( $this->has_logged( 'no valid saved billing terms' ) );
 		$this->assertSame( '1', (string) wc_get_order( $order->get_id() )->get_meta( '_wcsl_resume_attempts' ), 'Counted as a failed run.' );
 		$this->assertCount( 1, $this->pending_resumes( $order->get_id() ), 'Resumed again later.' );
 
@@ -1051,30 +1173,14 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		return '/' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`? WHERE origin_order_id/';
 	}
 
-	/**
-	 * The reads that decide whether and how the order's contract is created.
-	 *
-	 * @return array<string, array{0: string}>
-	 */
-	public function provide_creation_reads(): array {
-		return [
-			'the plan read'       => [ 'plan' ],
-			'the contract lookup' => [ 'origin_order' ],
-		];
-	}
-
-	/**
-	 * @dataProvider provide_creation_reads
-	 * @param string $read Which read fails.
-	 */
-	public function test_a_failed_read_on_the_paid_transition_schedules_a_resume_without_a_deferral( string $read ): void {
+	public function test_a_failed_read_on_the_paid_transition_schedules_a_resume_without_a_deferral(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_plan();
 		$order       = $this->create_subscription_order( $customer_id );
 		$this->apply_and_stamp( $order, $plan );
 		$this->capture_log();
 
-		$this->fail_next_query( 'plan' === $read ? self::plan_read() : self::origin_order_read() );
+		$this->fail_next_query( self::origin_order_read() );
 		$order->update_status( OrderStatus::PROCESSING ); // Must not throw out of the hook.
 
 		$this->assertSame( [], Contracts::find_by_origin_order( $order->get_id() ) );
@@ -1100,7 +1206,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->capture_log();
 		add_filter( 'pre_as_schedule_single_action', '__return_zero' ); // Action Scheduler cannot store it.
 
-		$this->fail_next_query( self::plan_read() );
+		$this->fail_next_query( self::origin_order_read() );
 		$order->update_status( OrderStatus::PROCESSING );
 
 		$this->assertSame( [], $this->pending_resumes( $order->get_id() ) );
@@ -1111,13 +1217,13 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Mark the order paid while its plan read fails, so the paid transition creates nothing, and
+	 * Mark the order paid while its contract lookup fails, so the paid transition creates nothing, and
 	 * drop the resume it scheduled: only a resume run's own reschedule is pending afterwards.
 	 *
 	 * @param WC_Order $order The stamped order.
 	 */
 	private function pay_with_a_failed_read( WC_Order $order ): void {
-		$this->fail_next_query( self::plan_read() );
+		$this->fail_next_query( self::origin_order_read() );
 		$order->update_status( OrderStatus::PROCESSING );
 		ScheduledActions::unschedule( 'woocommerce_subscriptions_lite_resume_checkout', [ 'order_id' => $order->get_id() ] );
 		$this->assertSame( [], Contracts::find_by_origin_order( $order->get_id() ) );
@@ -1130,7 +1236,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->apply_and_stamp( $order, $plan );
 		$this->pay_with_a_failed_read( $order );
 
-		$this->fail_next_query( self::plan_read() );
+		$this->fail_next_query( self::origin_order_read() );
 		do_action( 'woocommerce_subscriptions_lite_resume_checkout', $order->get_id() );
 
 		$this->assertSame( [], Contracts::find_by_origin_order( $order->get_id() ) );
@@ -1147,7 +1253,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->pay_with_a_failed_read( $order );
 
 		for ( $run = 1; $run <= 3; $run++ ) {
-			$this->fail_next_query( self::plan_read() );
+			$this->fail_next_query( self::origin_order_read() );
 			do_action( 'woocommerce_subscriptions_lite_resume_checkout', $order->get_id() );
 		}
 
@@ -1157,20 +1263,16 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
-	/**
-	 * The draft's own plan read fails after the order's plans were classified: handled per draft
-	 * like any other failed resume, not thrown out of the resume.
-	 */
-	public function test_a_failed_plan_read_while_resuming_a_draft_is_a_failed_resume(): void {
+	public function test_a_failed_snapshot_write_while_resuming_a_draft_is_a_failed_resume(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_plan();
 		$order       = $this->create_subscription_order( $customer_id );
 		$this->apply_and_stamp( $order, $plan );
-		$draft_id = $this->leave_draft( $order );
+		$draft_id = $this->leave_draft( $order, self::snapshot_insert() );
 		ScheduledActions::unschedule( 'woocommerce_subscriptions_lite_resume_checkout', [ 'order_id' => $order->get_id() ] );
 		$this->capture_log();
 
-		$this->fail_next_query( self::plan_read(), 1 ); // The classification's read passes.
+		$this->fail_next_query( self::snapshot_insert() );
 		do_action( 'woocommerce_subscriptions_lite_resume_checkout', $order->get_id() );
 
 		$this->assertSame( ContractStatus::DRAFT, $this->get_contract( $draft_id )->get_status() );
