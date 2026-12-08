@@ -76,6 +76,10 @@ class SubscriptionsLiteTestsBootstrap {
 		// never breaks rollback isolation.
 		if ( class_exists( \WC_Install::class ) ) {
 			\WC_Install::install();
+
+			// Reload the roles, so users created by the tests get the capabilities WooCommerce just added.
+			$GLOBALS['wp_roles'] = null; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+			wp_roles();
 		}
 		SchemaInstaller::install();
 
