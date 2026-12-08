@@ -77,8 +77,8 @@ final class RenewalGatewayNoticeTest extends LiteIntegrationTestCase {
 
 		$this->assertStringContainsString( 'notice-warning', $output );
 		$this->assertStringNotContainsString( 'is-dismissible', $output );
-		$this->assertStringContainsString( esc_html__( 'Customers can\'t buy subscriptions.', 'woocommerce-subscriptions-lite' ), $output );
 		// wp_admin_notice() runs the message through wp_kses_post().
+		$this->assertStringContainsString( wp_kses_post( esc_html__( 'Customers can\'t buy subscriptions.', 'woocommerce-subscriptions-lite' ) ), $output );
 		$this->assertStringContainsString( wp_kses_post( RenewalGateways::get_setup_message() ), $output );
 	}
 
