@@ -792,31 +792,71 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', self::error_notices() );
 	}
 
-	public function test_a_container_child_key_passes_the_add_but_not_checkout_without_its_container(): void {
+	public function test_a_child_key_passes_the_add_only_while_ordering_again(): void {
 		[ $product_id ] = $this->make_product_on_plan( false );
 
-		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ 'bundled_by' => 'x' ] ) );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ 'order_again_bundled_by' => 'x' ] ) );
 		$this->assertSame( '', self::error_notices() );
 
-		// A checkout link can set any key, with no container plugin behind it.
-		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ 'bundled_by' => 'x' ] );
-		do_action( 'woocommerce_check_cart_items' );
-
-		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ 'bundled_by' => 'x' ] ) );
 	}
 
-	public function test_a_child_of_a_container_in_the_cart_needs_no_plan(): void {
-		require_once dirname( __DIR__ ) . '/Compatibility/container-plugin-function.php';
+	/**
+	 * The data each container plugin needs on a child line, with the key that names the container.
+	 *
+	 * @return array<string, array{0: string, 1: array<string, mixed>}>
+	 */
+	public function provide_container_children(): array {
+		return [
+			'Product Bundles'    => [
+				'bundled_by',
+				[
+					'bundled_item_id' => 1,
+					'stamp'           => [ 1 => [] ],
+				],
+			],
+			'Composite Products' => [
+				'composite_parent',
+				[
+					'composite_item' => '1',
+					'composite_data' => [ 1 => [] ],
+				],
+			],
+			'Mix and Match'      => [ 'mnm_container', [] ],
+		];
+	}
+
+	/**
+	 * @dataProvider provide_container_children
+	 *
+	 * @param string               $parent_key Key that names the container.
+	 * @param array<string, mixed> $child_data Other data of a child line.
+	 */
+	public function test_a_child_needs_no_plan_while_its_container_is_in_the_cart( string $parent_key, array $child_data ): void {
+		require_once dirname( __DIR__ ) . '/Compatibility/container-plugin-functions.php';
+		$this->enable_only_gateways( [ 'cod' ] );
+		wp_set_current_user( $this->create_customer() );
 		[ $product_id ] = $this->make_product_on_plan( false );
-		$container_key  = (string) WC()->cart->add_to_cart( $this->make_product() );
-		WC()->cart->add_to_cart( $product_id, 1, 0, [], [ 'bundled_by' => $container_key ] );
+		$container_id   = $this->make_product();
+		$this->make_virtual( $product_id );
+		$this->make_virtual( $container_id );
+		$container_key = (string) WC()->cart->add_to_cart( $container_id );
+		$child_key     = (string) WC()->cart->add_to_cart( $product_id, 1, 0, [], [ $parent_key => $container_key ] + $child_data );
+		$child         = WC()->cart->get_cart_item( $child_key );
+		wc_clear_notices();
 
 		do_action( 'woocommerce_check_cart_items' );
 		$this->assertSame( '', self::error_notices() );
+		$response = $this->place_store_api_order( 'cod' );
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 
-		unset( WC()->cart->cart_contents[ $container_key ] );
+		// The same line without its container.
+		WC()->cart->cart_contents = [ $child_key => $child ];
 		do_action( 'woocommerce_check_cart_items' );
 		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
+		wc_clear_notices();
+		$response = $this->place_store_api_order( 'cod' );
+		$this->assertSame( 409, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 	}
 
 	public function test_the_store_api_refuses_a_subscription_only_product_without_a_plan(): void {

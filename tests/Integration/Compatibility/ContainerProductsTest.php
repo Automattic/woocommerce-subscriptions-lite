@@ -18,17 +18,11 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 final class ContainerProductsTest extends LiteIntegrationTestCase {
 
 	/**
-	 * @testWith ["bundled_by"]
-	 *           ["order_again_bundled_by"]
-	 *           ["is_order_again_bundled"]
-	 *           ["composite_parent"]
+	 * @testWith ["order_again_bundled_by"]
 	 *           ["order_again_composite_parent"]
-	 *           ["is_order_again_composited"]
-	 *           ["mnm_container"]
 	 *           ["order_again_mnm_container"]
-	 *           ["is_order_again_mnm_item"]
 	 *
-	 * @param string $key Cart item data key a container plugin sets on a child.
+	 * @param string $key Cart item data key a container plugin sets on a child while ordering again.
 	 */
 	public function test_a_key_alone_looks_like_a_child_but_is_not_one( string $key ): void {
 		$this->assertTrue( ContainerProducts::maybe_is_child_cart_item( [ $key => 'x' ] ) );

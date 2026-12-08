@@ -47,6 +47,7 @@ use Exception;
 use RuntimeException;
 use WC_Cart;
 use WC_Product;
+use WP_Error;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
@@ -70,7 +71,6 @@ final class CartPlanHooks {
 	public const SELLING_PLAN_ID_KEY = '_wcsl_selling_plan_id';
 
 	/**
-	 * Applicability-aware resolver:    /**
 	 * Applicability-aware resolver: the plans that apply to a product. The
 	 * add-to-cart validation gate.
 	 *
@@ -321,9 +321,9 @@ final class CartPlanHooks {
 			return;
 		}
 		foreach ( $cart->get_cart() as $cart_item ) {
-			$error = $this->get_cart_item_error( $cart_item['data'], $cart_item );
-			if ( null !== $error && ! wc_has_notice( esc_html( $error['message'] ), 'error' ) ) {
-				wc_add_notice( esc_html( $error['message'] ), 'error' );
+			$error = $this->get_cart_item_error( $cart_item );
+			if ( null !== $error && ! wc_has_notice( esc_html( $error->get_error_message() ), 'error' ) ) {
+				wc_add_notice( esc_html( $error->get_error_message() ), 'error' );
 			}
 		}
 	}
@@ -331,14 +331,14 @@ final class CartPlanHooks {
 	/**
 	 * Refuse Store API (block) checkout for a line with an error.
 	 *
-	 * @param WC_Product           $product   Product of the cart item.
+	 * @param WC_Product           $product   Product of the cart item (unused).
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @throws RouteException When the line cannot be checked out.
 	 */
-	public function validate_cart_item( $product, array $cart_item = [] ): void {
-		$error = $this->get_cart_item_error( $product, $cart_item );
+	public function validate_cart_item( $product, array $cart_item ): void {
+		$error = $this->get_cart_item_error( $cart_item );
 		if ( null !== $error ) {
-			throw new RouteException( esc_html( $error['code'] ), esc_html( $error['message'] ), 409 );
+			throw new RouteException( esc_html( (string) $error->get_error_code() ), esc_html( $error->get_error_message() ), 409 );
 		}
 	}
 
@@ -346,44 +346,33 @@ final class CartPlanHooks {
 	 * Why a line cannot be checked out: its plan could not be read in this request or is no longer
 	 * available, or its product is subscription-only and it has no plan. Null when it can.
 	 *
-	 * @param WC_Product           $product   Product of the cart item.
 	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @return array{code: string, message: string}|null
 	 */
-	private function get_cart_item_error( WC_Product $product, array $cart_item ): ?array {
+	private function get_cart_item_error( array $cart_item ): ?WP_Error {
 		$cart_item_key = (string) ( $cart_item['key'] ?? '' );
-		$read_failed   = [
-			'code'    => 'woocommerce_subscriptions_lite_plan_read_failed',
-			'message' => self::get_checkout_failed_message(),
-		];
 		if ( isset( $this->unpriced_cart_items[ $cart_item_key ] ) ) {
-			return $read_failed;
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
 		}
 		try {
 			$plan = $this->resolve_line_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
-			return $read_failed;
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
 		}
 		if ( $plan instanceof PlanView ) {
 			return null;
 		}
+		$product = $cart_item['data'];
 		if ( (int) ( $cart_item[ self::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0 ) {
 			/* translators: %s: product name */
 			$message = __( 'The subscription plan you selected for "%s" is no longer available. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
-			return [
-				'code'    => 'woocommerce_subscriptions_lite_plan_unavailable',
-				'message' => sprintf( $message, $product->get_name() ),
-			];
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_unavailable', sprintf( $message, $product->get_name() ) );
 		}
 		// A container decides how its children are sold, so they need no plan.
 		if ( $this->resolver->needs_plan( $product->get_id() ) && ! ContainerProducts::is_child_cart_item( $cart_item ) ) {
 			/* translators: %s: product name */
 			$message = __( '"%s" can only be purchased on a subscription plan. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
-			return [
-				'code'    => 'woocommerce_subscriptions_lite_plan_required',
-				'message' => sprintf( $message, $product->get_name() ),
-			];
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_required', sprintf( $message, $product->get_name() ) );
 		}
 
 		return null;

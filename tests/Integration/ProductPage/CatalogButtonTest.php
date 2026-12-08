@@ -14,6 +14,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product;
 use WC_Product_Simple;
+use WC_Product_Variable;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\CatalogButton
@@ -82,14 +83,20 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Add to cart', $product->single_add_to_cart_text() );
 	}
 
-	public function test_products_without_a_direct_add_keep_their_button(): void {
+	public function test_a_variable_product_keeps_its_button(): void {
 		[ $parent_id ] = $this->make_variable_product();
+		// The parent is purchasable once it has its variations' price.
+		WC_Product_Variable::sync( $parent_id );
 		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
+
+		$this->assertSame( 'Select options', wc_get_product( $parent_id )->add_to_cart_text() );
+	}
+
+	public function test_a_product_without_a_price_keeps_its_button(): void {
 		$unpriced = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$unpriced->set_regular_price( '' );
 		$unpriced->set_price( '' );
 
-		$this->assertNotSame( 'Select plan', wc_get_product( $parent_id )->add_to_cart_text() );
 		$this->assertSame( 'Read more', $unpriced->add_to_cart_text(), 'Not purchasable.' );
 	}
 
