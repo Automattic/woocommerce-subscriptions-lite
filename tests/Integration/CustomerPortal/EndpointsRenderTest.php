@@ -508,7 +508,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$endpoints   = new Endpoints();
 		$this->capture_log();
 
-		// Skip 1: the unpaid-renewal cycles read (`UnpaidRenewal::find()`) runs first; the next one is `get_related_orders()`.
+		// Skip 1: the latest cycle read (`Cycles::get_latest()`) runs first; the next one is `get_related_orders()`.
 		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE contract_id/', 1 );
 		$html = $this->capture(
 			static function () use ( $endpoints, $contract_id ): void {

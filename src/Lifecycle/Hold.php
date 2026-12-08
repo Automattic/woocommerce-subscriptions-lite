@@ -168,7 +168,7 @@ final class Hold {
 	 * @param int $contract_id Contract id.
 	 */
 	private static function newest_period_end( int $contract_id ): ?string {
-		$head = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+		$head = Cycles::get_latest( $contract_id );
 
 		return null === $head ? null : $head->get_ends_at_gmt();
 	}

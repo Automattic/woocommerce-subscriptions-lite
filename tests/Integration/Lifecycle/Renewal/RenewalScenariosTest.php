@@ -19,12 +19,12 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\CustomerActionRules;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\UnpaidRenewal;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -530,9 +530,10 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		$this->run_due_dispatch( $this->now() );
 		$contract = $this->get_contract( $contract_id );
 
-		$this->assertNotNull( UnpaidRenewal::find( $contract ) );
-		$this->assertFalse( CustomerActionRules::can_reactivate( $contract->get_status(), null !== UnpaidRenewal::find( $contract ) ) );
-		$this->assertTrue( CustomerActionRules::needs_payment( $contract->get_status(), null !== UnpaidRenewal::find( $contract ) ) );
+		$needs_payment = Cycles::needs_payment( Cycles::get_latest( $contract->get_id() ) );
+		$this->assertTrue( $needs_payment );
+		$this->assertFalse( CustomerActionRules::can_reactivate( $contract->get_status(), $needs_payment ) );
+		$this->assertTrue( CustomerActionRules::needs_payment( $contract->get_status(), $needs_payment ) );
 
 		$this->expectException( LifecycleNotAllowedException::class );
 		( new Reactivation() )->reactivate( $contract_id );

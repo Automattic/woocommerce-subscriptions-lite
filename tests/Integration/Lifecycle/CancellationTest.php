@@ -18,6 +18,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
@@ -452,7 +453,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	private function assert_cancelled_with_order( int $contract_id, int $order_id ): void {
 		$order = wc_get_order( $order_id );
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( CycleStatus::CANCELLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( CycleStatus::CANCELLED, Cycles::get_latest( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::CANCELLED, $order->get_status() );
 		$this->assertFalse( $order->needs_payment() );
 		$this->assert_lock_released( $contract_id );
@@ -507,13 +508,13 @@ final class CancellationTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::ON_HOLD, wc_get_order( $order->get_id() )->get_status() );
-		$this->assertSame( CycleStatus::PROCESSING, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( CycleStatus::PROCESSING, Cycles::get_latest( $contract_id )->get_status() );
 
 		wc_get_order( $order->get_id() )->payment_complete();
 
 		$contract = $this->get_contract( $contract_id );
 		$this->assertTrue( wc_get_order( $order->get_id() )->is_paid() );
-		$this->assertSame( CycleStatus::BILLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( CycleStatus::BILLED, Cycles::get_latest( $contract_id )->get_status() );
 		$this->assertSame( ContractStatus::CANCELLED, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 	}
@@ -537,7 +538,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::ON_HOLD, wc_get_order( $order->get_id() )->get_status() );
-		$this->assertSame( CycleStatus::PROCESSING, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( CycleStatus::PROCESSING, Cycles::get_latest( $contract_id )->get_status() );
 	}
 
 	public function test_cancel_leaves_a_paid_renewal_order(): void {
@@ -546,7 +547,16 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		( new Cancellation() )->cancel( $contract_id );
 
 		$this->assertSame( OrderStatus::COMPLETED, wc_get_order( $order->get_id() )->get_status() );
-		$this->assertSame( CycleStatus::BILLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( CycleStatus::BILLED, Cycles::get_latest( $contract_id )->get_status() );
+	}
+
+	public function test_a_billed_renewal_set_to_failed_after_the_cancel_is_left_alone(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::CANCELLED, OrderStatus::COMPLETED, CycleStatus::BILLED );
+
+		wc_get_order( $order->get_id() )->update_status( OrderStatus::FAILED );
+
+		$this->assertSame( OrderStatus::FAILED, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertSame( CycleStatus::BILLED, Cycles::get_latest( $contract_id )->get_status() );
 	}
 
 	public function test_a_payment_arriving_for_the_cancelled_order_is_flagged_for_a_refund(): void {
@@ -557,7 +567,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 
 		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), 'Refund this payment' ) );
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( CycleStatus::CANCELLED, Contracts::get_cycles( $contract_id, 1 )[0]->get_status() );
+		$this->assertSame( CycleStatus::CANCELLED, Cycles::get_latest( $contract_id )->get_status() );
 	}
 
 	public function test_a_repeated_cancel_cancels_an_order_left_payable(): void {
@@ -582,7 +592,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
-		$this->assertTrue( $this->has_logged( sprintf( 'UnpaidRenewal: renewal order %d could not be cancelled with contract %d', $order->get_id(), $contract_id ) ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'Cancellation: renewal order %d could not be cancelled with contract %d', $order->get_id(), $contract_id ) ) );
 	}
 
 	public function test_an_error_in_an_order_callback_is_logged_and_the_contract_is_cancelled(): void {
@@ -598,6 +608,6 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		( new Cancellation() )->cancel( $contract_id );
 
 		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
-		$this->assertTrue( $this->has_logged( sprintf( 'UnpaidRenewal: cancelling renewal order %d with contract %d was cut short: Broken callback.', $order->get_id(), $contract_id ) ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'Cancellation: cancelling renewal order %d with contract %d was cut short: Broken callback.', $order->get_id(), $contract_id ) ) );
 	}
 }
