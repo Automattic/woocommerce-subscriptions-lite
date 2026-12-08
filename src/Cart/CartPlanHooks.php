@@ -26,8 +26,6 @@
  *  7. `woocommerce_check_cart_items` / `woocommerce_store_api_validate_cart_item` -
  *     refuse checkout while a line's plan could not be read, is no longer
  *     available, or is missing on a subscription-only product.
- *  8. `woocommerce_order_again_cart_item_data` - put the plan of the ordered line
- *     back on the cart item; 1. then refuses it when the plan is no longer offered.
  *
  * A failed plan read fails closed where money is decided: the add is refused,
  * checkout is refused or stopped, and the shopper never sees the database error.
@@ -48,7 +46,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 use Exception;
 use RuntimeException;
 use WC_Cart;
-use WC_Order_Item;
 use WC_Product;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
@@ -112,7 +109,6 @@ final class CartPlanHooks {
 		add_action( 'woocommerce_checkout_create_order_line_item', [ $instance, 'copy_to_line_item_meta' ], 10, 3 );
 		add_action( 'woocommerce_check_cart_items', [ $instance, 'check_cart_items' ] );
 		add_action( 'woocommerce_store_api_validate_cart_item', [ $instance, 'validate_cart_item' ], 10, 2 );
-		add_filter( 'woocommerce_order_again_cart_item_data', [ $instance, 'restore_plan' ], 10, 2 );
 	}
 
 	/**
@@ -312,22 +308,6 @@ final class CartPlanHooks {
 			return;
 		}
 		$order_item->add_meta_data( self::SELLING_PLAN_ID_KEY, (int) $plan->get_id(), true );
-	}
-
-	/**
-	 * Put the plan of the ordered line on the cart item when the shopper orders again.
-	 *
-	 * @param array<string, mixed> $cart_item_data Cart item data.
-	 * @param WC_Order_Item        $order_item     Line of the order being ordered again.
-	 * @return array<string, mixed>
-	 */
-	public function restore_plan( array $cart_item_data, $order_item ): array {
-		$plan_id = (int) $order_item->get_meta( self::SELLING_PLAN_ID_KEY );
-		if ( $plan_id > 0 ) {
-			$cart_item_data[ self::SELLING_PLAN_ID_KEY ] = $plan_id;
-		}
-
-		return $cart_item_data;
 	}
 
 	/**

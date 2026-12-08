@@ -16,7 +16,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
@@ -769,72 +768,13 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		return array_values( WC()->cart->get_cart() );
 	}
 
-	/**
-	 * An order with one line of a product, on a plan when given.
-	 *
-	 * @param int      $product_id Product id.
-	 * @param int|null $plan_id    Plan id on the line.
-	 */
-	private function make_order_of( int $product_id, ?int $plan_id ): WC_Order {
-		$order = wc_create_order( [ 'customer_id' => $this->create_customer() ] );
-		$order->add_product( wc_get_product( $product_id ) );
-		if ( null !== $plan_id ) {
-			$this->stamp_plan( $order, Plans::get( $plan_id ) );
-		}
-
-		return $order;
-	}
-
-	/**
-	 * @testWith [true]
-	 *           [false]
-	 *
-	 * @param bool $allow_one_time Whether the product also sells one-time.
-	 */
-	public function test_ordering_again_keeps_the_plan( bool $allow_one_time ): void {
-		[ $product_id, $plan_id ] = $this->make_product_on_plan( $allow_one_time );
-
-		$lines = $this->order_again( $this->make_order_of( $product_id, $plan_id ) );
-
-		$this->assertCount( 1, $lines );
-		$this->assertSame( $plan_id, $lines[0][ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
-		$this->assertSame( 18.0, (float) $lines[0]['data']->get_price(), 'The plan price.' );
-		$this->assertSame( '', self::error_notices() );
-		$this->assertSame( $lines[0]['key'], $this->add_to_cart( $product_id, $plan_id ), 'The same line as an add from the product page.' );
-	}
-
-	/**
-	 * @testWith ["deleted"]
-	 *           ["archived"]
-	 *
-	 * @param string $how How the plan went away.
-	 */
-	public function test_ordering_again_is_refused_when_the_plan_is_gone( string $how ): void {
-		[ $product_id, $plan_id ] = $this->make_product_on_plan();
-		$order                    = $this->make_order_of( $product_id, $plan_id );
-		if ( 'deleted' === $how ) {
-			( new PlanRepository() )->delete( $plan_id, Package::EXTENSION_SLUG );
-		} else {
-			$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
-		}
-
-		$this->assertSame( [], $this->order_again( $order ), 'Not added one-time either.' );
-		$this->assertStringContainsString( 'The selected subscription plan is not available for', self::error_notices() );
-	}
-
-	public function test_ordering_a_one_time_line_again_stays_one_time(): void {
-		[ $product_id ] = $this->make_product_on_plan();
-
-		$lines = $this->order_again( $this->make_order_of( $product_id, null ) );
-
-		$this->assertCount( 1, $lines );
-		$this->assertArrayNotHasKey( CartPlanHooks::SELLING_PLAN_ID_KEY, $lines[0] );
-	}
-
 	public function test_ordering_a_one_time_line_again_is_refused_once_the_product_is_subscription_only(): void {
 		[ $product_id ] = $this->make_product_on_plan( false );
 
-		$this->assertSame( [], $this->order_again( $this->make_order_of( $product_id, null ) ) );
+		$order = wc_create_order( [ 'customer_id' => $this->create_customer() ] );
+		$order->add_product( wc_get_product( $product_id ) );
+
+		$this->assertSame( [], $this->order_again( $order ) );
 		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
 	}
 

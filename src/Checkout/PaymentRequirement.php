@@ -300,7 +300,7 @@ final class PaymentRequirement {
 	 *
 	 * @param WC_Order $order The order.
 	 */
-	private static function order_has_item_with_plan( WC_Order $order ): bool {
+	public static function order_has_item_with_plan( WC_Order $order ): bool {
 		foreach ( $order->get_items() as $item ) {
 			if ( $item instanceof WC_Order_Item_Product && (int) $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) > 0 ) {
 				return true;

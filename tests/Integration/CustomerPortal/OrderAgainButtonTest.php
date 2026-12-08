@@ -11,6 +11,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\CustomerPor
 
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Order;
+use WC_Product_Simple;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\OrderAgainButton
@@ -29,17 +30,58 @@ final class OrderAgainButtonTest extends LiteIntegrationTestCase {
 		return (string) ob_get_clean();
 	}
 
-	public function test_a_renewal_order_has_no_button_and_a_first_order_keeps_it(): void {
-		$this->assertNotFalse( has_action( 'woocommerce_order_details_after_order_table', 'woocommerce_order_again_button' ) );
+	/**
+	 * A saved simple product.
+	 */
+	private static function make_product(): WC_Product_Simple {
+		$product = new WC_Product_Simple();
+		$product->set_regular_price( '20.00' );
+		$product->save();
+
+		return $product;
+	}
+
+	/**
+	 * A completed order of the current customer with one one-time item.
+	 */
+	private function make_completed_order(): WC_Order {
 		$customer_id = $this->create_customer();
 		wp_set_current_user( $customer_id );
-		$contract_id = $this->create_contract( $customer_id );
-		$first       = wc_get_order( $this->get_contract( $contract_id )->get_origin_order_id() );
-		$first->set_status( 'completed' );
-		$first->save();
-		$renewal = $this->create_renewal_order( $contract_id, $customer_id );
+		$order = wc_create_order( [ 'customer_id' => $customer_id ] );
+		$order->add_product( self::make_product() );
+		$order->set_status( 'completed' );
+		$order->save();
 
-		$this->assertStringContainsString( 'order_again=' . $first->get_id(), $this->render( $first ) );
+		return $order;
+	}
+
+	public function test_a_one_time_order_keeps_the_button(): void {
+		$order = $this->make_completed_order();
+
+		$this->assertStringContainsString( 'order_again=' . $order->get_id(), $this->render( $order ) );
+	}
+
+	public function test_an_order_with_only_plan_items_has_no_button(): void {
+		$order = $this->make_completed_order();
+		$this->stamp_plan( $order, $this->make_plan() );
+
+		$this->assertStringNotContainsString( 'order_again=', $this->render( $order ) );
+	}
+
+	public function test_an_order_with_plan_and_one_time_items_has_no_button(): void {
+		$order = $this->make_completed_order();
+		$this->stamp_plan( $order, $this->make_plan() );
+		$order->add_product( self::make_product() );
+		$order->save();
+
+		$this->assertStringNotContainsString( 'order_again=', $this->render( $order ) );
+	}
+
+	public function test_a_renewal_order_has_no_button(): void {
+		$customer_id = $this->create_customer();
+		wp_set_current_user( $customer_id );
+		$renewal = $this->create_renewal_order( $this->create_contract( $customer_id ), $customer_id );
+
 		$this->assertStringNotContainsString( 'order_again=', $this->render( $renewal ) );
 	}
 }
