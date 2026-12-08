@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\CustomerPortal;
 
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Order;
 use WC_Product_Simple;
@@ -75,6 +77,31 @@ final class OrderAgainButtonTest extends LiteIntegrationTestCase {
 		$order->save();
 
 		$this->assertStringNotContainsString( 'order_again=', $this->render( $order ) );
+	}
+
+	/**
+	 * @dataProvider provide_one_time_purchase
+	 *
+	 * @param bool $allow_one_time Whether the product on plans also sells one-time.
+	 */
+	public function test_a_one_time_order_has_the_button_only_while_its_products_sell_one_time( bool $allow_one_time ): void {
+		$order   = $this->make_completed_order();
+		$product = self::make_product();
+		$order->add_product( $product );
+		$order->save();
+		( new ApplicabilityStore() )->set( $product->get_id(), new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], $allow_one_time ) );
+
+		$this->assertSame( $allow_one_time, str_contains( $this->render( $order ), 'order_again=' ) );
+	}
+
+	/**
+	 * @return array<string, array{bool}>
+	 */
+	public static function provide_one_time_purchase(): array {
+		return [
+			'sold both ways'    => [ true ],
+			'subscription-only' => [ false ],
+		];
 	}
 
 	public function test_a_renewal_order_has_no_button(): void {
