@@ -106,7 +106,7 @@ final class CatalogButton {
 
 	/**
 	 * The block button's arguments. The form's submit button adds the product on the chosen plan,
-	 * so it is announced by its visible text, not by the "Select plan" label.
+	 * so its accessible label says that instead of "Select plan".
 	 *
 	 * @param array<string, mixed> $args    Button arguments.
 	 * @param WC_Product           $product Product.
@@ -114,7 +114,10 @@ final class CatalogButton {
 	 */
 	public function get_button_args( $args, $product ) {
 		if ( 'submit' === ( $args['attributes']['type'] ?? '' ) && self::needs_plan_selection( $product ) ) {
-			unset( $args['attributes']['aria-label'] );
+			/* translators: 1: button text, such as "Add to cart", 2: product name */
+			$label = __( '%1$s: &ldquo;%2$s&rdquo;', 'woocommerce-subscriptions-lite' );
+
+			$args['attributes']['aria-label'] = sprintf( $label, $product->single_add_to_cart_text(), $product->get_name() );
 		}
 
 		return $args;

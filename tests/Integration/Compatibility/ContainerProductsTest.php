@@ -24,13 +24,13 @@ final class ContainerProductsTest extends LiteIntegrationTestCase {
 	 *
 	 * @param string $key Cart item data key a container plugin sets on a child while ordering again.
 	 */
-	public function test_a_key_alone_looks_like_a_child_but_is_not_one( string $key ): void {
-		$this->assertTrue( ContainerProducts::maybe_is_child_cart_item( [ $key => 'x' ] ) );
+	public function test_an_order_again_key_alone_does_not_make_a_child( string $key ): void {
+		$this->assertTrue( ContainerProducts::has_order_again_child_key( [ $key => 'x' ] ) );
 		$this->assertFalse( ContainerProducts::is_child_cart_item( [ $key => 'x' ] ) );
 	}
 
 	public function test_an_ordinary_line_is_not_a_child(): void {
-		$this->assertFalse( ContainerProducts::maybe_is_child_cart_item( [ 'product_id' => 1 ] ) );
+		$this->assertFalse( ContainerProducts::has_order_again_child_key( [ 'product_id' => 1 ] ) );
 		$this->assertFalse( ContainerProducts::is_child_cart_item( [ 'product_id' => 1 ] ) );
 	}
 }

@@ -56,13 +56,14 @@ final class ContainerProducts {
 	}
 
 	/**
-	 * Whether the data of an item being added looks like a child's in an order placed again. It does
-	 * not check the container, which is not linked yet, and a checkout link can set the same keys:
-	 * check the cart line with {@see self::is_child_cart_item()} before it is paid for.
+	 * Whether an item being added has a key the plugins set on a child while ordering again. The
+	 * child is not linked to its container yet, so their functions cannot tell. A checkout link can
+	 * set the same keys: check the cart line with {@see self::is_child_cart_item()} before it is
+	 * paid for.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data.
 	 */
-	public static function maybe_is_child_cart_item( array $cart_item_data ): bool {
+	public static function has_order_again_child_key( array $cart_item_data ): bool {
 		return [] !== array_intersect_key( $cart_item_data, array_flip( self::ORDER_AGAIN_CHILD_KEYS ) );
 	}
 }

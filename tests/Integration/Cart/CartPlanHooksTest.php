@@ -792,13 +792,21 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', self::error_notices() );
 	}
 
-	public function test_a_child_key_passes_the_add_only_while_ordering_again(): void {
+	/**
+	 * @testWith ["order_again_bundled_by", "bundled_by"]
+	 *           ["order_again_composite_parent", "composite_parent"]
+	 *           ["order_again_mnm_container", "mnm_container"]
+	 *
+	 * @param string $order_again_key Key a container plugin sets on a child while ordering again.
+	 * @param string $parent_key      Key that names the container on a child line.
+	 */
+	public function test_a_child_key_passes_the_add_only_while_ordering_again( string $order_again_key, string $parent_key ): void {
 		[ $product_id ] = $this->make_product_on_plan( false );
 
-		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ 'order_again_bundled_by' => 'x' ] ) );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $order_again_key => 'x' ] ) );
 		$this->assertSame( '', self::error_notices() );
 
-		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ 'bundled_by' => 'x' ] ) );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $parent_key => 'x' ] ) );
 	}
 
 	/**

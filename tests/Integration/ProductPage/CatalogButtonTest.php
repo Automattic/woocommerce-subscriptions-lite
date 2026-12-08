@@ -51,7 +51,6 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_button_on_the_product_s_own_page_scrolls_to_the_form(): void {
-		$this->make_plan();
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$this->go_to( $product->get_permalink() );
 
@@ -61,8 +60,16 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		$this->assertFalse( $product->has_options(), 'The form starts valid.' );
 	}
 
-	public function test_only_the_form_s_submit_button_loses_the_select_plan_label(): void {
-		$this->make_plan();
+	public function test_a_button_on_another_product_s_page_opens_the_product_page(): void {
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->go_to( $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false )->get_permalink() );
+
+		$this->assertTrue( is_product() );
+		$this->assertSame( $product->get_permalink(), $product->add_to_cart_url() );
+		$this->assertTrue( $product->has_options() );
+	}
+
+	public function test_only_the_form_s_submit_button_is_labelled_as_an_add(): void {
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$label   = $product->add_to_cart_description();
 
@@ -78,9 +85,8 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		);
 		$link   = apply_filters( 'woocommerce_loop_add_to_cart_args', [ 'attributes' => [ 'aria-label' => $label ] ], $product );
 
-		$this->assertArrayNotHasKey( 'aria-label', $submit['attributes'] );
+		$this->assertSame( 'Add to cart: &ldquo;Coffee Box&rdquo;', $submit['attributes']['aria-label'] );
 		$this->assertSame( $label, $link['attributes']['aria-label'] );
-		$this->assertSame( 'Add to cart', $product->single_add_to_cart_text() );
 	}
 
 	public function test_a_variable_product_keeps_its_button(): void {
