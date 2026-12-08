@@ -32,9 +32,9 @@ use WC_Order;
 use WP_Error;
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
@@ -163,7 +163,7 @@ final class RowActionController {
 	 * @param int $contract_id Contract id.
 	 */
 	private static function renewal_order_build_failed( int $contract_id ): bool {
-		$head = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+		$head = Cycles::get_latest( $contract_id );
 
 		return null !== $head && CycleStatus::FAILED === $head->get_status() && RenewalProcessor::REASON_ORDER_BUILD_FAILED === $head->get_reason();
 	}

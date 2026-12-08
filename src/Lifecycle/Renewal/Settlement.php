@@ -23,6 +23,8 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
@@ -106,11 +108,6 @@ final class Settlement {
 	 * Cycle statuses a paid order settles from.
 	 */
 	private const PAYABLE_CYCLE_STATUSES = [ CycleStatus::PENDING, CycleStatus::PROCESSING, CycleStatus::FAILED ];
-
-	/**
-	 * Cycle statuses a failed order or an asynchronous charge moves on from.
-	 */
-	private const OPEN_CYCLE_STATUSES = [ CycleStatus::PENDING, CycleStatus::PROCESSING ];
 
 	/**
 	 * Bind the order status listeners.
@@ -572,6 +569,14 @@ final class Settlement {
 				$this->settle_paid( $renewal_order, $contract, $cycle, $utc_now, $lock );
 			} elseif ( $renewal_order->has_status( OrderStatus::FAILED ) ) {
 				$this->settle_failed( $renewal_order, $contract, $cycle, $utc_now, $lock );
+				if ( ContractStatus::CANCELLED === $contract->get_status() ) {
+					// Refused after the subscription was cancelled: a failed order could be paid again.
+					// The cycle is read again, because settle_failed() may have changed its status.
+					$failed_cycle = self::find_order_cycle( $order_id, $contract_id );
+					if ( null !== $failed_cycle ) {
+						Cancellation::cancel_unpaid_cycle( $failed_cycle, $lock );
+					}
+				}
 			} elseif ( $renewal_order->has_status( OrderStatus::ON_HOLD ) ) {
 				$this->settle_in_progress( $contract, $cycle, $lock );
 			} elseif ( self::is_dead( $renewal_order ) ) {
@@ -764,7 +769,7 @@ final class Settlement {
 	 * @param CycleView $cycle The cycle.
 	 */
 	private static function is_head( CycleView $cycle ): bool {
-		$head = Contracts::get_cycles( $cycle->get_contract_id(), 1 )[0] ?? null;
+		$head = Cycles::get_latest( $cycle->get_contract_id() );
 
 		return null !== $head && $head->get_id() === $cycle->get_id();
 	}
@@ -783,7 +788,7 @@ final class Settlement {
 	 * @param ContractLock      $lock     The held lock.
 	 */
 	private function settle_failed( WC_Order $order, ContractView $contract, CycleView $cycle, DateTimeImmutable $now, ContractLock $lock ): void {
-		if ( ! in_array( $cycle->get_status(), self::OPEN_CYCLE_STATUSES, true ) ) {
+		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			if ( CycleStatus::FAILED === $cycle->get_status() && self::REASON_PAYMENT_FAILED === $cycle->get_reason() ) {
 				self::record_failed_entry( $cycle, $order, max( 1, self::get_failure_count( $order ) ) );
 			}
@@ -870,7 +875,7 @@ final class Settlement {
 	 * @param ContractLock $lock     The held lock.
 	 */
 	private function settle_dead( ContractView $contract, CycleView $cycle, ContractLock $lock ): void {
-		if ( ! in_array( $cycle->get_status(), self::OPEN_CYCLE_STATUSES, true ) ) {
+		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			return;
 		}
 		$failed = self::fail_cycle( $cycle, self::REASON_ORDER_CANCELLED, $lock );

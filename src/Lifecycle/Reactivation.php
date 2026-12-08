@@ -23,7 +23,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDate;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\UnpaidRenewal;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -70,7 +69,7 @@ final class Reactivation {
 			}
 
 			// A renewal waiting on payment resumes the contract when it is paid, not before.
-			if ( null !== UnpaidRenewal::find( $contract ) ) {
+			if ( Cycles::needs_payment( Cycles::get_latest( $contract_id ) ) ) {
 				throw new LifecycleNotAllowedException( 'A renewal payment is outstanding.' );
 			}
 

@@ -37,10 +37,10 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\RelatedOrders;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\UnpaidRenewal;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -163,7 +163,8 @@ final class EngineDataProvider {
 	 * @return array<string, mixed>
 	 */
 	private function contract_to_detail( ContractView $contract ): array {
-		$unpaid_renewal = UnpaidRenewal::find( $contract );
+		$latest_cycle  = Cycles::get_latest( $contract->get_id() );
+		$needs_payment = Cycles::needs_payment( $latest_cycle );
 
 		return array_merge(
 			$this->contract_to_row( $contract, ContractPlans::for_contract( $contract ) ),
@@ -177,9 +178,9 @@ final class EngineDataProvider {
 				'tax_total'                => $contract->get_tax_total(),
 				'items'                    => $this->items( $contract ),
 				'addresses'                => $this->addresses( $contract ),
-				'has_unpaid_renewal'       => null !== $unpaid_renewal,
-				'unpaid_renewal_in_flight' => null !== $unpaid_renewal && CycleStatus::PROCESSING === $unpaid_renewal->get_status(),
-				'unpaid_order_pay_url'     => null === $unpaid_renewal ? '' : $this->get_pay_url( $unpaid_renewal->get_order_id() ),
+				'has_unpaid_renewal'       => $needs_payment,
+				'unpaid_renewal_in_flight' => $needs_payment && CycleStatus::PROCESSING === $latest_cycle->get_status(),
+				'unpaid_order_pay_url'     => $needs_payment ? $this->get_pay_url( $latest_cycle->get_order_id() ) : '',
 			]
 		);
 	}

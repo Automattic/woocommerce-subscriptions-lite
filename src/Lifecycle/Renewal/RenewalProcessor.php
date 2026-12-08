@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -66,7 +67,7 @@ final class RenewalProcessor {
 	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock ): ?WC_Order {
 		$contract_id = $contract->get_id();
 		$terms       = ContractPlans::get_billing_terms_for( $contract );
-		$head        = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+		$head        = Cycles::get_latest( $contract_id );
 		if ( null === $terms || null === $head ) {
 			$this->log( 'warning', sprintf( 'contract %d cannot be renewed: it has no plan with valid billing terms, or no billing chain; its next payment date is cleared.', $contract_id ), $contract_id );
 			Contracts::update(
@@ -128,7 +129,7 @@ final class RenewalProcessor {
 
 			$utc    = new DateTimeZone( 'UTC' );
 			$now    = new DateTimeImmutable( 'now', $utc );
-			$head   = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+			$head   = Cycles::get_latest( $contract_id );
 			$anchor = $contract->get_next_payment_gmt() ?? ( null === $head ? null : $head->get_ends_at_gmt() );
 
 			return $this->renew( $contract, null === $anchor ? $now : new DateTimeImmutable( $anchor, $utc ), $now, true, $lock );
@@ -153,7 +154,7 @@ final class RenewalProcessor {
 		$status = $contract->get_status();
 
 		return ContractStatus::ACTIVE === $status
-			|| ( ContractStatus::ON_HOLD === $status && null !== UnpaidRenewal::find( $contract ) );
+			|| ( ContractStatus::ON_HOLD === $status && Cycles::needs_payment( Cycles::get_latest( $contract->get_id() ) ) );
 	}
 
 	/**
