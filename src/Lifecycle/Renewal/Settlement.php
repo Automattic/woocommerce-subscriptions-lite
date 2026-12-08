@@ -110,11 +110,6 @@ final class Settlement {
 	private const PAYABLE_CYCLE_STATUSES = [ CycleStatus::PENDING, CycleStatus::PROCESSING, CycleStatus::FAILED ];
 
 	/**
-	 * Cycle statuses a failed order or an asynchronous charge moves on from.
-	 */
-	private const OPEN_CYCLE_STATUSES = [ CycleStatus::PENDING, CycleStatus::PROCESSING ];
-
-	/**
 	 * Bind the order status listeners.
 	 */
 	public static function register(): void {
@@ -793,7 +788,7 @@ final class Settlement {
 	 * @param ContractLock      $lock     The held lock.
 	 */
 	private function settle_failed( WC_Order $order, ContractView $contract, CycleView $cycle, DateTimeImmutable $now, ContractLock $lock ): void {
-		if ( ! in_array( $cycle->get_status(), self::OPEN_CYCLE_STATUSES, true ) ) {
+		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			if ( CycleStatus::FAILED === $cycle->get_status() && self::REASON_PAYMENT_FAILED === $cycle->get_reason() ) {
 				self::record_failed_entry( $cycle, $order, max( 1, self::get_failure_count( $order ) ) );
 			}
@@ -880,7 +875,7 @@ final class Settlement {
 	 * @param ContractLock $lock     The held lock.
 	 */
 	private function settle_dead( ContractView $contract, CycleView $cycle, ContractLock $lock ): void {
-		if ( ! in_array( $cycle->get_status(), self::OPEN_CYCLE_STATUSES, true ) ) {
+		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			return;
 		}
 		$failed = self::fail_cycle( $cycle, self::REASON_ORDER_CANCELLED, $lock );

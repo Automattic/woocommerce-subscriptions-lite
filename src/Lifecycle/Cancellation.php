@@ -25,7 +25,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
-use WC_Order;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -44,12 +43,6 @@ final class Cancellation {
 	 * Statuses {@see self::cancel()} moves to cancelled.
 	 */
 	private const CANCELLABLE_STATUSES = [ ContractStatus::DRAFT, ContractStatus::ACTIVE, ContractStatus::ON_HOLD, ContractStatus::PENDING_CANCELLATION ];
-
-	/**
-	 * Statuses of a renewal order the customer can still pay. An on-hold order is not one: its
-	 * payment awaits confirmation.
-	 */
-	private const PAYABLE_ORDER_STATUSES = [ OrderStatus::PENDING, OrderStatus::FAILED ];
 
 	/**
 	 * Whether a contract in `$status` can be cancelled now.
@@ -156,7 +149,7 @@ final class Cancellation {
 	 * @throws ContractLockedException If the lock was lost.
 	 */
 	public static function cancel_unpaid_cycle( CycleView $cycle, ContractLock $lock ): void {
-		$order = self::get_payable_order( $cycle );
+		$order = Cycles::get_payable_order( $cycle );
 		if ( null === $order ) {
 			return;
 		}
@@ -186,21 +179,6 @@ final class Cancellation {
 		} catch ( Throwable $e ) {
 			self::log_order_failure( sprintf( 'Cancellation: cancelling renewal order %d with contract %d was cut short: %s', $order_id, $contract_id, $e->getMessage() ), $contract_id, $order_id );
 		}
-	}
-
-	/**
-	 * The order of an unbilled cycle when the customer can still pay it, else null.
-	 *
-	 * @param CycleView $cycle The cycle.
-	 */
-	private static function get_payable_order( CycleView $cycle ): ?WC_Order {
-		if ( CycleStatus::BILLED === $cycle->get_status() ) {
-			return null;
-		}
-
-		$order = wc_get_order( (int) $cycle->get_order_id() );
-
-		return $order instanceof WC_Order && $order->has_status( self::PAYABLE_ORDER_STATUSES ) ? $order : null;
 	}
 
 	/**
@@ -255,7 +233,7 @@ final class Cancellation {
 			}
 
 			$latest_cycle = Cycles::get_latest( $contract_id );
-			if ( null !== $latest_cycle && null !== self::get_payable_order( $latest_cycle ) ) {
+			if ( null !== $latest_cycle && null !== Cycles::get_payable_order( $latest_cycle ) ) {
 				return $this->cancel_now( $contract, $latest_cycle, $lock );
 			}
 

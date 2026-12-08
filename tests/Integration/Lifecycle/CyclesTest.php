@@ -75,6 +75,33 @@ final class CyclesTest extends LiteIntegrationTestCase {
 		$this->assertFalse( Cycles::needs_payment( Cycles::get_latest( $this->contract_with_renewal( CycleStatus::BILLED, 'completed' ) ) ) );
 	}
 
+	/**
+	 * @dataProvider provide_payable_orders
+	 *
+	 * @param string $cycle_status Cycle status.
+	 * @param string $order_status Renewal order status.
+	 * @param bool   $payable      Whether the order can still be paid.
+	 */
+	public function test_the_payable_order_of_a_cycle( string $cycle_status, string $order_status, bool $payable ): void {
+		$latest = Cycles::get_latest( $this->contract_with_renewal( $cycle_status, $order_status ) );
+		$order  = Cycles::get_payable_order( $latest );
+
+		$this->assertSame( $payable ? $latest->get_order_id() : null, null === $order ? null : $order->get_id() );
+	}
+
+	/**
+	 * @return array<string, array{string, string, bool}>
+	 */
+	public function provide_payable_orders(): array {
+		return [
+			'pending order'                  => [ CycleStatus::PENDING, 'pending', true ],
+			'failed order'                   => [ CycleStatus::FAILED, 'failed', true ],
+			'on-hold order'                  => [ CycleStatus::PROCESSING, 'on-hold', false ],
+			'paid order'                     => [ CycleStatus::BILLED, 'completed', false ],
+			'billed cycle, order set failed' => [ CycleStatus::BILLED, 'failed', false ],
+		];
+	}
+
 	public function test_the_latest_cycle_is_the_newest(): void {
 		$latest = Cycles::get_latest( $this->contract_with_renewal( CycleStatus::PENDING ) );
 
