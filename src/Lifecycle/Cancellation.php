@@ -92,7 +92,7 @@ final class Cancellation {
 	}
 
 	/**
-	 * Cancel `$contract` and its unpaid newest cycle under the held lock.
+	 * Cancel `$contract`, and its newest cycle if its order can still be paid, under the held lock.
 	 *
 	 * @param ContractView   $contract     Contract in a cancellable status, or already cancelled.
 	 * @param CycleView|null $latest_cycle Its newest cycle, if any.
