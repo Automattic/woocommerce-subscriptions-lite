@@ -49,12 +49,37 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $product->has_options(), 'Block buttons and grouped products link to the page.' );
 	}
 
-	public function test_the_product_s_own_page_is_untouched(): void {
+	public function test_a_button_on_the_product_s_own_page_scrolls_to_the_form(): void {
+		$this->make_plan();
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$this->go_to( $product->get_permalink() );
 
-		$this->assertStringContainsString( 'Add to cart', $product->add_to_cart_description() );
+		$this->assertSame( 'Select plan', $product->add_to_cart_text() );
+		$this->assertSame( $product->get_permalink() . '#top', $product->add_to_cart_url() );
+		$this->assertFalse( $product->supports( 'ajax_add_to_cart' ) );
 		$this->assertFalse( $product->has_options(), 'The form starts valid.' );
+	}
+
+	public function test_only_the_form_s_submit_button_loses_the_select_plan_label(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$label   = $product->add_to_cart_description();
+
+		$submit = apply_filters(
+			'woocommerce_loop_add_to_cart_args',
+			[
+				'attributes' => [
+					'type'       => 'submit',
+					'aria-label' => $label,
+				],
+			],
+			$product
+		);
+		$link   = apply_filters( 'woocommerce_loop_add_to_cart_args', [ 'attributes' => [ 'aria-label' => $label ] ], $product );
+
+		$this->assertArrayNotHasKey( 'aria-label', $submit['attributes'] );
+		$this->assertSame( $label, $link['attributes']['aria-label'] );
+		$this->assertSame( 'Add to cart', $product->single_add_to_cart_text() );
 	}
 
 	public function test_products_without_a_direct_add_keep_their_button(): void {
