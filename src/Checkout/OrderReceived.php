@@ -23,14 +23,12 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
 use RuntimeException;
 use WC_Order;
@@ -40,8 +38,8 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Render the order's subscription (or a deferral warning) below the order table.
  *
- * Reads the contract through the engine facade and the plan through the Lite
- * catalog; covered by integration tests that render a real order end to end.
+ * Reads the contract, with its saved terms, through the engine facade; covered by
+ * integration tests that render a real order end to end.
  */
 final class OrderReceived {
 
@@ -54,7 +52,7 @@ final class OrderReceived {
 
 	/**
 	 * Print the subscription table, or the deferral warning, for an order. When the
-	 * subscription or its plan cannot be read, it prints nothing and logs the failure.
+	 * subscription or its terms cannot be read, it prints nothing and logs the failure.
 	 *
 	 * @param mixed $order A `WC_Order` (as the hook passes) or an order id.
 	 */
@@ -66,7 +64,6 @@ final class OrderReceived {
 
 		try {
 			$contract = $this->find_contract( $order );
-			$plan     = null !== $contract ? $this->find_plan( $contract->get_selling_plan_id() ) : null;
 		} catch ( RuntimeException $e ) {
 			wc_get_logger()->error(
 				sprintf( 'OrderReceived: failed to read the subscription of order %d: %s', $order->get_id(), $e->getMessage() ),
@@ -79,7 +76,7 @@ final class OrderReceived {
 		}
 
 		if ( null !== $contract ) {
-			$this->render_table( $contract, $plan );
+			$this->render_table( $contract );
 			return;
 		}
 
@@ -118,14 +115,13 @@ final class OrderReceived {
 	 * Mirrors WooCommerce's My Account orders-table markup so the theme styles it
 	 * identically to the order details table above it.
 	 *
-	 * @param ContractView  $contract The created contract.
-	 * @param PlanView|null $plan     The contract's plan, or null if gone.
+	 * @param ContractView $contract The created contract.
 	 */
-	private function render_table( ContractView $contract, ?PlanView $plan ): void {
+	private function render_table( ContractView $contract ): void {
 		$contract_id  = $contract->get_id();
 		$status       = $contract->get_status();
 		$url          = ( new Endpoints() )->detail_url( $contract_id );
-		$cadence      = $this->plan_cadence( $plan );
+		$cadence      = $this->get_cadence( $contract );
 		$amount       = wc_price( (float) $contract->get_billing_total(), [ 'currency' => (string) ( $contract->get_currency() ?? '' ) ] );
 		$next_gmt     = $contract->get_next_payment_gmt();
 		$next_ts      = null !== $next_gmt ? strtotime( $next_gmt . ' UTC' ) : false;
@@ -181,36 +177,17 @@ final class OrderReceived {
 	}
 
 	/**
-	 * The plan behind a contract, read from the Lite catalog in any status, or
-	 * null if gone or unset.
+	 * The price cadence suffix (`/ month`) of the contract's saved terms, or '' when it has no
+	 * usable ones. Reads the shared wording off {@see Formatter} so the checkout summary matches
+	 * the cart and portal without reaching into another surface's formatter.
 	 *
-	 * @param int|null $plan_id The selling plan id.
+	 * @param ContractView $contract The contract.
 	 */
-	private function find_plan( ?int $plan_id ): ?PlanView {
-		if ( null === $plan_id ) {
-			return null;
-		}
+	private function get_cadence( ContractView $contract ): string {
+		$snapshot = ContractTerms::get_snapshot_for( $contract );
+		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
 
-		$plan = Plans::get( $plan_id );
-
-		return null !== $plan && Package::EXTENSION_SLUG === $plan->get_extension_slug() ? $plan : null;
-	}
-
-	/**
-	 * The price cadence suffix (`/ month`) for a plan, or '' when there is no
-	 * plan or it has no usable billing terms. Reads the shared wording off {@see Formatter} so the checkout
-	 * summary matches the cart and portal without reaching into another surface's
-	 * formatter.
-	 *
-	 * @param PlanView|null $plan The contract's plan, or null if gone.
-	 */
-	private function plan_cadence( ?PlanView $plan ): string {
-		$terms = null === $plan ? null : BillingTerms::from_plan( $plan );
-		if ( null === $terms ) {
-			return '';
-		}
-
-		return Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
+		return null === $terms ? '' : Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
 	}
 
 	/**

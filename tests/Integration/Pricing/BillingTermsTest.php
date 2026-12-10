@@ -66,6 +66,24 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		$this->assertNull( $terms->get_trial_duration() );
 	}
 
+	public function test_reads_a_billing_policy_without_a_plan(): void {
+		$terms = BillingTerms::from_policy(
+			[
+				'period'   => 'week',
+				'interval' => 2,
+			]
+		);
+
+		$this->assertInstanceOf( BillingTerms::class, $terms );
+		$this->assertSame( 'week', $terms->get_period() );
+		$this->assertSame( 2, $terms->get_interval() );
+	}
+
+	public function test_an_absent_or_unbillable_policy_reads_as_no_terms(): void {
+		$this->assertNull( BillingTerms::from_policy( null ) );
+		$this->assertNull( BillingTerms::from_policy( [ 'period' => 'month' ] ) );
+	}
+
 	public function test_no_plan_reads_as_no_terms(): void {
 		$this->assertNull( BillingTerms::from_plan( null ) );
 	}

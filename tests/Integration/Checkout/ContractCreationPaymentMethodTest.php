@@ -14,6 +14,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
@@ -187,7 +188,38 @@ final class ContractCreationPaymentMethodTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * The rule reads the recurring total of the plan lines, not the order total: a fee is
+	 * A discount given as a negative fee is for this order only, so the renewals cost the full amount.
+	 *
+	 * @testWith ["cod", false]
+	 *           ["dummy", true]
+	 *
+	 * @param string $payment_method Gateway id.
+	 * @param bool   $can_renew      Whether the gateway can charge renewals.
+	 */
+	public function test_an_order_made_free_by_a_negative_fee_needs_a_gateway_that_can_renew( string $payment_method, bool $can_renew ): void {
+		$order = $this->plan_order( $payment_method );
+		$fee   = new WC_Order_Item_Fee();
+		$fee->set_name( 'Store credit' );
+		$fee->set_total( '-19.99' );
+		$order->add_item( $fee );
+		$order->calculate_totals( false );
+		$order->save();
+		$this->assertEqualsWithDelta( 0.0, (float) $order->get_total(), 0.0001, 'The order itself is free.' );
+
+		$order->update_status( OrderStatus::PROCESSING );
+
+		$totals = array_map(
+			static function ( ContractView $contract ): string {
+				return $contract->get_billing_total();
+			},
+			Contracts::find_by_origin_order( $order->get_id() )
+		);
+		$this->assertSame( $can_renew ? [ '19.99000000' ] : [], $totals );
+		$this->assertSame( $can_renew ? '' : ContractCreationHandler::REASON_PAYMENT_METHOD_CANNOT_RENEW, $this->deferral_reason( $order ) );
+	}
+
+	/**
+	 * The rule reads the recurring total, not the order total: a fee is
 	 * charged once, so a free plan line plus a fee still renews for 0.
 	 */
 	public function test_a_free_plan_line_with_a_paid_fee_on_a_gateway_that_cannot_renew_creates_the_contract(): void {

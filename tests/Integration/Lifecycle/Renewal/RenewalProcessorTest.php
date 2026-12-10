@@ -16,6 +16,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Payments;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
@@ -29,6 +30,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
 use DateTimeZone;
+use RuntimeException;
 use WC_Order;
 
 /**
@@ -179,6 +181,179 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID ], $this->get_history_types( $contract_id ) );
 		$this->assertSame( $cycle->get_id(), $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID )[0]->get_cycle_id() );
+	}
+
+	/**
+	 * The contract's cycles, oldest first.
+	 *
+	 * @param int $contract_id Contract id.
+	 * @return array<int, CycleView>
+	 */
+	private function cycles( int $contract_id ): array {
+		return array_reverse( Contracts::get_cycles( $contract_id ) );
+	}
+
+	/**
+	 * The payload of the items snapshot a cycle links to.
+	 *
+	 * @param CycleView $cycle Cycle.
+	 * @return array<array-key, mixed>
+	 */
+	private function get_billed_payload( CycleView $cycle ): array {
+		foreach ( Contracts::get_snapshots( $cycle->get_contract_id(), [ 'type' => SnapshotType::ITEMS ] ) as $snapshot ) {
+			if ( $snapshot->get_id() === $cycle->get_items_snapshot_id() ) {
+				return $snapshot->get_payload();
+			}
+		}
+		$this->fail( 'The cycle links to no items snapshot.' );
+	}
+
+	/**
+	 * Change the contract's line to 3 units for 30.00.
+	 *
+	 * @param int $contract_id Contract id.
+	 */
+	private function change_items( int $contract_id ): void {
+		$items                = $this->get_contract( $contract_id )->get_items() ?? [];
+		$items[0]['quantity'] = '3';
+		$items[0]['subtotal'] = '30.00';
+		$items[0]['total']    = '30.00';
+		Contracts::update(
+			$contract_id,
+			[
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'items'          => $items,
+				'billing_total'  => '30.00',
+			]
+		);
+	}
+
+	public function test_unchanged_renewals_share_the_terms_and_items_of_cycle_one(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+
+		$this->renew( $contract_id );
+		$this->renew_now_as_admin( $contract_id );
+
+		$cycles = $this->cycles( $contract_id );
+		$this->assertCount( 3, $cycles );
+		$terms = $this->get_contract( $contract_id )->get_plan_snapshot();
+		$this->assertNotNull( $terms );
+		$this->assertNotNull( $cycles[0]->get_items_snapshot_id() );
+		foreach ( $cycles as $cycle ) {
+			$this->assertSame( $terms->get_id(), $cycle->get_plan_snapshot_id() );
+			$this->assertSame( $cycles[0]->get_items_snapshot_id(), $cycle->get_items_snapshot_id() );
+		}
+		$this->assertCount( 1, Contracts::get_snapshots( $contract_id, [ 'type' => SnapshotType::ITEMS ] ) );
+	}
+
+	public function test_a_bogo_renewal_records_the_quantity_its_order_bills(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$this->store_terms( $contract_id, $this->make_plan( 'month', 1, null, [ 'pricing_policy' => [ 'policies' => [ [ 'type' => 'bogo' ] ] ] ] ) );
+
+		$order = $this->renew( $contract_id );
+
+		$this->assertInstanceOf( WC_Order::class, $order );
+		$lines = array_values( $order->get_items() );
+		$this->assertSame( 2, $lines[0]->get_quantity() );
+		[ $first, $renewal ] = $this->cycles( $contract_id );
+		$this->assertSame( '1.0000', $this->get_billed_payload( $first )['items'][0]['quantity'] );
+		$this->assertSame( '2.0000', $this->get_billed_payload( $renewal )['items'][0]['quantity'] );
+		$this->assertSame( '19.99000000', $this->get_billed_payload( $renewal )['items'][0]['total'], 'The bonus is free.' );
+	}
+
+	public function test_new_terms_apply_to_the_next_cycle_only(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$this->renew( $contract_id );
+		$old_terms = $this->get_contract( $contract_id )->get_plan_snapshot();
+		$this->store_terms( $contract_id, $this->make_plan( 'week' ) );
+		$new_terms = $this->get_contract( $contract_id )->get_plan_snapshot();
+		$this->assertNotNull( $old_terms );
+		$this->assertNotNull( $new_terms );
+
+		$this->renew_now_as_admin( $contract_id );
+
+		$linked = array_map(
+			static function ( CycleView $cycle ): ?int {
+				return $cycle->get_plan_snapshot_id();
+			},
+			$this->cycles( $contract_id )
+		);
+		$this->assertSame( [ $old_terms->get_id(), $old_terms->get_id(), $new_terms->get_id() ], $linked );
+	}
+
+	public function test_a_replacement_order_bills_the_changed_items_on_the_same_period_and_terms(): void {
+		$this->support_engine_charges( 'cod', 'failed' );
+		$contract_id = $this->make_contract();
+		$dead        = $this->renew( $contract_id );
+		$this->assertInstanceOf( WC_Order::class, $dead );
+		$dead->update_status( OrderStatus::CANCELLED );
+		$before = $this->head( $contract_id );
+		$this->change_items( $contract_id );
+		$this->store_terms( $contract_id, $this->make_plan( 'week' ) );
+		$this->support_engine_charges( 'cod' );
+
+		$this->renew_now_as_admin( $contract_id );
+
+		$after = $this->head( $contract_id );
+		$order = wc_get_order( $after->get_order_id() );
+		$this->assertSame( $before->get_id(), $after->get_id() );
+		$this->assertNotSame( $dead->get_id(), $order->get_id() );
+		$lines = array_values( $order->get_items() );
+		$this->assertSame( 3, $lines[0]->get_quantity() );
+		$this->assertSame( '30.00', $order->get_total() );
+		$this->assertSame( '30.00000000', $after->get_expected_total() );
+		$this->assertSame( '30.00000000', $this->get_billed_payload( $after )['billing_total'] );
+		$this->assertSame( '3.0000', $this->get_billed_payload( $after )['items'][0]['quantity'] );
+		$this->assertSame( $before->get_plan_snapshot_id(), $after->get_plan_snapshot_id() );
+		$this->assertSame( $before->get_starts_at_gmt(), $after->get_starts_at_gmt() );
+		$this->assertSame( $before->get_ends_at_gmt(), $after->get_ends_at_gmt() );
+	}
+
+	public function test_a_failed_order_that_can_still_be_paid_keeps_what_it_bills(): void {
+		$this->support_engine_charges( 'cod', 'failed' );
+		$contract_id = $this->make_contract();
+		$order       = $this->renew( $contract_id );
+		$this->assertInstanceOf( WC_Order::class, $order );
+		$before = $this->head( $contract_id );
+		$this->assertNotNull( $before->get_items_snapshot_id() );
+		$this->change_items( $contract_id );
+		$this->support_engine_charges( 'cod' );
+
+		$this->renew_now_as_admin( $contract_id );
+
+		$after    = $this->head( $contract_id );
+		$reloaded = wc_get_order( $order->get_id() );
+		$lines    = array_values( $reloaded->get_items() );
+		$this->assertTrue( $reloaded->is_paid() );
+		$this->assertSame( $order->get_id(), $after->get_order_id() );
+		$this->assertSame( 1, $lines[0]->get_quantity() );
+		$this->assertSame( '19.99', $reloaded->get_total() );
+		$this->assertSame( $before->get_expected_total(), $after->get_expected_total() );
+		$this->assertSame( $before->get_items_snapshot_id(), $after->get_items_snapshot_id() );
+	}
+
+	public function test_a_failed_snapshot_write_leaves_no_order_and_the_next_run_renews(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$this->change_items( $contract_id );
+		$this->fail_next_query( self::snapshot_insert() );
+
+		try {
+			$this->renew( $contract_id );
+			$this->fail( 'Expected the failed write to stop the run.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertSame( [], $this->renewal_order_ids() );
+			$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
+		}
+
+		$this->assertInstanceOf( WC_Order::class, $this->renew( $contract_id ) );
+
+		$this->assertCount( 2, $this->cycles( $contract_id ) );
+		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
+		$this->assertSame( '30.00000000', $this->get_billed_payload( $this->head( $contract_id ) )['billing_total'] );
 	}
 
 	public function test_a_failed_charge_fails_the_cycle_and_holds_the_contract(): void {
@@ -552,39 +727,48 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
 	}
 
-	public function test_a_contract_without_a_plan_is_parked(): void {
+	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan.
+	 */
+	public function test_a_renewal_keeps_the_saved_cadence_after_the_plan_changes( string $change ): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
-		Contracts::update(
-			$contract_id,
-			[
-				'extension_slug'  => Package::EXTENSION_SLUG,
-				'selling_plan_id' => 999999,
-			]
-		);
-		$this->capture_log();
+		$this->change_plan( (int) $this->get_contract( $contract_id )->get_selling_plan_id(), $change );
 
-		$this->assertNull( $this->renew( $contract_id ) );
+		$this->assertInstanceOf( WC_Order::class, $this->renew( $contract_id ) );
 
-		$this->assertNull( $this->get_contract( $contract_id )->get_next_payment_gmt() );
-		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( 1, $this->head( $contract_id )->get_count() );
-		$this->assertTrue( $this->has_logged( 'cannot be renewed: it has no plan with valid billing terms' ) );
+		$head = $this->head( $contract_id );
+		$this->assertSame( CycleStatus::BILLED, $head->get_status() );
+		$this->assertSame( $this->period_end, $head->get_ends_at_gmt() );
+		$this->assertSame( $this->period_end, $this->get_contract( $contract_id )->get_next_payment_gmt() );
 	}
 
-	public function test_a_contract_whose_plan_billing_is_not_billable_is_parked(): void {
+	public function test_a_contract_without_saved_terms_is_parked(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
-		$this->update_plan_unvalidated(
-			(int) $this->get_contract( $contract_id )->get_selling_plan_id(),
-			[
-				'billing_policy' => [
-					'period'     => 'month',
-					'interval'   => 1,
-					'max_cycles' => 0,
-				],
-			]
-		);
+		$this->remove_terms( $contract_id );
+
+		$this->assert_parked( $contract_id );
+	}
+
+	public function test_a_contract_whose_saved_terms_are_not_billable_is_parked(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$this->store_terms( $contract_id, $this->make_unvalidated_plan( 'month', 1, 0 ) );
+
+		$this->assert_parked( $contract_id );
+	}
+
+	/**
+	 * Assert a due renewal bills nothing, clears the next payment date and logs why.
+	 *
+	 * @param int $contract_id Contract id.
+	 */
+	private function assert_parked( int $contract_id ): void {
 		$this->capture_log();
 
 		$this->assertNull( $this->renew( $contract_id ) );
@@ -592,7 +776,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertNull( $this->get_contract( $contract_id )->get_next_payment_gmt() );
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
 		$this->assertSame( 1, $this->head( $contract_id )->get_count() );
-		$this->assertTrue( $this->has_logged( 'cannot be renewed: it has no plan with valid billing terms' ) );
+		$this->assertTrue( $this->has_logged( 'cannot be renewed: it has no valid saved billing terms' ) );
 	}
 
 	public function test_a_free_renewal_is_completed_without_a_charge(): void {

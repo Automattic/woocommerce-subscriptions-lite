@@ -8,10 +8,11 @@
  *     trial_duration: { length: int, unit: day|week|month|year } | null }
  *
  * {@see self::validate()} is the one rule for that payload and reports every problem at once;
- * {@see self::is_billable()} is true exactly when it reports no errors. A live plan is read
- * strictly: {@see self::from_plan()} returns terms only when the payload is billable. The
- * storefront, the cart, checkout, contract creation and renewal all use that one rule. A
- * missing plan reads as no terms (null). Reads never throw.
+ * {@see self::is_billable()} is true exactly when it reports no errors. Payloads are read
+ * strictly: {@see self::from_policy()} returns terms only when the payload is billable. The
+ * storefront, the cart and checkout read the plan ({@see self::from_plan()}), contract creation
+ * and renewal the saved terms, all with that one rule. A missing payload reads as no terms
+ * (null). Reads never throw.
  *
  * It also turns the cadence into dates: the first renewal of a new contract, the period a
  * renewal bills and the next due moment after it. Day and week steps are UTC instant
@@ -19,13 +20,13 @@
  * ({@see wp_timezone()}), keep the local time of day and land on the billing day, clamped to
  * the last day of a shorter month: billing day 31 runs 31 Jan, 28 Feb, 31 Mar, 30 Apr. Results
  * are in UTC. A due date within one day of its scheduled date (a store time zone or DST shift)
- * stays on the schedule. One further off (after a plan cadence change) re-anchors: the roll
+ * stays on the schedule. One further off (after the contract's cadence changed) re-anchors: the roll
  * keeps the due date's own day and returns it with the date ({@see BillingDate}) for the caller
  * to store.
  * Catch-up rule: a contract that comes back
  * due late (after a hold, an owner absence or a cron outage) bills one period - the one
  * containing now - and its next due moment is the end of that period, always in the future.
- * Periods follow the plan's cadence from the due anchor, never from the previous cycle's end.
+ * Periods follow the cadence from the due anchor, never from the previous cycle's end.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Pricing
  */
@@ -102,7 +103,7 @@ final class BillingTerms {
 	private $billing_day;
 
 	/**
-	 * Build from parsed values; use {@see self::from_plan()}.
+	 * Build from parsed values; use {@see self::from_policy()}.
 	 *
 	 * @param string                                $period         Billing period.
 	 * @param int                                   $interval       Periods per cycle.
@@ -158,13 +159,31 @@ final class BillingTerms {
 	 * @param PlanView|null $plan Plan.
 	 */
 	public static function from_plan( ?PlanView $plan ): ?self {
-		if ( null === $plan ) {
+		return null === $plan ? null : self::from_policy( $plan->get_billing_policy() );
+	}
+
+	/**
+	 * Terms from a `billing_policy` payload; null when it is absent or not billable
+	 * (see {@see self::is_billable()}).
+	 *
+	 * @param array<string, mixed>|null $policy Billing payload.
+	 */
+	public static function from_policy( ?array $policy ): ?self {
+		if ( null === $policy || ! self::is_billable( $policy ) ) {
 			return null;
 		}
 
-		$policy = $plan->get_billing_policy();
+		$trial = $policy['trial_duration'] ?? null;
 
-		return self::is_billable( $policy ) ? self::from_policy( $policy ) : null;
+		return new self(
+			$policy['period'],
+			$policy['interval'],
+			Integers::parse( $policy['max_cycles'] ?? null ),
+			is_array( $trial ) ? [
+				'length' => $trial['length'],
+				'unit'   => $trial['unit'],
+			] : null
+		);
 	}
 
 	/**
@@ -536,25 +555,6 @@ final class BillingTerms {
 		wc_get_logger()->warning(
 			sprintf( 'BillingTerms::%s(): rolling forward from %s exhausted the roll cap; restarted from now, one cadence ahead.', $method, $from->format( 'Y-m-d H:i:s' ) ),
 			[ 'source' => Package::EXTENSION_SLUG ]
-		);
-	}
-
-	/**
-	 * Terms from a payload {@see self::validate()} accepted; no checks of its own.
-	 *
-	 * @param array<string, mixed> $policy Billing payload.
-	 */
-	private static function from_policy( array $policy ): self {
-		$trial = $policy['trial_duration'] ?? null;
-
-		return new self(
-			$policy['period'],
-			$policy['interval'],
-			Integers::parse( $policy['max_cycles'] ?? null ),
-			is_array( $trial ) ? [
-				'length' => $trial['length'],
-				'unit'   => $trial['unit'],
-			] : null
 		);
 	}
 

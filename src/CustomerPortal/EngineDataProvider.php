@@ -18,9 +18,9 @@
  * reading its orders, so a foreign or unknown contract is already turned away before any
  * order read runs and no orders can leak across customers.
  *
- * Cadence (`billing_period` / `billing_interval`) is read off the contract's live plan
- * (one batched read per list page) and degrades to an empty period / zero interval when
- * the plan does not resolve.
+ * Cadence (`billing_period` / `billing_interval`) is read off the contract's saved terms,
+ * which the engine loads with the contracts, and degrades to an empty period / zero interval
+ * when the contract has no usable ones.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\CustomerPortal
  */
@@ -33,14 +33,12 @@ use DateTimeInterface;
 use WC_Order;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\RelatedOrders;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -64,11 +62,10 @@ final class EngineDataProvider {
 	 */
 	public function get_contracts_for_customer( int $customer_id, int $limit = 20, int $offset = 0 ): array {
 		$contracts = Contracts::list_for_customer( $customer_id, $limit, $offset, CustomerVisibility::get_list_args() );
-		$plans     = ContractPlans::for_contracts( $contracts );
 
 		$rows = [];
 		foreach ( $contracts as $contract ) {
-			$rows[] = $this->contract_to_row( $contract, $plans[ (int) $contract->get_selling_plan_id() ] ?? null );
+			$rows[] = $this->contract_to_row( $contract );
 		}
 		return $rows;
 	}
@@ -133,12 +130,11 @@ final class EngineDataProvider {
 	/**
 	 * Reduce a contract to the domain-ish list-row array {@see ViewModel::build_row()} reads.
 	 *
-	 * @param ContractView  $contract The contract.
-	 * @param PlanView|null $plan     The contract's live plan.
+	 * @param ContractView $contract The contract.
 	 * @return array<string, mixed>
 	 */
-	private function contract_to_row( ContractView $contract, ?PlanView $plan ): array {
-		$cadence = $this->billing_cadence( $plan );
+	private function contract_to_row( ContractView $contract ): array {
+		$cadence = $this->billing_cadence( $contract );
 
 		return [
 			'id'               => (int) $contract->get_id(),
@@ -167,7 +163,7 @@ final class EngineDataProvider {
 		$needs_payment = Cycles::needs_payment( $latest_cycle );
 
 		return array_merge(
-			$this->contract_to_row( $contract, ContractPlans::for_contract( $contract ) ),
+			$this->contract_to_row( $contract ),
 			[
 				'start_gmt'                => $contract->get_start_gmt(),
 				'end_gmt'                  => $contract->get_end_gmt(),
@@ -285,16 +281,17 @@ final class EngineDataProvider {
 	}
 
 	/**
-	 * The billing cadence (`period`, `interval`) of a contract's live plan.
+	 * The billing cadence (`period`, `interval`) of a contract's saved terms.
 	 *
-	 * No plan (or an unusable billing policy) degrades to an empty period and a zero
-	 * interval, which the view-model renders as a price with no cadence suffix.
+	 * No usable terms degrade to an empty period and a zero interval, which the view-model
+	 * renders as a price with no cadence suffix.
 	 *
-	 * @param PlanView|null $plan The contract's live plan.
+	 * @param ContractView $contract The contract.
 	 * @return array{period: string, interval: int}
 	 */
-	private function billing_cadence( ?PlanView $plan ): array {
-		$terms = BillingTerms::from_plan( $plan );
+	private function billing_cadence( ContractView $contract ): array {
+		$snapshot = ContractTerms::get_snapshot_for( $contract );
+		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
 		if ( null !== $terms ) {
 			return [
 				'period'   => $terms->get_period(),

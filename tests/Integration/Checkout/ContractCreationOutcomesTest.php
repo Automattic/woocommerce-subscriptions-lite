@@ -3,7 +3,7 @@
  * Integration tests for ContractCreationHandler: recurring money facts of taxed,
  * discounted and multi-line orders, an activation write that fails, a contract
  * insert that fails (noted, resumed automatically), a contract field the engine
- * refuses (deferred), and a plan billing payload that does not parse.
+ * refuses (deferred), and saved billing terms that do not parse.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -14,16 +14,22 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use WC_Coupon;
 use WC_Order;
+use WC_Order_Item_Fee;
 use WC_Order_Item_Product;
 use WC_Order_Item_Shipping;
 use WC_Product_Simple;
+use WC_Tax;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler
@@ -82,16 +88,56 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * Add a fee with explicit total and tax.
+	 *
+	 * @param WC_Order $order The order.
+	 * @param string   $total Fee total.
+	 * @param string   $tax   Fee tax.
+	 */
+	private function add_fee( WC_Order $order, string $total, string $tax ): void {
+		$fee = new WC_Order_Item_Fee();
+		$fee->set_name( 'Handling' );
+		$fee->set_total( $total );
+		$fee->set_taxes( [ 'total' => [ 1 => $tax ] ] );
+		$order->add_item( $fee );
+	}
+
+	/**
+	 * Set the order's own discount, cart tax and total from its items, as checkout stores them.
+	 *
+	 * @param WC_Order    $order The order.
+	 * @param string|null $total Order total, when it is not the sum of the rounded items.
+	 */
+	private function set_totals( WC_Order $order, ?string $total ): void {
+		$items    = 0.0;
+		$tax      = 0.0;
+		$discount = 0.0;
+		foreach ( $order->get_items( [ 'line_item', 'fee' ] ) as $item ) {
+			$items += (float) $item->get_total();
+			$tax   += (float) $item->get_total_tax();
+			if ( $item instanceof WC_Order_Item_Product ) {
+				$discount += (float) $item->get_subtotal() - (float) $item->get_total();
+			}
+		}
+
+		$order->set_discount_total( (string) $discount );
+		$order->set_cart_tax( (string) $tax );
+		$order->set_total( $total ?? (string) ( $items + $tax + (float) $order->get_shipping_total() + (float) $order->get_shipping_tax() ) );
+	}
+
+	/**
 	 * Run the checkout mapping and read the contract back.
 	 *
-	 * @param WC_Order $order The order, saved by this call.
+	 * @param WC_Order    $order The order, saved by this call.
+	 * @param string|null $total Order total, when it is not the sum of the rounded items.
 	 */
-	private function create( WC_Order $order ): ContractView {
+	private function create( WC_Order $order, ?string $total = null ): ContractView {
+		$this->set_totals( $order, $total );
 		$order->save();
 		$plan = $this->make_plan();
 		$this->stamp_plan( $order, $plan );
 
-		$created = ( new ContractCreationHandler() )->create_contract( $order, $plan );
+		$created = ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) );
 		$this->assertInstanceOf( ContractView::class, $created );
 
 		// Written under the checkout lock, so the returned view still shows it; a fresh read
@@ -105,7 +151,7 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Every public getter of the view except the lock state, by method name.
+	 * Every public getter of the view except the lock state, by method name; a snapshot as its id.
 	 *
 	 * @param ContractView $view The view.
 	 * @return array<string, mixed>
@@ -114,7 +160,8 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 		$fields = [];
 		foreach ( get_class_methods( $view ) as $method ) {
 			if ( 0 === strpos( $method, 'get_' ) && 'get_lock_state' !== $method ) {
-				$fields[ $method ] = $view->$method();
+				$value             = $view->$method();
+				$fields[ $method ] = $value instanceof SnapshotView ? $value->get_id() : $value;
 			}
 		}
 
@@ -127,10 +174,78 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 
 		$view = $this->create( $order );
 
-		$this->assertSame( '45.10000000', $view->get_billing_total(), 'Line total + line tax + shipping + shipping tax.' );
-		$this->assertSame( '4.10000000', $view->get_tax_total() );
-		$this->assertSame( '4.00000000', $view->get_discount_total() );
-		$this->assertSame( '5.00000000', $view->get_shipping_total() );
+		$this->assertSame( '45.10000000', $view->get_billing_total() );
+		$this->assertSame( '45.10', $order->get_total() );
+		$this->assertSame( '4.10000000', $view->get_tax_total(), 'Line tax and shipping tax.' );
+		$this->assertSame( '4.00000000', $view->get_discount_total(), 'Without tax.' );
+		$this->assertSame( '5.00000000', $view->get_shipping_total(), 'Without tax.' );
+	}
+
+	public function test_a_coupon_on_tax_inclusive_prices_renews_at_the_order_total(): void {
+		$this->enable_tax_inclusive_prices( '21.0000' );
+		$order   = $this->create_subscription_order( $this->create_customer(), [ 'price' => '9.99' ] );
+		$product = new WC_Product_Simple();
+		$product->set_regular_price( '4.99' );
+		$product->save();
+		$order->add_product( $product, 3 );
+		$coupon = new WC_Coupon();
+		$coupon->set_code( 'ten-percent' );
+		$coupon->set_discount_type( 'percent' );
+		$coupon->set_amount( '10' );
+		$coupon->save();
+		$order->apply_coupon( 'ten-percent' );
+		$order->calculate_totals();
+		$plan = $this->make_plan();
+		$this->stamp_plan( $order, $plan );
+
+		$view = ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) );
+
+		$this->assertInstanceOf( ContractView::class, $view );
+		$this->assertGreaterThan( 0, (float) $order->get_discount_tax() );
+		$this->assertEqualsWithDelta( (float) $order->get_total(), (float) $view->get_billing_total(), 0.00000001 );
+		$this->assertEqualsWithDelta( (float) $order->get_discount_total(), (float) $view->get_discount_total(), 0.00000001, 'Without tax.' );
+		$this->assertEqualsWithDelta( (float) $order->get_total_tax(), (float) $view->get_tax_total(), 0.00000001 );
+	}
+
+	public function test_the_billing_total_adds_up_the_lines_when_the_order_total_differs_by_a_cent(): void {
+		$order = $this->new_order();
+		$this->add_line( $order, '4.13', '4.13', '0.86' );
+		$this->add_line( $order, '4.13', '4.13', '0.86' );
+
+		$view = $this->create( $order, '9.99' );
+
+		$this->assertSame( '9.98000000', $view->get_billing_total(), 'The lines and their tax, not the 9.99 order total.' );
+	}
+
+	public function test_a_taxed_fee_is_in_neither_the_billing_total_nor_the_tax(): void {
+		$order = $this->new_order( '5', '0.5' );
+		$this->add_line( $order, '20', '20', '2' );
+		$this->add_fee( $order, '3', '0.3' );
+
+		$view = $this->create( $order );
+
+		$this->assertSame( '30.80', $order->get_total() );
+		$this->assertSame( '27.50000000', $view->get_billing_total() );
+		$this->assertSame( '2.50000000', $view->get_tax_total() );
+
+		$cycles    = Contracts::get_cycles( $view->get_id() );
+		$snapshots = Contracts::get_snapshots( $view->get_id(), [ 'type' => SnapshotType::ITEMS ] );
+		$this->assertCount( 1, $cycles );
+		$this->assertCount( 1, $snapshots );
+		$this->assertSame( $snapshots[0]->get_id(), $cycles[0]->get_items_snapshot_id() );
+		$this->assertSame( '27.50000000', $cycles[0]->get_expected_total(), 'The cycle has the recurring total.' );
+		$this->assertSame( '27.50000000', $snapshots[0]->get_payload()['billing_total'] );
+	}
+
+	public function test_a_fee_taxed_at_subtotal_leaves_a_billing_total_in_the_store_decimals(): void {
+		update_option( 'woocommerce_tax_round_at_subtotal', 'yes' );
+		$order = $this->new_order();
+		$this->add_line( $order, '20', '20', '1.65' );
+		$this->add_fee( $order, '3', '0.2475' );
+
+		$view = $this->create( $order, '24.90' );
+
+		$this->assertSame( '21.65000000', $view->get_billing_total() );
 	}
 
 	public function test_a_multi_line_order_sums_every_plan_line(): void {
@@ -198,8 +313,8 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 		$order->set_status( 'processing' );
 		$order->save();
 
-		// A digit-string interval: the strict billing parser contract creation uses
-		// refuses it, so the line's plan does not resolve as billable.
+		// A digit-string interval: the strict billing parser refuses it, so the terms
+		// saved on the line cannot be billed.
 		$plan = $this->make_unvalidated_plan(
 			'month',
 			1,
@@ -217,7 +332,7 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 		( new ContractCreationHandler() )->create_contracts_for_order( $order->get_id() );
 
 		$this->assertSame( [], Contracts::find_by_origin_order( $order->get_id() ) );
-		$this->assertSame( ContractCreationHandler::REASON_PLAN_UNAVAILABLE, $this->deferral_reason( $order ), 'The stamped line whose plan is not billable defers the order.' );
+		$this->assertSame( ContractCreationHandler::REASON_PLAN_UNAVAILABLE, $this->deferral_reason( $order ), 'A line whose saved terms cannot be billed defers the order.' );
 		$this->assertNotEmpty( $this->get_order_notes_containing( $order->get_id(), 'plan_unavailable' ), 'An order note records the deferral.' );
 	}
 
@@ -308,6 +423,29 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], Contracts::find_by_origin_order( $order->get_id() ) );
 		$this->assertSame( ContractCreationHandler::REASON_CREATION_FAILED, $this->deferral_reason( $order ) );
 		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), 'creation_failed' ), 'The deferral flag stops the retry.' );
+	}
+
+	/**
+	 * Charge tax at `$rate` percent everywhere, included in product prices.
+	 *
+	 * @param string $rate Tax rate.
+	 */
+	private function enable_tax_inclusive_prices( string $rate ): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', 'yes' );
+		WC_Tax::_insert_tax_rate(
+			[
+				'tax_rate_country'  => '',
+				'tax_rate_state'    => '',
+				'tax_rate'          => $rate,
+				'tax_rate_name'     => 'VAT',
+				'tax_rate_priority' => 1,
+				'tax_rate_compound' => 0,
+				'tax_rate_shipping' => 1,
+				'tax_rate_order'    => 1,
+				'tax_rate_class'    => '',
+			]
+		);
 	}
 
 	/**

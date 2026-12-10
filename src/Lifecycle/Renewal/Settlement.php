@@ -4,8 +4,9 @@
  *
  * Moves the cycle of a Lite renewal order by compare-and-set under the contract lock when the
  * order's status changes: paid bills it, failed or dead (cancelled, trashed or deleted unpaid)
- * fails it and puts the contract on the system hold, on-hold awaits the charge. A settlement
- * refused by another lock, or cut short by a storage failure, is retried
+ * fails it and puts the contract on the system hold, on-hold awaits the charge. A paid order
+ * that another one replaced is only flagged for the merchant. A settlement refused by another
+ * lock, or cut short by a storage failure, is retried
  * (`woocommerce_subscriptions_lite_settle_order`); failed retry runs are capped per order.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal
@@ -30,7 +31,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\ScheduledActions;
 use DateTimeImmutable;
@@ -536,7 +537,7 @@ final class Settlement {
 				return null;
 			}
 
-			return $this->settle_replaced_paid( $renewal_order, $now );
+			return $this->settle_replaced_paid( $renewal_order );
 		}
 
 		$utc_now  = ( $now ?? new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) ) )->setTimezone( new DateTimeZone( 'UTC' ) );
@@ -557,12 +558,12 @@ final class Settlement {
 
 			$cycle = self::find_order_cycle( $order_id, $contract_id );
 			if ( null === $cycle ) {
-				// The order was relinked away before the lock: settle it as a replaced order.
+				// Another order took the cycle before the lock: settle this one as a replaced order.
 				if ( ! $renewal_order->is_paid() ) {
 					return null;
 				}
 
-				return $this->settle_replaced_paid( $renewal_order, $now );
+				return $this->settle_replaced_paid( $renewal_order );
 			}
 
 			if ( $renewal_order->is_paid() ) {
@@ -697,7 +698,7 @@ final class Settlement {
 			return false;
 		}
 
-		$terms = ContractPlans::get_billing_terms_for( $contract );
+		$terms = ContractTerms::get_billing_terms_for( $contract );
 		$next  = null === $terms
 			? null
 			: $terms->get_next_due_after( new DateTimeImmutable( $cycle->get_ends_at_gmt(), new DateTimeZone( 'UTC' ) ), $now );
@@ -732,6 +733,16 @@ final class Settlement {
 			$lock
 		);
 		HoldAnchor::clear( $lock );
+		if ( null !== $active_contract && null === $next ) {
+			wc_get_logger()->warning(
+				sprintf( 'Settlement: contract %d has no valid saved billing terms; its renewal is paid and its next payment date is cleared.', $contract_id ),
+				[
+					'source'      => Package::EXTENSION_SLUG,
+					'contract_id' => $contract_id,
+					'order_id'    => $order->get_id(),
+				]
+			);
+		}
 
 		return null !== $active_contract && ContractStatus::ON_HOLD === $status;
 	}
@@ -759,7 +770,7 @@ final class Settlement {
 
 		// An active contract with no due moment and no billing terms stays parked.
 		return null === $resumes_at
-			? null === ContractPlans::get_billing_terms_for( $contract )
+			? null === ContractTerms::get_billing_terms_for( $contract )
 			: $resumes_at >= (string) $cycle->get_ends_at_gmt();
 	}
 
@@ -985,16 +996,14 @@ final class Settlement {
 	}
 
 	/**
-	 * A replaced renewal order was paid after all. While its renewal is unpaid and not in
-	 * flight, it takes the renewal back (relink, cancel the unpaid replacement, settle);
-	 * otherwise it is flagged once for a refund. Runs under the lock of the contract named on
-	 * the order.
+	 * A replaced renewal order was paid after all: it is flagged once, and the merchant decides
+	 * which payment to keep. Its cycle stays with the order that replaced it. Runs under the lock
+	 * of the contract named on the order.
 	 *
-	 * @param WC_Order               $order The paid replaced order.
-	 * @param DateTimeImmutable|null $now   The current moment.
+	 * @param WC_Order $order The paid replaced order.
 	 * @return WP_Error|null A lock conflict when another operation holds the lock, else null.
 	 */
-	private function settle_replaced_paid( WC_Order $order, ?DateTimeImmutable $now ): ?WP_Error {
+	private function settle_replaced_paid( WC_Order $order ): ?WP_Error {
 		$contract_id = (int) $order->get_meta( self::REPLACED_CONTRACT_META );
 		if ( $contract_id <= 0 ) {
 			return null;
@@ -1028,65 +1037,28 @@ final class Settlement {
 			}
 
 			$replacement_id = $cycle->get_order_id();
-			$replacement    = null === $replacement_id || $replacement_id === $order->get_id() ? false : wc_get_order( $replacement_id );
-			$in_flight      = CycleStatus::PROCESSING === $cycle->get_status()
-				|| ( $replacement instanceof WC_Order && $replacement->has_status( OrderStatus::ON_HOLD ) );
+			$replacement    = null === $replacement_id ? false : wc_get_order( $replacement_id );
+			$has_order      = $replacement instanceof WC_Order && ! $replacement->has_status( OrderStatus::TRASH );
+			$is_billed      = CycleStatus::BILLED === $cycle->get_status() || ( $has_order && $replacement->is_paid() );
+			$is_in_flight   = CycleStatus::PROCESSING === $cycle->get_status() || ( $has_order && $replacement->has_status( OrderStatus::ON_HOLD ) );
+			$is_payable     = in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true );
 
-			if ( in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true ) && ! $in_flight ) {
-				$cancel_replacement = $replacement instanceof WC_Order && ! $replacement->is_paid() && ! self::is_dead( $replacement );
-				if ( $cancel_replacement ) {
-					// Stamped before the relink, so should the replacement be paid after the relink
-					// (before it is cancelled, or after all), that payment is flagged for a refund.
-					self::mark_replaced( $replacement, $contract_id, $cycle_id );
-				}
-
-				$relinked = Contracts::transition_cycle(
-					$cycle_id,
-					[
-						'extension_slug' => Package::EXTENSION_SLUG,
-						'from_status'    => $cycle->get_status(),
-						'to_status'      => $cycle->get_status(),
-						'order_id'       => $order->get_id(),
-					],
-					$lock
-				);
-				if ( $relinked ) {
-					// Settling again needs the cycle to carry this order, or it would land back here.
-					$relinked_cycle = self::find_cycle( $contract_id, $cycle_id );
-					$relinked       = null !== $relinked_cycle && $relinked_cycle->get_order_id() === $order->get_id();
-				}
-				if ( ! $relinked ) {
-					self::flag_for_refund(
-						$order,
-						__( 'This renewal order was paid after another order replaced it, and the renewal could not be moved back to it. Refund this payment.', 'woocommerce-subscriptions-lite' ),
-						sprintf( 'Settlement: renewal order %d was paid after it was replaced and could not be relinked to cycle %d; a refund is needed.', $order->get_id(), $cycle_id ),
-						$contract_id
-					);
-					return null;
-				}
-
-				if ( $cancel_replacement ) {
-					/* translators: %d: order number. */
-					$replacement->update_status( OrderStatus::CANCELLED, sprintf( __( 'Order #%d paid this renewal after this order replaced it.', 'woocommerce-subscriptions-lite' ), $order->get_id() ) );
-				}
-
-				return $this->settle( $order, $now );
-			}
-
-			if ( $replacement_id === $order->get_id() ) {
-				return null;
-			}
-
-			if ( null !== $replacement_id && CycleStatus::BILLED === $cycle->get_status() ) {
+			if ( null !== $replacement_id && $is_billed ) {
 				/* translators: %d: order number. */
 				$note    = sprintf( __( 'This renewal order was paid after order #%d replaced it and paid the same renewal. Refund one of the two payments.', 'woocommerce-subscriptions-lite' ), $replacement_id );
 				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it and paid the same renewal; a refund is needed.', $order->get_id(), $replacement_id );
-			} elseif ( null !== $replacement_id && $in_flight ) {
-				// The replacement's charge may still complete: it keeps the renewal, so at most one
-				// payment settles it and the other is flagged here rather than cancelled unseen.
+			} elseif ( null !== $replacement_id && $is_in_flight ) {
 				/* translators: %d: order number. */
 				$note    = sprintf( __( 'This renewal order was paid after order #%d replaced it, while that order\'s payment was still awaiting confirmation. If that payment completes, refund one of the two payments.', 'woocommerce-subscriptions-lite' ), $replacement_id );
 				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it while that order\'s payment was in flight; a refund is likely needed.', $order->get_id(), $replacement_id );
+			} elseif ( null !== $replacement_id && $is_payable && $has_order ) {
+				/* translators: 1: order number, 2: the same order number. */
+				$note    = sprintf( __( 'This renewal order was paid after order #%1$d replaced it, and that order is unpaid. Refund this payment, or keep it and mark order #%2$d as paid.', 'woocommerce-subscriptions-lite' ), $replacement_id, $replacement_id );
+				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it, and that order is unpaid; a refund or marking that order as paid is needed.', $order->get_id(), $replacement_id );
+			} elseif ( null !== $replacement_id && $is_payable ) {
+				/* translators: %d: order number. */
+				$note    = sprintf( __( 'This renewal order was paid after order #%d replaced it, and that order no longer exists. Refund this payment.', 'woocommerce-subscriptions-lite' ), $replacement_id );
+				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it, and that order no longer exists; a refund is needed.', $order->get_id(), $replacement_id );
 			} else {
 				/* translators: %s: renewal (cycle) status. */
 				$note    = sprintf( __( 'This renewal order was paid, but its renewal can no longer be billed (status: %s). Refund this payment.', 'woocommerce-subscriptions-lite' ), $cycle->get_status() );

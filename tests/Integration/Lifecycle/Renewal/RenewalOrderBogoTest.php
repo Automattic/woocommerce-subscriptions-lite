@@ -10,14 +10,13 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Lifecycle\Renewal;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Order;
 use WC_Order_Item_Product;
@@ -47,7 +46,7 @@ final class RenewalOrderBogoTest extends LiteIntegrationTestCase {
 	public function test_a_fractional_paid_quantity_earns_a_fractional_bonus(): void {
 		remove_filter( 'woocommerce_stock_amount', 'intval' );
 		add_filter( 'woocommerce_stock_amount', 'floatval' );
-		$contract_id = $this->sign_up( [ 'policies' => [ [ 'type' => 'bogo' ] ] ], Package::EXTENSION_SLUG, 1.5 );
+		$contract_id = $this->sign_up( [ 'policies' => [ [ 'type' => 'bogo' ] ] ], 1.5 );
 
 		$item = $this->only_line( $this->renew( $contract_id ) );
 
@@ -87,34 +86,39 @@ final class RenewalOrderBogoTest extends LiteIntegrationTestCase {
 		$this->assertSame( 2, $this->only_line( $this->renew( $contract_id ) )->get_quantity() );
 	}
 
-	public function test_a_bogo_added_to_the_live_plan_later_applies_on_renewal(): void {
+	public function test_a_bogo_added_to_the_plan_later_grants_nothing(): void {
 		$contract_id = $this->sign_up( null );
 
-		$this->set_live_pricing_policy( $contract_id, [ 'policies' => [ [ 'type' => 'bogo' ] ] ] );
+		$updated = Plans::update(
+			(int) $this->get_contract( $contract_id )->get_selling_plan_id(),
+			[
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'pricing_policy' => [ 'policies' => [ [ 'type' => 'bogo' ] ] ],
+			]
+		);
+
+		$this->assertInstanceOf( PlanView::class, $updated );
+		$this->assertSame( 2, $this->only_line( $this->renew( $contract_id ) )->get_quantity() );
+	}
+
+	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan; the edit removes the BOGO.
+	 */
+	public function test_a_saved_bogo_is_still_granted_after_the_plan_changes( string $change ): void {
+		$contract_id = $this->sign_up( [ 'policies' => [ [ 'type' => 'bogo' ] ] ] );
+
+		$this->change_plan( (int) $this->get_contract( $contract_id )->get_selling_plan_id(), $change );
 
 		$this->assertSame( 4, $this->only_line( $this->renew( $contract_id ) )->get_quantity() );
 	}
 
-	public function test_a_bogo_removed_from_the_live_plan_grants_nothing(): void {
+	public function test_a_contract_without_saved_terms_gets_no_bonus(): void {
 		$contract_id = $this->sign_up( [ 'policies' => [ [ 'type' => 'bogo' ] ] ] );
-
-		$this->set_live_pricing_policy( $contract_id, null );
-
-		$this->assertSame( 2, $this->only_line( $this->renew( $contract_id ) )->get_quantity() );
-	}
-
-	public function test_a_bogo_on_an_archived_plan_still_applies_on_renewal(): void {
-		$contract_id = $this->sign_up( [ 'policies' => [ [ 'type' => 'bogo' ] ] ] );
-		$contract    = Contracts::get( $contract_id );
-		$this->assertNotNull( $contract );
-
-		$this->set_plan_status( (int) $contract->get_selling_plan_id(), PlanStatus::ARCHIVED );
-
-		$this->assertSame( 4, $this->only_line( $this->renew( $contract_id ) )->get_quantity(), 'Archiving stops new sign-ups, not the bonus of existing subscribers.' );
-	}
-
-	public function test_a_plan_owned_by_another_extension_grants_nothing(): void {
-		$contract_id = $this->sign_up( [ 'policies' => [ [ 'type' => 'bogo' ] ] ], 'other-extension' );
+		$this->remove_terms( $contract_id );
 
 		$this->assertSame( 2, $this->only_line( $this->renew( $contract_id ) )->get_quantity() );
 	}
@@ -138,45 +142,15 @@ final class RenewalOrderBogoTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Replace the pricing payload of the contract's live plan.
-	 *
-	 * @param int                       $contract_id    Contract id.
-	 * @param array<string, mixed>|null $pricing_policy New pricing payload.
-	 */
-	private function set_live_pricing_policy( int $contract_id, ?array $pricing_policy ): void {
-		$contract = Contracts::get( $contract_id );
-		$this->assertNotNull( $contract );
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				(int) $contract->get_selling_plan_id(),
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'pricing_policy' => $pricing_policy,
-				]
-			)
-		);
-	}
-
-	/**
 	 * Sign up a contract for `$quantity` x 19.99 on a monthly plan with the given terms,
 	 * through Lite's checkout mapping.
 	 *
 	 * @param array<string, mixed>|null $pricing_policy Plan pricing payload.
-	 * @param string                    $extension_slug Plan owner.
 	 * @param int|float                 $quantity       Origin line quantity.
 	 * @return int Contract id.
 	 */
-	private function sign_up( ?array $pricing_policy, string $extension_slug = Package::EXTENSION_SLUG, $quantity = 2 ): int {
-		$plan  = $this->make_plan(
-			'month',
-			1,
-			null,
-			[
-				'pricing_policy' => $pricing_policy,
-				'extension_slug' => $extension_slug,
-			]
-		);
+	private function sign_up( ?array $pricing_policy, $quantity = 2 ): int {
+		$plan  = $this->make_plan( 'month', 1, null, [ 'pricing_policy' => $pricing_policy ] );
 		$order = $this->create_subscription_order(
 			$this->create_customer(),
 			[
@@ -188,7 +162,7 @@ final class RenewalOrderBogoTest extends LiteIntegrationTestCase {
 
 		$this->stamp_plan( $order, $plan );
 
-		$contract = ( new ContractCreationHandler() )->create_contract( $order, $plan );
+		$contract = ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) );
 		$this->assertNotNull( $contract );
 
 		return $contract->get_id();

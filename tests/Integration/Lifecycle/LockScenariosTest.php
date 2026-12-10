@@ -202,13 +202,15 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	 */
 	public function test_a_reactivation_during_the_due_handler_is_refused_and_nothing_re_arms_behind_it(): void {
 		$this->support_engine_charges( 'cod' );
+		$plan        = $this->make_plan();
 		$contract_id = $this->seed_contract(
 			[
 				'status'           => ContractStatus::ON_HOLD,
 				'next_payment_gmt' => $this->now()->modify( '-1 day' )->format( 'Y-m-d H:i:s' ),
-				'selling_plan_id'  => (int) $this->make_plan()->get_id(),
+				'selling_plan_id'  => $plan->get_id(),
 			]
 		);
+		$this->store_terms( $contract_id, $plan );
 		$this->store_hold_anchor( $contract_id, $this->now()->modify( '+10 days' )->format( 'Y-m-d H:i:s' ) );
 		$conflict = null;
 		add_filter(

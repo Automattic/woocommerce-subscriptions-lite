@@ -17,6 +17,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\EngineDataProvider;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
@@ -124,18 +125,119 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		return [ $contract_id, $order, $replacement_id ];
 	}
 
-	public function test_a_replaced_order_paid_late_takes_back_a_renewal_that_is_still_unpaid(): void {
-		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
-		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
+	/**
+	 * The dead order is marked before the new order is linked. When that link is lost, the cycle
+	 * still has the dead order, so a late payment of it settles the renewal.
+	 */
+	public function test_a_dead_order_whose_replacement_lost_the_link_still_bills_its_cycle(): void {
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, 'failed', CycleStatus::FAILED );
+		$order->update_status( OrderStatus::CANCELLED );
+		$this->support_engine_charges( 'cod' );
+		$cycles = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
+		$lose   = static function ( string $query ) use ( $cycles ): string {
+			return 1 === preg_match( "/^UPDATE `?{$cycles}`? SET .*order_id = /s", $query ) ? $query . ' AND 1 = 0' : $query;
+		};
+		add_filter( 'query', $lose );
+		try {
+			$this->renew_now_as_admin( $contract_id );
+		} finally {
+			remove_filter( 'query', $lose );
+		}
 
-		wc_get_order( $order->get_id() )->payment_complete();
+		$dead = wc_get_order( $order->get_id() );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( $order->get_id(), $this->head( $contract_id )->get_order_id() );
+		$this->assertSame( (string) $this->head( $contract_id )->get_id(), $dead->get_meta( Settlement::REPLACED_CYCLE_META ) );
+
+		$dead->payment_complete();
 
 		$head = $this->head( $contract_id );
 		$this->assertSame( CycleStatus::BILLED, $head->get_status() );
-		$this->assertSame( $order->get_id(), $head->get_order_id(), 'The paid order is relinked to the renewal.' );
-		$this->assertSame( 'cancelled', wc_get_order( $replacement_id )->get_status(), 'The unpaid replacement is cancelled.' );
+		$this->assertSame( $order->get_id(), $head->get_order_id() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( [], $this->get_order_notes_containing( $order->get_id(), 'Refund' ) );
+	}
+
+	/**
+	 * @testWith ["failed"]
+	 *           ["cancelled"]
+	 *
+	 * @param string $status Status of the unpaid replacement order.
+	 */
+	public function test_a_replaced_order_paid_late_is_flagged_and_marking_the_unpaid_replacement_paid_bills_the_renewal( string $status ): void {
+		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
+		wc_get_order( $replacement_id )->update_status( $status );
+		$before = $this->head( $contract_id );
+		$this->capture_log();
+
+		wc_get_order( $order->get_id() )->payment_complete();
+		wc_get_order( $order->get_id() )->update_status( OrderStatus::COMPLETED );
+
+		$this->assertEquals( $before, $this->head( $contract_id ), 'The renewal is untouched.' );
+		$this->assertSame( $status, wc_get_order( $replacement_id )->get_status(), 'The replacement is untouched.' );
+		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assert_flagged_once( $order, sprintf( 'Refund this payment, or keep it and mark order #%d as paid.', $replacement_id ) );
 		$this->assert_lock_released( $contract_id );
+
+		wc_get_order( $replacement_id )->update_status( OrderStatus::PROCESSING );
+		wc_get_order( $replacement_id )->update_status( OrderStatus::COMPLETED );
+
+		$head = $this->head( $contract_id );
+		$this->assertSame( CycleStatus::BILLED, $head->get_status() );
+		$this->assertSame( $replacement_id, $head->get_order_id() );
+		$this->assertCount( 2, Contracts::get_cycles( $contract_id ), 'Billed once.' );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID ) );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+	}
+
+	/**
+	 * @testWith [false]
+	 *           [true]
+	 *
+	 * @param bool $force Whether the replacement is deleted permanently, or only trashed.
+	 */
+	public function test_a_replaced_order_paid_after_its_replacement_was_removed_is_flagged_for_a_refund( bool $force ): void {
+		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
+		wc_get_order( $replacement_id )->delete( $force );
+		$before = $this->head( $contract_id );
+		$this->capture_log();
+
+		wc_get_order( $order->get_id() )->payment_complete();
+		wc_get_order( $order->get_id() )->update_status( OrderStatus::COMPLETED );
+
+		$this->assertEquals( $before, $this->head( $contract_id ) );
+		$this->assert_flagged_once( $order, sprintf( 'order #%d replaced it, and that order no longer exists. Refund this payment.', $replacement_id ) );
+	}
+
+	/**
+	 * The replacement is paid, but its own settlement was refused by another lock.
+	 */
+	public function test_a_replaced_order_paid_after_its_replacement_paid_but_before_that_settled_is_flagged(): void {
+		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
+		$lock                                     = $this->hold_lock( $contract_id );
+		wc_get_order( $replacement_id )->payment_complete();
+		$lock->release();
+		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
+		$this->capture_log();
+
+		wc_get_order( $order->get_id() )->payment_complete();
+		wc_get_order( $order->get_id() )->update_status( OrderStatus::COMPLETED );
+
+		$this->assertSame( $replacement_id, $this->head( $contract_id )->get_order_id() );
+		$this->assert_flagged_once( $order, 'Refund one of the two payments.' );
+	}
+
+	/**
+	 * Assert the paid replaced order has one refund note, with `$text`, and one log entry.
+	 *
+	 * @param WC_Order $order The replaced order.
+	 * @param string   $text  Text of the note.
+	 */
+	private function assert_flagged_once( WC_Order $order, string $text ): void {
+		$notes = $this->get_order_notes_containing( $order->get_id(), 'This renewal order was paid' );
+		$this->assertCount( 1, $notes );
+		$this->assertStringContainsString( $text, $notes[0] );
+		$this->assertCount( 1, $this->logged_sources_of( sprintf( 'renewal order %d was paid after', $order->get_id() ) ) );
 	}
 
 	public function test_a_replaced_order_paid_after_its_replacement_paid_is_flagged_for_a_refund(): void {
@@ -172,7 +274,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$this->assertArrayHasKey( 'cancel', wc_get_account_orders_actions( $plain ), 'Other orders keep the cancel action.' );
 	}
 
-	public function test_a_late_payment_never_takes_back_a_renewal_whose_replacement_charge_is_in_flight(): void {
+	public function test_a_replaced_order_paid_while_the_replacement_charge_is_in_flight_is_flagged(): void {
 		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'on-hold' );
 		$this->assertSame( CycleStatus::PROCESSING, $this->head( $contract_id )->get_status() );
 		$this->capture_log();
@@ -191,18 +293,6 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$this->assertSame( $replacement_id, $head->get_order_id(), 'One payment settles the renewal.' );
 		$this->assertCount( 0, $this->get_order_notes_containing( $replacement_id, 'one of the two payments' ) );
 		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), 'one of the two payments' ), 'The other is flagged once.' );
-	}
-
-	public function test_a_cancelled_replacement_that_is_paid_after_all_is_flagged_for_a_refund(): void {
-		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
-		wc_get_order( $order->get_id() )->payment_complete();
-		$this->assertSame( 'cancelled', wc_get_order( $replacement_id )->get_status() );
-		$this->assertSame( $order->get_id(), $this->head( $contract_id )->get_order_id() );
-
-		wc_get_order( $replacement_id )->payment_complete();
-
-		$this->assertSame( $order->get_id(), $this->head( $contract_id )->get_order_id() );
-		$this->assertCount( 1, $this->get_order_notes_containing( $replacement_id, 'one of the two payments' ), 'The stamped replacement is flagged.' );
 	}
 
 	public function test_a_trashed_manual_renewal_order_fails_its_cycle(): void {
@@ -318,74 +408,11 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A relink that loses its compare-and-set (only a writer outside Lite's lock can cause it,
-	 * simulated by a query filter) flags the late payment instead of settling it.
-	 */
-	public function test_a_replaced_order_paid_late_whose_relink_fails_is_flagged_for_a_refund(): void {
-		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
-		$cycles                                   = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
-		$relink                                   = 'order_id = ' . $order->get_id() . ',';
-		$lose                                     = static function ( string $query ) use ( $cycles, $relink ): string {
-			return 0 === strpos( $query, "UPDATE {$cycles} SET" ) && false !== strpos( $query, $relink ) ? $query . ' AND 1 = 0' : $query;
-		};
-		add_filter( 'query', $lose );
-		try {
-			wc_get_order( $order->get_id() )->payment_complete();
-		} finally {
-			remove_filter( 'query', $lose );
-		}
-
-		$notes = $this->get_order_notes_containing( $order->get_id(), 'Refund this payment' );
-		$this->assertCount( 1, $notes );
-		$this->assertStringContainsString( 'could not be moved back', $notes[0] );
-		$head = $this->head( $contract_id );
-		$this->assertSame( $replacement_id, $head->get_order_id(), 'The replacement keeps the renewal.' );
-		$this->assertSame( CycleStatus::FAILED, $head->get_status() );
-	}
-
-	/**
-	 * A relink the engine reports as made, but that left the cycle on the replacement, is
-	 * flagged for a refund instead of being settled again, so settling cannot loop. A query
-	 * filter forces it: the relink writes the replacement's id back and a fresh update time,
-	 * so the row always changes and the engine always reports the relink as made.
-	 */
-	public function test_a_relink_reported_as_made_without_moving_the_cycle_is_flagged_for_a_refund(): void {
-		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
-		$cycles                                   = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
-		$relink                                   = 'order_id = ' . $order->get_id() . ',';
-		$second                                   = 0;
-		$keep                                     = static function ( string $query ) use ( $cycles, $relink, $replacement_id, &$second ): string {
-			if ( 1 !== preg_match( "/^UPDATE `?{$cycles}`? SET /", $query ) || false === strpos( $query, $relink ) ) {
-				return $query;
-			}
-			$query = str_replace( $relink, 'order_id = ' . $replacement_id . ',', $query );
-			++$second;
-
-			return (string) preg_replace( "/date_updated_gmt = '[^']*'/", sprintf( "date_updated_gmt = '2000-01-01 00:00:%02d'", $second % 60 ), $query );
-		};
-		add_filter( 'query', $keep );
-		try {
-			wc_get_order( $order->get_id() )->payment_complete();
-		} finally {
-			remove_filter( 'query', $keep );
-		}
-
-		$this->assertGreaterThan( 0, $second, 'The filter rewrote the relink.' );
-		$notes = $this->get_order_notes_containing( $order->get_id(), 'Refund this payment' );
-		$this->assertCount( 1, $notes );
-		$this->assertStringContainsString( 'could not be moved back', $notes[0] );
-		$head = $this->head( $contract_id );
-		$this->assertSame( $replacement_id, $head->get_order_id(), 'The replacement keeps the renewal.' );
-		$this->assertSame( CycleStatus::FAILED, $head->get_status() );
-		$this->assert_lock_released( $contract_id );
-	}
-
-	/**
 	 * A replaced order paid late whose renewal read fails must not read as "renewal gone" and be
-	 * flagged for a refund: the failure is logged and retried, and the retry takes the renewal back.
+	 * flagged for a refund: the failure is logged and retried, and the retry flags it with the right note.
 	 */
 	public function test_a_replaced_order_paid_late_whose_renewal_read_fails_is_not_flagged_for_a_refund(): void {
-		[ $contract_id, $order ] = $this->replace_a_cancelled_renewal( 'failed' );
+		[ $contract_id, $order, $replacement_id ] = $this->replace_a_cancelled_renewal( 'failed' );
 		$this->capture_log();
 
 		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE contract_id/' );
@@ -396,16 +423,14 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $this->get_order_notes_containing( $order->get_id(), 'Refund this payment' ) );
 		$head = $this->head( $contract_id );
 		$this->assertSame( CycleStatus::FAILED, $head->get_status() );
-		$this->assertNotSame( $order->get_id(), $head->get_order_id(), 'Not relinked.' );
+		$this->assertSame( $replacement_id, $head->get_order_id() );
 		$this->assert_lock_released( $contract_id );
 		$this->assertCount( 1, $this->pending_retries( $order->get_id(), true ) );
 
 		do_action( 'woocommerce_subscriptions_lite_settle_order', $order->get_id(), true );
 
-		$head = $this->head( $contract_id );
-		$this->assertSame( CycleStatus::BILLED, $head->get_status() );
-		$this->assertSame( $order->get_id(), $head->get_order_id(), 'Relinked by the retry.' );
-		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertEquals( $head, $this->head( $contract_id ), 'The renewal is untouched.' );
+		$this->assert_flagged_once( $order, sprintf( 'mark order #%d as paid', $replacement_id ) );
 	}
 
 	/**

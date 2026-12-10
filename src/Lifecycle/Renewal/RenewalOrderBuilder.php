@@ -5,7 +5,7 @@
  * The order carries the contract's recurring lines, addresses and payment method, the
  * gateway data of the origin order (its meta minus per-order keys, and its payment
  * tokens) so the gateway can charge it off-session, and BOGO bonus units for the cycle.
- * The total is the cycle's expected total. The order is returned as a saved draft: the
+ * The total is the contract's billing total. The order is returned as a saved draft: the
  * caller links it to the cycle first and only then makes it a live pending order.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal
@@ -20,7 +20,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 use Throwable;
@@ -100,7 +100,7 @@ final class RenewalOrderBuilder {
 			$order->set_payment_method_title( (string) $contract->get_payment_method_title() );
 			$this->set_addresses( $order, $contract );
 			$this->add_lines( $order, $contract, $cycle );
-			$order->set_total( $cycle->get_expected_total() );
+			$order->set_total( $contract->get_billing_total() );
 			$this->copy_gateway_data( $order, $contract );
 			$order->save();
 		} catch ( Throwable $e ) {
@@ -131,28 +131,49 @@ final class RenewalOrderBuilder {
 	}
 
 	/**
-	 * Add one product line per contract item, with the cycle's BOGO bonus units added to
-	 * the quantity (money-neutral: subtotal and total stay the contract's).
+	 * The contract's item rows with the quantity the cycle's order bills: BOGO bonus units of the
+	 * contract's saved terms are added to it (money-neutral: the amounts stay the contract's).
+	 *
+	 * @param ContractView $contract The contract (read with its items).
+	 * @param CycleView    $cycle    The cycle being billed.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public function get_billed_items( ContractView $contract, CycleView $cycle ): array {
+		$items    = $contract->get_items() ?? [];
+		$snapshot = ContractTerms::get_snapshot_for( $contract );
+		$terms    = null === $snapshot ? null : $snapshot->get_pricing_terms();
+		if ( null === $terms || ! $terms->has_type( PricingTerms::TYPE_BOGO ) ) {
+			return $items;
+		}
+
+		$calculator = new PriceCalculator( $terms );
+		foreach ( $items as $index => $item ) {
+			$quantity = (float) self::item_string( $item, 'quantity' );
+			$bonus    = $calculator->bonus_quantity( $quantity, (int) $cycle->get_count() );
+			if ( $bonus > 0 ) {
+				$items[ $index ]['quantity'] = $quantity + $bonus;
+			}
+		}
+
+		return $items;
+	}
+
+	/**
+	 * Add one product line per billed item.
 	 *
 	 * @param WC_Order     $order    The renewal order.
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $cycle    The cycle being billed.
 	 */
 	private function add_lines( WC_Order $order, ContractView $contract, CycleView $cycle ): void {
-		$terms      = PricingTerms::from_plan( ContractPlans::for_contract( $contract ) );
-		$calculator = $terms->has_type( PricingTerms::TYPE_BOGO ) ? new PriceCalculator( $terms ) : null;
-
-		foreach ( $contract->get_items() ?? [] as $item ) {
-			$quantity = self::item_string( $item, 'quantity' );
-			$bonus    = null === $calculator ? 0.0 : $calculator->bonus_quantity( (float) $quantity, (int) $cycle->get_count() );
-
+		foreach ( $this->get_billed_items( $contract, $cycle ) as $item ) {
 			$line = new WC_Order_Item_Product();
 			$line->set_name( self::item_string( $item, 'item_name' ) );
 			$line->set_product_id( self::item_int( $item, 'product_id' ) );
 			$line->set_variation_id( self::item_int( $item, 'variation_id' ) );
-			// The stored quantity passes through as is (zero and fractional are valid); the
+			// The quantity passes through as is (zero and fractional are valid); the
 			// woocommerce_stock_amount filter decides precision.
-			$line->set_quantity( $bonus > 0 ? (float) $quantity + $bonus : $quantity ); // @phpstan-ignore argument.type (docblock-only int; fractional quantities are valid)
+			$line->set_quantity( self::item_string( $item, 'quantity' ) ); // @phpstan-ignore argument.type (docblock-only int; fractional quantities are valid)
 			$line->set_subtotal( self::item_string( $item, 'subtotal' ) );
 			$line->set_total( self::item_string( $item, 'total' ) );
 			$order->add_item( $line );

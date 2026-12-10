@@ -4,7 +4,7 @@
  * contract meta.
  *
  * Contract creation stores it from the start (or a trial in days or weeks, from its end);
- * {@see \Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans::get_billing_terms_for()}
+ * {@see \Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms::get_billing_terms_for()}
  * applies it to the contract's billing terms, so every renewal returns to it in months that
  * have it. A renewal, settlement or reactivation whose due date is more than a day off that
  * schedule rewrites it under the same lock, and logs it ({@see self::store_reanchored_day()}).
