@@ -640,6 +640,20 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $without_plans, 1, '', [] ) );
 	}
 
+	public function test_validation_accepts_arguments_of_other_types_from_the_filter(): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', 1, (string) $product_id, '1', '', null, null ), 'A numeric string is the product id.' );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', 1, 'not-a-product', 1 ), 'No product id: the earlier answer stands.' );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', null, 'not-a-product', 1 ), 'No product id: the earlier answer stands.' );
+	}
+
+	public function test_the_store_api_check_ignores_a_cart_item_that_is_not_an_array(): void {
+		do_action( 'woocommerce_store_api_validate_cart_item', null, 'not-a-cart-item' );
+
+		$this->assertSame( '', self::error_notices() );
+	}
+
 	public function test_a_subscription_only_product_is_added_with_its_plan(): void {
 		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
 

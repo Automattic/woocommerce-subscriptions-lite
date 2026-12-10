@@ -117,18 +117,24 @@ final class CartPlanHooks {
 	 * the Store API and "order again"; a direct `WC_Cart::add_to_cart()` skips it, and
 	 * {@see self::get_cart_item_error()} checks its line at checkout.
 	 *
-	 * The unused arguments are untyped: WooCommerce passes an empty string as the
-	 * variation id when the shopper has not chosen a variation.
+	 * The arguments are untyped and checked here, because a filter guarantees no
+	 * types: WooCommerce itself passes an empty string as the variation id when the
+	 * shopper has not chosen a variation.
 	 *
-	 * @param bool                 $passed         Whether prior validators passed.
-	 * @param int                  $product_id     Parent product id, or a variation id (AJAX).
-	 * @param int|float|string     $quantity       Add-to-cart quantity (unused).
-	 * @param int|string           $variation_id   Variation id (unused).
-	 * @param mixed                $variations     Variation attributes (unused).
-	 * @param array<string, mixed> $cart_item_data Cart item data.
+	 * @param mixed $passed         Whether prior validators passed.
+	 * @param mixed $product_id     Parent product id, or a variation id (AJAX).
+	 * @param mixed $quantity       Add-to-cart quantity (unused).
+	 * @param mixed $variation_id   Variation id (unused).
+	 * @param mixed $variations     Variation attributes (unused).
+	 * @param mixed $cart_item_data Cart item data.
 	 */
-	public function validate_plan( bool $passed, int $product_id, $quantity = 0, $variation_id = 0, $variations = [], array $cart_item_data = [] ): bool {
-		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
+	public function validate_plan( $passed, $product_id, $quantity = 0, $variation_id = 0, $variations = [], $cart_item_data = [] ): bool {
+		$passed     = (bool) $passed;
+		$product_id = absint( $product_id );
+		if ( 0 === $product_id ) {
+			return $passed;
+		}
+		$plan_id = $this->get_candidate_plan_id_for_cart_item( is_array( $cart_item_data ) ? $cart_item_data : [] );
 		if ( null === $plan_id ) {
 			if ( ! $this->resolver->needs_plan( $product_id ) ) {
 				return $passed;
@@ -331,11 +337,16 @@ final class CartPlanHooks {
 	/**
 	 * Refuse Store API (block) checkout for a line with an error.
 	 *
-	 * @param WC_Product           $product   Product of the cart item (unused).
-	 * @param array<string, mixed> $cart_item Cart item row.
+	 * The arguments are untyped and checked here, because an action guarantees no types.
+	 *
+	 * @param mixed $product   Product of the cart item (unused).
+	 * @param mixed $cart_item Cart item row.
 	 * @throws RouteException When the line cannot be checked out.
 	 */
-	public function validate_cart_item( $product, array $cart_item ): void {
+	public function validate_cart_item( $product, $cart_item ): void {
+		if ( ! is_array( $cart_item ) ) {
+			return;
+		}
 		$error = $this->get_cart_item_error( $cart_item );
 		if ( null !== $error ) {
 			throw new RouteException( esc_html( (string) $error->get_error_code() ), esc_html( $error->get_error_message() ), 409 );
