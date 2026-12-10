@@ -22,6 +22,8 @@ version-register.php  # highest-version-wins shim, required explicitly by consum
 woocommerce-subscriptions-lite.php  # plugin entry (header + bootstrap) - the wp.org plugin main file
 package.json          # build tooling (@wordpress/scripts, webpack)
 LICENSE               # GPL-3.0
+.ai/rules/review/     # AI code review rules (see "When reviewing code")
+.pirategoat/          # review pipeline config that applies those rules
 ```
 
 The repository root serves as both the composer package (Packagist reads the root `composer.json`, so Premium consumes it directly) and the WordPress.org plugin (the root `woocommerce-subscriptions-lite.php` carries the plugin header and bootstraps the package). This is the standard "package is also a plugin" layout (cf. WooCommerce, Action Scheduler), and it keeps the wrapper next to the `vendor/`/`src/`/`version-register.php` it loads. The wp.org distribution is the repo with dev-only files excluded by the release build (CI pending). Layout is provisional until the release pipeline is built.
@@ -54,3 +56,14 @@ Do not add a `wc_subscriptions_lite_` (underscore) middle form - it duplicates t
 ## Styling and UI
 
 All UI work follows [`docs/styling.md`](docs/styling.md). In short: author SCSS, never raw `.css`; use `@wordpress/base-styles` design tokens (no hardcoded colours/spacing); reuse WordPress-admin and WooCommerce styles instead of re-deriving them; and match the surface - wp-admin screens render native to wp-admin (`WP_List_Table` / `form-table`, or `@wordpress/components` for rich editors), while storefront screens are theme-native (server-rendered + the Interactivity API, **not** `@wordpress/components`). The build (`@wordpress/scripts`) compiles SCSS and handles prefixing + RTL; `npm run lint:css` and `npm run lint:js` must pass.
+
+## When reviewing code
+
+The review rules in `.ai/rules/review/` complement generic reviewers and static analysis; they never replace them:
+
+- `trust-boundaries.md` - what does this code trust, and has it proven the caller may act on the object the request names (deserializing stored data, nonces standing in for capability checks, authorization scoped to the wrong object).
+- `runtime-environment.md` - what does this code assume about the runtime that dev machines hide (execution contexts, minimal-state stores, time zones, caching, activation vs. update).
+- `predicate-parity.md` - does the handler enforce the same rule the view gated the control on, on every surface that reaches it, and does the view still agree once a handler is tightened.
+- `reuse-and-boundaries.md` (advisory) - existing equivalents before new helpers, naming, responsibilities, obvious duplication, and YAGNI on new extension surface.
+
+`.pirategoat/config.json` wires them into the [pirategoat-tools](https://github.com/vladolaru/claude-code-plugins) review pipeline, so `/full-code-review` or `/pr-review` run from this repository applies them automatically. Any other AI reviewer should read and apply the same files directly.

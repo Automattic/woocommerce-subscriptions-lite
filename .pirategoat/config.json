@@ -1,0 +1,31 @@
+{
+  "review": {
+    "defaults": { "execution": "inline", "channel": "blocking" },
+    "rules": [
+      {
+        "id": "runtime-environment",
+        "path": ".ai/rules/review/runtime-environment.md",
+        "applies_to": { "domains": ["wp-architecture", "architecture", "security", "reliability", "concurrency"], "paths": ["**/*.php"] },
+        "channel": "blocking"
+      },
+      {
+        "id": "trust-boundaries",
+        "path": ".ai/rules/review/trust-boundaries.md",
+        "applies_to": { "domains": ["security", "wp-architecture", "architecture"], "paths": ["**/*.php"] },
+        "channel": "blocking"
+      },
+      {
+        "id": "predicate-parity",
+        "path": ".ai/rules/review/predicate-parity.md",
+        "applies_to": { "domains": ["security", "architecture", "wp-architecture"], "paths": ["**/*.php", "**/*.js"] },
+        "channel": "blocking"
+      },
+      {
+        "id": "reuse-and-boundaries",
+        "path": ".ai/rules/review/reuse-and-boundaries.md",
+        "applies_to": { "domains": ["architecture", "clarity", "patterns"], "paths": ["**/*.php", "**/*.js"] },
+        "channel": "advisory"
+      }
+    ]
+  }
+}

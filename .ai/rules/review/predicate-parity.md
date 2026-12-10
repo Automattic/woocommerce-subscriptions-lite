@@ -1,0 +1,110 @@
+# Review rules: predicate parity
+
+The core question, asked of every diff that adds or changes a customer- or merchant-facing
+action: **does the code that performs the action decide it by the same rule as the code that
+offered it?** A store hides a control the moment an action stops being allowed, but the
+browser still holds the link, the form and the ids. Whatever a template or view model
+decided is therefore only advice; the handler is the only place the decision is real.
+Defects in this class read as ordinary code, because most of these handlers *do* check
+something - it is simply a weaker rule than the view applied.
+
+Not in scope: whether a nonce or capability check is present, and whether the caller owns
+the object - `trust-boundaries.md` owns that half, do not duplicate it. This lens is the
+*non-authorization* half of the policy: status, gateway support, feature enablement, plan
+applicability, item counts, and anything with a monetary consequence. A handler can be
+correctly authorized and still let the right customer do something the store had already
+decided nobody may do.
+
+## Failure-mode classes
+
+1. **No predicate at the sink.** The view gates the control; the handler validates only
+   shape, existence and ownership, then acts. A filterable predicate makes this worse:
+   another extension that protects its items through the filter is bypassed too.
+
+2. **The predicate runs, but only on a surface the request can avoid.** The policy exists
+   and is enforced on one entry point; a second entry point reaches the same effect
+   without passing through it. A rule enforced on `template_redirect` or in a classic form
+   handler does not run for a Store API checkout, which is a REST request.
+
+3. **The handler checks a subtly weaker rule than the view.** The most dangerous shape,
+   because the code looks like it checks. Compare the predicates term by term, not by
+   presence: a handler that re-checks nonce, capability and that the posted plan exists is
+   a real-looking set that can still omit every rule with a monetary consequence.
+
+   Compare the **operands** as well as the terms. When the handler acts on a value it
+   derives from the request - the plan it picks for an item, the item it resolves from
+   an id, the latest cycle it reads - the view's predicate must have been evaluated on
+   that derived value, not on a different one. Identical terms on different operands are
+   still different rules.
+
+   A **request flag standing in for a validated predicate** is the same defect wearing a
+   disguise: `isset( $_GET['...'] )` is not a check, it is the attacker's input.
+
+4. **The inverse, usually introduced by fixing one of the above.** Tightening a handler
+   without re-checking the view creates a new disagreement in the opposite direction: the
+   control renders and then the action refuses. The store where the new check holds is
+   exactly the store that sees the broken UI.
+
+## Contract inventory
+
+The display-gating predicates this plugin is known to have, and the sinks that must agree
+with each. Orientation, not an exhaustive list - verify against source, and add to this
+list whenever a diff introduces a predicate a view consults.
+
+- `Lifecycle\CustomerActionRules` (`can_hold()`, `can_reactivate()`, `can_cancel()`,
+  `needs_payment()`) - the one rule set for customer actions. View:
+  `CustomerPortal\ViewModel` (the portal's action buttons and payment notice), fed by
+  `CustomerPortal\EngineDataProvider`. Sink: the `is_available` callbacks of the actions
+  `Lifecycle\CustomerActions` registers with the engine's contract action endpoint. Both
+  sides derive "has an unpaid renewal" from `Cycles::needs_payment( Cycles::get_latest() )`;
+  a diff that changes either derivation changes an operand.
+- `Plans\ProductPlanResolver::get_plans_for_product()` - which plans a product offers.
+  Views: `ProductPage\PlanPicker` and `ProductPage\VariationPlanData`. Sinks:
+  `is_plan_applicable_to_product()` in `Cart\CartPlanHooks` (add-to-cart validation and
+  cart item data); `Cart\Blocks\StoreApiExtension` and `Checkout\ContractCreationHandler`
+  resolve a line's plan later through `get_line_plan()`, which trusts the plan id the cart
+  item already carries.
+- `Lifecycle\Renewal\RenewalProcessor::can_renew_now()` and
+  `Lifecycle\Cancellation::can_cancel()` - merchant row actions. Views:
+  `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`. Sinks: `renew_now()` and
+  `Cancellation::cancel()`, reached through `Admin\RowActionController`, re-check them -
+  the shape done right, and a useful model when reviewing a new one.
+
+## Surfaces a policy has to hold on
+
+For each predicate the diff touches, state which of these reach the same effect, and check
+the ones that do:
+
+classic POST, `admin-post.php` and `wp_loaded` form handlers; `wp_ajax_*` and `wc_ajax_*`;
+the Store API and Blocks (cart routes, `woocommerce_store_api_validate_cart_item`, checkout);
+the engine's REST routes this plugin registers behaviour on (the contract action endpoint)
+and this plugin's own REST routes; cart session restore, which replays data written when the
+policy may have been different; and checkout (classic and Blocks) and the order and contract
+creation paths that run after it.
+
+## Do not flag
+
+- A view-only predicate whose entire purpose is presentation (ordering, labels, empty
+  states) with no action behind it.
+- A handler that reaches the same decision by a different route, where the route is
+  demonstrably equivalent - name the equivalence rather than the difference.
+- A missing capability or nonce check. That is a `trust-boundaries.md` finding; report it
+  there, once.
+
+## Method
+
+For every action the diff adds or changes, find the template, view model or JS view that
+offers it, list the predicates that view applies, and compare them term by term with what
+the sink applies. Then:
+
+1. **Enumerate every caller of the predicate**, not just the ones a report or the diff
+   names; grep for them.
+2. **Diff an extracted predicate against the inline rule it replaced.** A fix that hoists
+   a condition into a named method must reproduce it exactly, null and empty-array
+   short-circuits included, or the bypass survives in narrowed form.
+3. **Revert the fix and confirm the negative test fails.** A test that passes with the
+   method body deleted, or that passed before the fix, proves nothing.
+
+A finding must name the predicate, the view that applies it, the sink that does not, and
+the request a customer or merchant sends to reach the effect. Without those four it is
+speculation; drop it.
