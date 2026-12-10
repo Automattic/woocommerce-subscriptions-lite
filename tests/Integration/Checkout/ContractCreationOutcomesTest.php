@@ -207,14 +207,14 @@ final class ContractCreationOutcomesTest extends LiteIntegrationTestCase {
 		$this->assertEqualsWithDelta( (float) $order->get_total_tax(), (float) $view->get_tax_total(), 0.00000001 );
 	}
 
-	public function test_the_billing_total_is_the_order_total_when_the_rounded_lines_differ_by_a_cent(): void {
+	public function test_the_billing_total_adds_up_the_lines_when_the_order_total_differs_by_a_cent(): void {
 		$order = $this->new_order();
 		$this->add_line( $order, '4.13', '4.13', '0.86' );
 		$this->add_line( $order, '4.13', '4.13', '0.86' );
 
 		$view = $this->create( $order, '9.99' );
 
-		$this->assertSame( '9.99000000', $view->get_billing_total(), 'The lines and their tax add up to 9.98.' );
+		$this->assertSame( '9.98000000', $view->get_billing_total(), 'The lines and their tax, not the 9.99 order total.' );
 	}
 
 	public function test_a_taxed_fee_is_in_neither_the_billing_total_nor_the_tax(): void {

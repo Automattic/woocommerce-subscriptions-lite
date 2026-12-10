@@ -39,6 +39,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\RecurringTotals;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\ScheduledActions;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 
@@ -497,7 +498,7 @@ final class ContractCreationHandler {
 
 		$selling_plan_id = $plan_snapshot->get_selling_plan_id();
 		$start           = self::get_start( $order );
-		$totals          = $this->get_recurring_totals( $order );
+		$totals          = RecurringTotals::from_order( $order );
 
 		self::schedule_resume( $order->get_id(), self::RESUME_AFTER_LOCK_EXPIRY_SECONDS );
 		$created = Contracts::create(
@@ -513,10 +514,10 @@ final class ContractCreationHandler {
 				'payment_method_title' => '' !== $order->get_payment_method_title() ? $order->get_payment_method_title() : null,
 				'payment_token_id'     => $this->get_payment_token_id( $order ),
 				'start_gmt'            => $start,
-				'billing_total'        => $totals['billing_total'],
-				'discount_total'       => $totals['discount_total'],
-				'shipping_total'       => $totals['shipping_total'],
-				'tax_total'            => $totals['tax_total'],
+				'billing_total'        => $totals->get_billing_total(),
+				'discount_total'       => $totals->get_discount_total(),
+				'shipping_total'       => $totals->get_shipping_total(),
+				'tax_total'            => $totals->get_tax_total(),
 				'items'                => $this->map_items( self::get_plan_lines( $order, $selling_plan_id ) ),
 				'addresses'            => [
 					'billing'  => $this->map_address( $order, 'billing' ),
@@ -572,9 +573,9 @@ final class ContractCreationHandler {
 	 * @param WC_Order $order The paid order.
 	 */
 	private function can_renew_with_payment_method( WC_Order $order ): bool {
-		$totals = $this->get_recurring_totals( $order );
+		$totals = RecurringTotals::from_order( $order );
 		// The renewal amount is the contract's billing total: 0 or less renews for free.
-		if ( (float) $totals['billing_total'] <= 0 ) {
+		if ( (float) $totals->get_billing_total() <= 0 ) {
 			return true;
 		}
 
@@ -679,31 +680,6 @@ final class ContractCreationHandler {
 		}
 
 		return $activated;
-	}
-
-	/**
-	 * The recurring money facts: the order's own totals without its fees and their tax, which are
-	 * one-time charges. The billing total is in the store's price decimals, as the order total is.
-	 *
-	 * @param WC_Order $order The order.
-	 * @return array{billing_total: string, discount_total: string, shipping_total: string, tax_total: string}
-	 */
-	private function get_recurring_totals( WC_Order $order ): array {
-		$fees    = 0.0;
-		$fee_tax = 0.0;
-		foreach ( $order->get_fees() as $fee ) {
-			$fees    += (float) $fee->get_total();
-			$fee_tax += (float) $fee->get_total_tax();
-		}
-
-		$precision = wc_get_rounding_precision();
-
-		return [
-			'billing_total'  => wc_format_decimal( (float) $order->get_total() - $fees - $fee_tax, wc_get_price_decimals() ),
-			'discount_total' => wc_format_decimal( (float) $order->get_discount_total(), $precision ),
-			'shipping_total' => wc_format_decimal( (float) $order->get_shipping_total(), $precision ),
-			'tax_total'      => wc_format_decimal( (float) $order->get_total_tax() - $fee_tax, $precision ),
-		];
 	}
 
 	/**

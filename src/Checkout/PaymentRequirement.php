@@ -24,10 +24,9 @@ use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\RecurringTotals;
 use WC_Cart;
 use WC_Order;
-use WC_Order_Item_Product;
 use WP_REST_Request;
 
 defined( 'ABSPATH' ) || exit;
@@ -256,26 +255,7 @@ final class PaymentRequirement {
 			&& (float) $order->get_total() <= 0
 			&& RenewalOrderBuilder::CREATED_VIA !== $order->get_created_via()
 			&& $order->has_status( $valid_order_statuses )
-			&& self::get_order_recurring_total( $order ) > 0;
-	}
-
-	/**
-	 * The amount the order's subscription renews for: its plan lines with their tax, plus
-	 * shipping (the contract's billing total, as checkout records it).
-	 *
-	 * @param WC_Order $order The order.
-	 */
-	private static function get_order_recurring_total( WC_Order $order ): float {
-		$total    = 0.0;
-		$has_plan = false;
-		foreach ( $order->get_items() as $item ) {
-			if ( $item instanceof WC_Order_Item_Product && $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) ) {
-				$has_plan = true;
-				$total   += (float) $item->get_total() + (float) $item->get_total_tax();
-			}
-		}
-
-		return $has_plan ? $total + (float) $order->get_shipping_total() + (float) $order->get_shipping_tax() : 0.0;
+			&& (float) RecurringTotals::from_order( $order )->get_billing_total() > 0;
 	}
 
 	/**

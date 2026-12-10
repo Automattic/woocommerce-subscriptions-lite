@@ -228,6 +228,22 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '24.00000000', Contracts::get_cycles( $contracts[0]->get_id() )[0]->get_expected_total() );
 	}
 
+	public function test_billing_total_ignores_an_order_total_lowered_without_a_line(): void {
+		$customer_id = $this->create_customer();
+		$plan        = $this->make_plan();
+		$order       = $this->create_subscription_order( $customer_id, [ 'price' => '20.00' ] );
+		$this->apply_and_stamp( $order, $plan );
+		// A gift card plugin pays part of the first order by lowering its total.
+		$order->set_total( '5.00' );
+		$order->save();
+
+		$order->update_status( 'processing' );
+
+		$contracts = Contracts::find_by_origin_order( $order->get_id() );
+		$this->assertCount( 1, $contracts );
+		$this->assertSame( '20.00000000', $contracts[0]->get_billing_total(), 'Renewals charge the plan line, not what the gift card left to pay.' );
+	}
+
 	public function test_a_failed_cycle_write_leaves_a_draft(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_plan();
