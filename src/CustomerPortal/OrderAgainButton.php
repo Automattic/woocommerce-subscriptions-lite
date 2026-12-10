@@ -13,11 +13,9 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\CustomerPortal;
 
-use Automattic\WooCommerce\SubscriptionsLite\Checkout\PaymentRequirement;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use WC_Order;
-use WC_Order_Item_Product;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -45,26 +43,10 @@ final class OrderAgainButton {
 		}
 		// Renewal order lines carry no plan.
 		if ( RenewalOrderBuilder::CREATED_VIA === $order->get_created_via()
-			|| PaymentRequirement::order_has_item_with_plan( $order )
-			|| self::has_product_that_needs_plan( $order )
+			|| OrderUtil::has_item_with_plan( $order )
+			|| OrderUtil::has_product_that_needs_plan( $order )
 		) {
 			remove_action( 'woocommerce_order_details_after_order_table', 'woocommerce_order_again_button' );
 		}
-	}
-
-	/**
-	 * Whether the order has a product that is now sold only on a plan.
-	 *
-	 * @param WC_Order $order The order.
-	 */
-	private static function has_product_that_needs_plan( WC_Order $order ): bool {
-		$resolver = new ProductPlanResolver();
-		foreach ( $order->get_items() as $item ) {
-			if ( $item instanceof WC_Order_Item_Product && $resolver->needs_plan( $item->get_product_id() ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 }
