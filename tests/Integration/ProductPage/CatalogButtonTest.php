@@ -89,6 +89,13 @@ final class CatalogButtonTest extends LiteIntegrationTestCase {
 		$this->assertSame( $label, $link['attributes']['aria-label'] );
 	}
 
+	public function test_filters_leave_a_value_that_is_not_a_product_alone(): void {
+		$this->assertSame( 'Add to cart', apply_filters( 'woocommerce_product_add_to_cart_text', 'Add to cart', null ) );
+		$this->assertSame( '/?add-to-cart=1', apply_filters( 'woocommerce_product_add_to_cart_url', '/?add-to-cart=1', 'not-a-product' ) );
+		$this->assertFalse( apply_filters( 'woocommerce_product_has_options', false, null ) );
+		$this->assertTrue( apply_filters( 'woocommerce_product_supports', true, 'ajax_add_to_cart', null ) );
+	}
+
 	public function test_a_variable_product_keeps_its_button(): void {
 		[ $parent_id ] = $this->make_variable_product();
 		// The parent is purchasable once it has its variations' price.

@@ -89,7 +89,7 @@ final class CatalogButton {
 	 * @return bool
 	 */
 	public function has_options( $has_options, $product ) {
-		return $has_options || ( ! is_single( $product->get_id() ) && self::needs_plan_selection( $product ) );
+		return $has_options || ( self::needs_plan_selection( $product ) && ! is_single( $product->get_id() ) );
 	}
 
 	/**
@@ -125,11 +125,13 @@ final class CatalogButton {
 
 	/**
 	 * Whether the shopper must choose a plan in the product's form before adding the product.
+	 * Takes the filters' untyped product, so anything other than a product is left alone.
 	 *
-	 * @param WC_Product $product Product.
+	 * @param mixed $product Product.
 	 */
-	private static function needs_plan_selection( WC_Product $product ): bool {
-		return $product->is_type( 'simple' )
+	private static function needs_plan_selection( $product ): bool {
+		return $product instanceof WC_Product
+			&& $product->is_type( 'simple' )
 			&& $product->is_purchasable()
 			&& $product->is_in_stock()
 			&& ( new ProductPlanResolver() )->needs_plan( $product->get_id() );
