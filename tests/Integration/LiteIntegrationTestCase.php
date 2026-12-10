@@ -51,6 +51,8 @@ use DateTimeZone;
 use RuntimeException;
 use WC_Order;
 use WC_Product_Simple;
+use WC_Product_Variable;
+use WC_Product_Variation;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -619,6 +621,46 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		}
 
 		return rest_do_request( $request );
+	}
+
+	/**
+	 * Place the current cart through the Store API checkout route.
+	 *
+	 * @param string $payment_method Gateway id.
+	 */
+	protected function place_store_api_order( string $payment_method ): WP_REST_Response {
+		$address = self::BILLING_ADDRESS + [
+			'company'   => '',
+			'address_2' => '',
+			'state'     => '',
+		];
+
+		return $this->dispatch_store_api(
+			'POST',
+			'/checkout',
+			[
+				'billing_address'  => (object) $address,
+				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
+				'payment_method'   => $payment_method,
+			]
+		);
+	}
+
+	/**
+	 * Create a saved variable product with one variation.
+	 *
+	 * @return array{0: int, 1: int} Parent id, variation id.
+	 */
+	protected function make_variable_product(): array {
+		$parent = new WC_Product_Variable();
+		$parent->set_name( 'Coffee subscription box' );
+		$parent_id = (int) $parent->save();
+
+		$variation = new WC_Product_Variation();
+		$variation->set_parent_id( $parent_id );
+		$variation->set_regular_price( '30.00' );
+
+		return [ $parent_id, (int) $variation->save() ];
 	}
 
 	/**

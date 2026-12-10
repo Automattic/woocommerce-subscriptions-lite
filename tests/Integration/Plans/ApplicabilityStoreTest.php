@@ -22,7 +22,6 @@ use InvalidArgumentException;
 use WC_Product_External;
 use WC_Product_Simple;
 use WC_Product_Variable;
-use WC_Product_Variation;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore
@@ -166,14 +165,7 @@ final class ApplicabilityStoreTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_set_rejects_a_variation_id(): void {
-		$parent = new WC_Product_Variable();
-		$parent->set_name( 'Coffee box' );
-		$parent_id = (int) $parent->save();
-
-		$variation = new WC_Product_Variation();
-		$variation->set_parent_id( $parent_id );
-		$variation->set_regular_price( '30.00' );
-		$variation_id = (int) $variation->save();
+		[ $parent_id, $variation_id ] = $this->make_variable_product();
 
 		$store = new ApplicabilityStore();
 

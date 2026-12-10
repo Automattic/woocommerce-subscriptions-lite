@@ -18,19 +18,24 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Error;
 use Exception;
-use WC_Order;
 use WC_Order_Item_Product;
+use WC_Product_Attribute;
 use WC_Product_Simple;
+use WC_Product_Variable;
+use WC_Product_Variation;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts
  */
 final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
@@ -156,7 +161,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 	public function test_validation_rejects_a_plan_that_does_not_apply(): void {
 		// The customer-facing add-to-cart paths (form handler, AJAX, Store API,
-		// session restore) run this filter; `WC_Cart::add_to_cart()` itself does
+		// order again) run this filter; `WC_Cart::add_to_cart()` itself does
 		// not, so validation is exercised through the filter as those paths do.
 		$product_id  = $this->make_product();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
@@ -208,8 +213,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_validation_rejects_a_store_api_injected_plan(): void {
-		// The Store API add-item endpoint carries the selection in the
-		// cart_item_data body (NOT $_POST); validation must read it there too.
+		// An extension can fill cart_item_data for the Store API or an order-again
+		// item (NOT $_POST); validation must read the plan there too.
 		$product_id  = $this->make_product();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		$other_id    = (int) $this->make_plan( 'week' )->get_id();
@@ -561,14 +566,326 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	/**
 	 * A product with a plan that applies to it, and the plan id.
 	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
 	 * @return array{0: int, 1: int} Product id, plan id.
 	 */
-	private function make_product_on_plan(): array {
+	private function make_product_on_plan( bool $allow_one_time = true ): array {
 		$product_id = $this->make_product( '20.00' );
 		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], $allow_one_time ) );
 
 		return [ $product_id, $plan_id ];
+	}
+
+	/**
+	 * A variable product sold only on a plan, with one variation.
+	 *
+	 * @return array{0: int, 1: int, 2: int} Parent id, variation id, plan id.
+	 */
+	private function make_subscription_only_variable_product(): array {
+		$attribute = new WC_Product_Attribute();
+		$attribute->set_name( 'Size' );
+		$attribute->set_options( [ 'Small' ] );
+		$attribute->set_visible( true );
+		$attribute->set_variation( true );
+		$parent = new WC_Product_Variable();
+		$parent->set_name( 'Snack crate' );
+		$parent->set_attributes( [ $attribute ] );
+		$parent_id = (int) $parent->save();
+
+		$variation = new WC_Product_Variation();
+		$variation->set_parent_id( $parent_id );
+		$variation->set_attributes( [ 'size' => 'Small' ] );
+		$variation->set_regular_price( '30.00' );
+		$variation_id = (int) $variation->save();
+
+		$plan_id = (int) $this->make_plan()->get_id();
+		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+
+		return [ $parent_id, $variation_id, $plan_id ];
+	}
+
+	public function test_validation_refuses_a_subscription_only_product_without_a_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ) );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
+
+		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ), 'Not sold one-time when no plan is left either.' );
+	}
+
+	public function test_validation_of_a_variation_checks_the_plan_of_its_parent(): void {
+		[ $parent_id, $variation_id, $plan_id ] = $this->make_subscription_only_variable_product();
+		$attributes                             = [ 'attribute_size' => 'Small' ];
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $parent_id, 1, $variation_id, $attributes ), 'The product form.' );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $variation_id, 1 ), 'AJAX passes the variation as the product.' );
+		wc_clear_notices();
+
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $parent_id, 1, $variation_id, $attributes ), 'The product form, with the plan.' );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $variation_id, 1 ), 'AJAX, with the plan.' );
+		$key = (string) WC()->cart->add_to_cart( $parent_id, 1, $variation_id, $attributes );
+		$this->assertSame( $plan_id, WC()->cart->get_cart_item( $key )[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	public function test_validation_handles_the_empty_variation_id_of_an_unchosen_variation(): void {
+		// The form handler passes '' until the shopper chooses a variation, then shows its own notice.
+		[ $parent_id ] = $this->make_subscription_only_variable_product();
+		$without_plans = $this->make_product();
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $parent_id, 1, '', [] ) );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $without_plans, 1, '', [] ) );
+	}
+
+	public function test_validation_accepts_arguments_of_other_types_from_the_filter(): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', 1, (string) $product_id, '1', '', null, null ), 'A numeric string is the product id.' );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', 1, 'not-a-product', 1 ), 'No product id: the earlier answer stands.' );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', null, 'not-a-product', 1 ), 'No product id: the earlier answer stands.' );
+	}
+
+	public function test_the_store_api_check_ignores_a_cart_item_that_is_not_an_array(): void {
+		do_action( 'woocommerce_store_api_validate_cart_item', null, 'not-a-cart-item' );
+
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	public function test_a_subscription_only_product_is_added_with_its_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
+		$passed                                      = apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 );
+		$key = $this->add_to_cart( $product_id, $plan_id );
+
+		$this->assertTrue( $passed );
+		$this->assertSame( $plan_id, WC()->cart->get_cart_item( $key )[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	public function test_validation_passes_a_plan_less_add_of_products_sold_one_time(): void {
+		[ $sold_both_ways ] = $this->make_product_on_plan();
+		$without_plans      = $this->make_product();
+
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $sold_both_ways, 1 ) );
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $without_plans, 1 ) );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	/**
+	 * A cart line that cannot be checked out, by how it came about.
+	 *
+	 * @return array<string, array{0: string, 1: bool, 2: string, 3: string}> Case, whether the product
+	 *         also sells one-time when the line is added, expected error code, expected message fragment.
+	 */
+	public function provide_lines_without_a_valid_plan(): array {
+		$required = [ 'woocommerce_subscriptions_lite_plan_required', 'can only be purchased on a subscription plan. Please update your cart' ];
+		$gone     = [ 'woocommerce_subscriptions_lite_plan_unavailable', 'is no longer available. Please update your cart' ];
+
+		return [
+			'added directly without a plan'        => [ 'direct', false, ...$required ],
+			'added before one-time was off'        => [ 'one_time_off', true, ...$required ],
+			'plan deleted, subscription-only'      => [ 'deleted', false, ...$gone ],
+			'plan deleted, product sold both ways' => [ 'deleted', true, ...$gone ],
+		];
+	}
+
+	/**
+	 * @dataProvider provide_lines_without_a_valid_plan
+	 *
+	 * @param string $how            How the line came about.
+	 * @param bool   $allow_one_time Whether the product also sells one-time when the line is added.
+	 * @param string $code           Expected Store API error code.
+	 * @param string $message        Expected message fragment.
+	 */
+	public function test_checkout_is_refused_for_a_line_without_a_valid_plan( string $how, bool $allow_one_time, string $code, string $message ): void {
+		$this->enable_only_gateways( [ 'cod' ] );
+		$this->support_engine_charges( 'cod' );
+		wp_set_current_user( $this->create_customer() );
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( $allow_one_time );
+		$this->make_virtual( $product_id );
+		$this->add_to_cart( $product_id, 'deleted' === $how ? $plan_id : null );
+		$this->assertCount( 1, WC()->cart->get_cart(), 'A direct add is not refused.' );
+		if ( 'one_time_off' === $how ) {
+			( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+		}
+		if ( 'deleted' === $how ) {
+			( new PlanRepository() )->delete( $plan_id, Package::EXTENSION_SLUG );
+		}
+		wc_clear_notices();
+
+		$classic = $this->submit_classic_checkout();
+		$this->assertSame( 'failure', $classic['result'] ?? null, (string) wp_json_encode( $classic ) );
+		$this->assertStringContainsString( $message, (string) ( $classic['messages'] ?? '' ) );
+		wc_clear_notices();
+
+		$response = $this->place_store_api_order( 'cod' );
+		$body     = (string) wp_json_encode( $response->get_data() );
+		$this->assertSame( 409, $response->get_status(), $body );
+		$this->assertStringContainsString( $code, $body );
+		$this->assertStringContainsString( $message, $body );
+	}
+
+	public function test_the_cart_check_refuses_a_line_whose_plan_cannot_be_read(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		$key                      = $this->add_to_cart( $product_id, $plan_id );
+		$cart_item                = WC()->cart->get_cart_item( $key );
+		wc_clear_notices();
+		$this->capture_log();
+
+		// The totals are not recalculated, so the check itself reads the plan.
+		$this->fail_every_query( self::plan_read() );
+		do_action( 'woocommerce_check_cart_items' );
+		try {
+			do_action( 'woocommerce_store_api_validate_cart_item', $cart_item['data'], $cart_item );
+			$this->fail( 'The line must be refused.' );
+		} catch ( RouteException $e ) {
+			$this->assertSame( 'woocommerce_subscriptions_lite_plan_read_failed', $e->getErrorCode() );
+			$this->assertSame( 409, $e->getCode() );
+		}
+
+		$this->assertStringContainsString( 'Your subscription could not be processed right now.', self::error_notices() );
+		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices() );
+		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
+	}
+
+	public function test_the_cart_check_passes_lines_that_need_no_plan_or_have_one(): void {
+		[ $subscription_only, $plan_id ] = $this->make_product_on_plan( false );
+		[ $sold_both_ways ]              = $this->make_product_on_plan();
+		$this->add_to_cart( $subscription_only, $plan_id );
+		$this->add_to_cart( $sold_both_ways, null );
+		$this->add_to_cart( $this->make_product(), null );
+		wc_clear_notices();
+
+		do_action( 'woocommerce_check_cart_items' );
+
+		$this->assertCount( 3, WC()->cart->get_cart() );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	/**
+	 * @testWith ["bundled_by"]
+	 *           ["composite_parent"]
+	 *           ["mnm_container"]
+	 *
+	 * @param string $parent_key Key that names the container on a child line.
+	 */
+	public function test_a_container_key_does_not_pass_an_add_without_a_plan( string $parent_key ): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
+
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $parent_key => 'x' ] ) );
+	}
+
+	/**
+	 * The data each container plugin needs on a child line, with the key that names the container.
+	 *
+	 * @return array<string, array{0: string, 1: array<string, mixed>}>
+	 */
+	public function provide_container_children(): array {
+		return [
+			'Product Bundles'    => [
+				'bundled_by',
+				[
+					'bundled_item_id' => 1,
+					'stamp'           => [ 1 => [] ],
+				],
+			],
+			'Composite Products' => [
+				'composite_parent',
+				[
+					'composite_item' => '1',
+					'composite_data' => [ 1 => [] ],
+				],
+			],
+			'Mix and Match'      => [ 'mnm_container', [] ],
+		];
+	}
+
+	/**
+	 * @dataProvider provide_container_children
+	 *
+	 * @param string               $parent_key Key that names the container.
+	 * @param array<string, mixed> $child_data Other data of a child line.
+	 */
+	public function test_a_child_needs_no_plan_while_its_container_is_in_the_cart( string $parent_key, array $child_data ): void {
+		require_once dirname( __DIR__ ) . '/Compatibility/container-plugin-functions.php';
+		$this->enable_only_gateways( [ 'cod' ] );
+		wp_set_current_user( $this->create_customer() );
+		[ $product_id ] = $this->make_product_on_plan( false );
+		$container_id   = $this->make_product();
+		$this->make_virtual( $product_id );
+		$this->make_virtual( $container_id );
+		$container_key = (string) WC()->cart->add_to_cart( $container_id );
+		$child_key     = (string) WC()->cart->add_to_cart( $product_id, 1, 0, [], [ $parent_key => $container_key ] + $child_data );
+		$child         = WC()->cart->get_cart_item( $child_key );
+		wc_clear_notices();
+
+		do_action( 'woocommerce_check_cart_items' );
+		$this->assertSame( '', self::error_notices() );
+		$response = $this->place_store_api_order( 'cod' );
+		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+
+		// The same line without its container.
+		WC()->cart->cart_contents = [ $child_key => $child ];
+		do_action( 'woocommerce_check_cart_items' );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
+		wc_clear_notices();
+		$response = $this->place_store_api_order( 'cod' );
+		$this->assertSame( 409, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+	}
+
+	public function test_the_store_api_refuses_a_subscription_only_product_without_a_plan(): void {
+		[ $product_id ]     = $this->make_product_on_plan( false );
+		[ , $variation_id ] = $this->make_subscription_only_variable_product();
+		$simple_response    = $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'       => $product_id,
+				'quantity' => 1,
+			]
+		);
+		$variation_response = $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'        => $variation_id,
+				'quantity'  => 1,
+				'variation' => [
+					[
+						'attribute' => 'Size',
+						'value'     => 'Small',
+					],
+				],
+			]
+		);
+		$simple_body        = $simple_response->get_data();
+		$variation_body     = $variation_response->get_data();
+
+		$this->assertSame( 400, $simple_response->get_status(), (string) wp_json_encode( $simple_body ) );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', $simple_body['message'] );
+		$this->assertSame( 400, $variation_response->get_status(), (string) wp_json_encode( $variation_body ) );
+		$this->assertStringContainsString( 'can only be purchased on a subscription plan', $variation_body['message'] );
+		$this->assertSame( [], WC()->cart->get_cart() );
+	}
+
+	public function test_the_store_api_adds_a_product_sold_both_ways_without_a_plan(): void {
+		[ $product_id ] = $this->make_product_on_plan();
+
+		$response = $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'       => $product_id,
+				'quantity' => 1,
+			]
+		);
+
+		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertCount( 1, WC()->cart->get_cart() );
 	}
 
 	public function test_validation_refuses_the_add_when_the_plans_cannot_be_read(): void {
@@ -714,22 +1031,9 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->create_customer() );
 		[ $product_id, $plan_id ] = $this->make_product_on_plan();
 		$this->add_to_cart( $product_id, $plan_id );
-		$address = self::BILLING_ADDRESS + [
-			'company'   => '',
-			'address_2' => '',
-			'state'     => '',
-		];
 
 		$this->fail_next_query( self::plan_read() );
-		$response = $this->dispatch_store_api(
-			'POST',
-			'/checkout',
-			[
-				'billing_address'  => (object) $address,
-				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
-				'payment_method'   => 'cod',
-			]
-		);
+		$response = $this->place_store_api_order( 'cod' );
 
 		$this->assertSame( 409, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', (string) wp_json_encode( $response->get_data() ), 'Refused by the cart item validation.' );
@@ -824,20 +1128,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) ( $classic['messages'] ?? '' ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) ( $classic['messages'] ?? '' ) );
 
-		$address = self::BILLING_ADDRESS + [
-			'company'   => '',
-			'address_2' => '',
-			'state'     => '',
-		];
-		$block   = $this->dispatch_store_api(
-			'POST',
-			'/checkout',
-			[
-				'billing_address'  => (object) $address,
-				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
-				'payment_method'   => 'cod',
-			]
-		);
+		$block = $this->place_store_api_order( 'cod' );
 		$this->assertSame( 409, $block->get_status(), (string) wp_json_encode( $block->get_data() ) );
 		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', (string) wp_json_encode( $block->get_data() ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) wp_json_encode( $block->get_data() ) );

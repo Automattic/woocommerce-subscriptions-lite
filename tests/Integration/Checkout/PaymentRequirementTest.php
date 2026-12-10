@@ -288,29 +288,6 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		$this->assert_offers( $this->dispatch_store_api( 'GET', '/cart' )->get_data()['payment_methods'], true );
 	}
 
-	/**
-	 * Place the current cart through the Store API checkout route.
-	 *
-	 * @param string $payment_method Gateway id.
-	 */
-	private function place_store_api_order( string $payment_method ): \WP_REST_Response {
-		$address = self::BILLING_ADDRESS + [
-			'company'   => '',
-			'address_2' => '',
-			'state'     => '',
-		];
-
-		return $this->dispatch_store_api(
-			'POST',
-			'/checkout',
-			[
-				'billing_address'  => (object) $address,
-				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
-				'payment_method'   => $payment_method,
-			]
-		);
-	}
-
 	public function test_the_store_api_checkout_refuses_a_gateway_that_cannot_charge_renewals(): void {
 		$this->enable_gateways();
 		wp_set_current_user( $this->create_customer() );

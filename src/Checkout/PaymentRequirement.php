@@ -22,6 +22,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 use Automattic\WooCommerce\StoreApi\Routes\V1\CheckoutOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use WC_Cart;
 use WC_Order;
@@ -171,7 +172,7 @@ final class PaymentRequirement {
 		if ( null !== $order_id ) {
 			$order = wc_get_order( $order_id );
 
-			return $order instanceof WC_Order && RenewalOrderBuilder::CREATED_VIA !== $order->get_created_via() && self::order_has_item_with_plan( $order );
+			return $order instanceof WC_Order && RenewalOrderBuilder::CREATED_VIA !== $order->get_created_via() && OrderUtil::has_item_with_plan( $order );
 		}
 
 		return self::is_plan_in_current_cart();
@@ -209,7 +210,7 @@ final class PaymentRequirement {
 		}
 
 		if ( $order instanceof WC_Order ) {
-			return self::order_has_item_with_plan( $order ) || RenewalOrderBuilder::CREATED_VIA === $order->get_created_via();
+			return OrderUtil::has_item_with_plan( $order ) || RenewalOrderBuilder::CREATED_VIA === $order->get_created_via();
 		}
 
 		return null === $order && self::is_plan_in_current_cart();
@@ -293,21 +294,6 @@ final class PaymentRequirement {
 		}
 
 		return $has_plan ? $total + (float) $cart->get_shipping_total() + (float) $cart->get_shipping_tax() : 0.0;
-	}
-
-	/**
-	 * Whether an order has a line carrying a Lite plan.
-	 *
-	 * @param WC_Order $order The order.
-	 */
-	private static function order_has_item_with_plan( WC_Order $order ): bool {
-		foreach ( $order->get_items() as $item ) {
-			if ( $item instanceof WC_Order_Item_Product && (int) $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) > 0 ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	/**

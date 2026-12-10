@@ -1,0 +1,47 @@
+<?php
+/**
+ * ContainerProducts - cart lines of Product Bundles, Composite Products and Mix and Match.
+ *
+ * These plugins add a container to the cart with its children as separate lines. How a child
+ * belongs to its container is theirs to know, so Lite asks their own functions.
+ *
+ * @package Automattic\WooCommerce\SubscriptionsLite\Compatibility
+ */
+
+declare( strict_types=1 );
+
+namespace Automattic\WooCommerce\SubscriptionsLite\Compatibility;
+
+defined( 'ABSPATH' ) || exit;
+
+/**
+ * Tells the children of a container from ordinary cart lines.
+ */
+final class ContainerProducts {
+
+	/**
+	 * Functions of the plugins that tell whether a cart line is a child of a container that is in
+	 * the cart.
+	 */
+	private const CHILD_CART_ITEM_CONDITIONALS = [
+		'wc_pb_is_bundled_cart_item',
+		'wc_cp_is_composited_cart_item',
+		'wc_mnm_is_child_cart_item',
+	];
+
+	/**
+	 * Whether a cart line is a child of a container that is in the cart. False when the plugin
+	 * that would own the container is not active.
+	 *
+	 * @param array<string, mixed> $cart_item Cart item row.
+	 */
+	public static function is_child_cart_item( array $cart_item ): bool {
+		foreach ( self::CHILD_CART_ITEM_CONDITIONALS as $conditional ) {
+			if ( function_exists( $conditional ) && $conditional( $cart_item ) ) {
+				return true;
+			}
+		}
+
+		return false;
+	}
+}

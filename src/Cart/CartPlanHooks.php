@@ -6,7 +6,8 @@
  * cart and into the order's line-item meta:
  *
  *  1. `woocommerce_add_to_cart_validation` - reject the add when the posted plan
- *     id does not apply to the product (URL-tamper defense). Applicability is
+ *     id does not apply to the product (URL-tamper defense), or when a
+ *     subscription-only product comes without a plan. Applicability is
  *     Lite-owned, so the engine is not a backstop; the resolver is the gate.
  *  2. `woocommerce_add_cart_item_data` - attach the validated plan id to the
  *     cart item (a plain int; part of the cart_id hash, so the same product on
@@ -23,7 +24,8 @@
  *     onto the order line item; `Checkout\ContractCreationHandler`
  *     reads it. Fires for both classic and Blocks checkout.
  *  7. `woocommerce_check_cart_items` / `woocommerce_store_api_validate_cart_item` -
- *     refuse checkout while a line's plan could not be read for its pricing.
+ *     refuse checkout while a line's plan could not be read, is no longer
+ *     available, or is missing on a subscription-only product.
  *
  * A failed plan read fails closed where money is decided: the add is refused,
  * checkout is refused or stopped, and the shopper never sees the database error.
@@ -45,8 +47,10 @@ use Exception;
 use RuntimeException;
 use WC_Cart;
 use WC_Product;
+use WP_Error;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
+use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
@@ -108,29 +112,37 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Block the add when the selected plan id does not apply to this product.
-	 * One-time purchases (no plan selected) always pass.
+	 * Block the add when the selected plan does not apply to this product, or when a
+	 * subscription-only product comes without a plan. Runs for the product form, AJAX,
+	 * the Store API and "order again"; a direct `WC_Cart::add_to_cart()` skips it, and
+	 * {@see self::get_cart_item_error()} checks its line at checkout.
 	 *
-	 * `woocommerce_add_to_cart_validation` fires from the front-end form,
-	 * `WC_AJAX::add_to_cart`, the Store API `CartController`, and session
-	 * restore - every external entry point. The classic/AJAX paths carry the
-	 * selection in `$_POST`; the Store API carries it in the `$cart_item_data`
-	 * body, so both are checked. Direct programmatic `WC()->cart->add_to_cart()`
-	 * does not fire this filter, which is why {@see self::add_cart_item_data()}
-	 * re-checks. Trailing filter args are unused but keep the last (used)
-	 * `$cart_item_data` in position.
+	 * The arguments are untyped and checked here, because a filter guarantees no
+	 * types: WooCommerce itself passes an empty string as the variation id when the
+	 * shopper has not chosen a variation.
 	 *
-	 * @param bool                 $passed         Whether prior validators passed.
-	 * @param int                  $product_id     Parent product id (parent for variables).
-	 * @param int                  $quantity       Add-to-cart quantity (unused).
-	 * @param int                  $variation_id   Variation id (unused).
-	 * @param array<mixed>         $variations     Variation attributes (unused).
-	 * @param array<string, mixed> $cart_item_data Store API cart item data body.
+	 * @param mixed $passed         Whether prior validators passed.
+	 * @param mixed $product_id     Parent product id, or a variation id (AJAX).
+	 * @param mixed $quantity       Add-to-cart quantity (unused).
+	 * @param mixed $variation_id   Variation id (unused).
+	 * @param mixed $variations     Variation attributes (unused).
+	 * @param mixed $cart_item_data Cart item data.
 	 */
-	public function validate_plan( bool $passed, int $product_id, int $quantity = 0, int $variation_id = 0, array $variations = [], array $cart_item_data = [] ): bool {
-		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
-		if ( null === $plan_id ) {
+	public function validate_plan( $passed, $product_id, $quantity = 0, $variation_id = 0, $variations = [], $cart_item_data = [] ): bool {
+		$passed     = (bool) $passed;
+		$product_id = absint( $product_id );
+		if ( 0 === $product_id ) {
 			return $passed;
+		}
+		$plan_id = $this->get_candidate_plan_id_for_cart_item( is_array( $cart_item_data ) ? $cart_item_data : [] );
+		if ( null === $plan_id ) {
+			if ( ! $this->resolver->needs_plan( $product_id ) ) {
+				return $passed;
+			}
+			/* translators: %s: product name */
+			$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
+			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
+			return false;
 		}
 		try {
 			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
@@ -140,10 +152,9 @@ final class CartPlanHooks {
 			return false;
 		}
 		if ( ! $applicable ) {
-			wc_add_notice(
-				__( 'The selected subscription plan is not available for this product.', 'woocommerce-subscriptions-lite' ),
-				'error'
-			);
+			/* translators: %s: product name */
+			$message = __( 'The selected subscription plan is not available for "%s".', 'woocommerce-subscriptions-lite' );
+			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
 			return false;
 		}
 		return $passed;
@@ -156,11 +167,9 @@ final class CartPlanHooks {
 	 *
 	 * `validate_plan()` only rejects (with a notice) on the customer-facing add
 	 * paths and never modifies this accumulator, and it does not fire at all on a
-	 * direct `WC()->cart->add_to_cart()`. So any client-supplied
-	 * `_wcsl_selling_plan_id` - which the Store API seeds into this accumulator from
-	 * the request body verbatim - is dropped first and re-added only when it
-	 * applies to the product. The stored value is one validated here, on every
-	 * add path.
+	 * direct `WC()->cart->add_to_cart()`. So any `_wcsl_selling_plan_id` already in
+	 * this accumulator is dropped first and re-added only when it applies to the
+	 * product.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data accumulator.
 	 * @param int                  $product_id     Parent product id (plans attach to the parent).
@@ -308,36 +317,87 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Refuse classic checkout submission while a line's plan could not be read for its pricing
-	 * in this request: checkout calculates the totals before this check. The cart and checkout
-	 * pages run this check before their totals, so their render may show no notice.
+	 * Refuse classic checkout for a line with an error. Checkout calculates the totals before this
+	 * check; the cart and checkout pages run it before their totals, so their render may not show
+	 * a failed pricing read.
 	 */
 	public function check_cart_items(): void {
 		$cart = WC()->cart;
 		if ( ! $cart instanceof WC_Cart ) {
 			return;
 		}
-		foreach ( array_keys( $cart->get_cart() ) as $cart_item_key ) {
-			if ( isset( $this->unpriced_cart_items[ (string) $cart_item_key ] ) ) {
-				wc_add_notice( self::get_checkout_failed_message(), 'error' );
-				return;
+		foreach ( $cart->get_cart() as $cart_item ) {
+			$error = $this->get_cart_item_error( $cart_item );
+			if ( null !== $error && ! wc_has_notice( esc_html( $error->get_error_message() ), 'error' ) ) {
+				wc_add_notice( esc_html( $error->get_error_message() ), 'error' );
 			}
 		}
 	}
 
 	/**
-	 * Refuse Store API (block) checkout for a line whose plan could not be read for its pricing
-	 * in this request.
+	 * Refuse Store API (block) checkout for a line with an error.
 	 *
-	 * @param WC_Product           $product   Product of the cart item (unused).
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RouteException When the line's plan could not be read for its pricing.
+	 * The arguments are untyped and checked here, because an action guarantees no types.
+	 *
+	 * @param mixed $product   Product of the cart item (unused).
+	 * @param mixed $cart_item Cart item row.
+	 * @throws RouteException When the line cannot be checked out.
 	 */
-	public function validate_cart_item( $product, array $cart_item = [] ): void {
+	public function validate_cart_item( $product, $cart_item ): void {
+		if ( ! is_array( $cart_item ) ) {
+			return;
+		}
+		$error = $this->get_cart_item_error( $cart_item );
+		if ( null !== $error ) {
+			throw new RouteException( esc_html( (string) $error->get_error_code() ), esc_html( $error->get_error_message() ), 409 );
+		}
+	}
+
+	/**
+	 * Why a line cannot be checked out: its plan could not be read in this request or is no longer
+	 * available, or its product is subscription-only and it has no plan. Null when it can.
+	 *
+	 * @param array<string, mixed> $cart_item Cart item row.
+	 */
+	private function get_cart_item_error( array $cart_item ): ?WP_Error {
 		$cart_item_key = (string) ( $cart_item['key'] ?? '' );
 		if ( isset( $this->unpriced_cart_items[ $cart_item_key ] ) ) {
-			throw new RouteException( 'woocommerce_subscriptions_lite_plan_read_failed', esc_html( self::get_checkout_failed_message() ), 409 );
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
 		}
+		try {
+			$plan = $this->resolve_line_plan( $cart_item );
+		} catch ( RuntimeException $e ) {
+			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
+		}
+		if ( $plan instanceof PlanView ) {
+			return null;
+		}
+		$product = $cart_item['data'];
+		if ( (int) ( $cart_item[ self::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0 ) {
+			/* translators: %s: product name */
+			$message = __( 'The subscription plan you selected for "%s" is no longer available. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_unavailable', sprintf( $message, $product->get_name() ) );
+		}
+		// A container decides how its children are sold, so they need no plan.
+		if ( $this->resolver->needs_plan( $product->get_id() ) && ! ContainerProducts::is_child_cart_item( $cart_item ) ) {
+			/* translators: %s: product name */
+			$message = __( '"%s" can only be purchased on a subscription plan. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_required', sprintf( $message, $product->get_name() ) );
+		}
+
+		return null;
+	}
+
+	/**
+	 * The product name for a customer message.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	private static function get_product_name( int $product_id ): string {
+		$product = wc_get_product( $product_id );
+
+		return $product instanceof WC_Product ? $product->get_name() : '';
 	}
 
 	/**
@@ -413,12 +473,12 @@ final class CartPlanHooks {
 
 	/**
 	 * The selected plan id for this add-to-cart, from `$_POST` (classic + AJAX)
-	 * or, failing that, the Store API `cart_item_data` body. Null when neither
+	 * or, failing that, the cart item data an extension filled. Null when neither
 	 * carries a positive id. Whichever source it comes from, the value is only
 	 * ever trusted after `ProductPlanResolver::is_plan_applicable_to_product()` - this
 	 * method just reads and sanitizes the candidate.
 	 *
-	 * @param array<string, mixed> $cart_item_data Store API cart item data body.
+	 * @param array<string, mixed> $cart_item_data Cart item data.
 	 */
 	private function get_candidate_plan_id_for_cart_item( array $cart_item_data ): ?int {
 		$posted = self::get_posted_plan_id();

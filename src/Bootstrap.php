@@ -65,6 +65,9 @@ final class Bootstrap {
 		ProductPage\PlanPicker::register();
 		ProductPage\VariationPlanData::register();
 
+		// Shop and product grids: a subscription-only product's button opens its page.
+		ProductPage\CatalogButton::register();
+
 		// Cart: carry the chosen plan through cart item data, price the line at
 		// the recurring amount, and write the plan onto the order line item.
 		Cart\CartPlanHooks::register();
@@ -108,6 +111,7 @@ final class Bootstrap {
 		// contract action endpoint the store posts to.
 		CustomerPortal\Endpoints::register();
 		CustomerPortal\Assets::register();
+		CustomerPortal\OrderAgainButton::register();
 		Lifecycle\CustomerActions::register();
 
 		// Privacy: the subscription erasure setting (also read by WooCommerce's settings REST

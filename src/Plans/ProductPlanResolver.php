@@ -69,19 +69,21 @@ final class ProductPlanResolver {
 
 	/**
 	 * The applicability of a product, read from its parent for a variation; null
-	 * for an unknown product.
+	 * for an unknown product or a product type that cannot carry plans, whose meta
+	 * can remain from an earlier type.
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 */
 	private function get_applicability( int $product_id ): ?ProductApplicability {
 		$product = wc_get_product( $product_id );
-		if ( ! $product instanceof WC_Product ) {
+		if ( $product instanceof WC_Product && $product->get_parent_id() > 0 ) {
+			$product = wc_get_product( $product->get_parent_id() );
+		}
+		if ( ! $product instanceof WC_Product || ! in_array( $product->get_type(), ApplicabilityStore::SUPPORTED_PRODUCT_TYPES, true ) ) {
 			return null;
 		}
 
-		$parent_id = (int) $product->get_parent_id();
-
-		return $this->store->get( $parent_id > 0 ? $parent_id : $product_id );
+		return $this->store->get( $product->get_id() );
 	}
 
 	/**
@@ -119,6 +121,21 @@ final class ProductPlanResolver {
 		}
 
 		return [];
+	}
+
+	/**
+	 * Whether a product is sold only on a plan: it sells on plans and does not allow
+	 * one-time purchase. True also when none of its plans is available, so the product
+	 * cannot be bought until the merchant offers a plan or allows one-time purchase.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	public function needs_plan( int $product_id ): bool {
+		$applicability = $this->get_applicability( $product_id );
+
+		return null !== $applicability
+			&& ProductApplicability::MODE_DISABLE !== $applicability->get_mode()
+			&& ! $applicability->allows_one_time();
 	}
 
 	/**
