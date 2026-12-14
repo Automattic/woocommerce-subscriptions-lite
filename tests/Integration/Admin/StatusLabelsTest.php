@@ -28,7 +28,7 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 	public function test_contract_label_uses_merchant_wording(): void {
 		$this->assertSame( 'Draft', StatusLabels::contract_label( ContractStatus::DRAFT ) );
 		$this->assertSame( 'Active', StatusLabels::contract_label( ContractStatus::ACTIVE ) );
-		$this->assertSame( 'Pending cancellation', StatusLabels::contract_label( ContractStatus::PENDING_CANCELLATION ) );
+		$this->assertSame( 'Cancels soon', StatusLabels::contract_label( ContractStatus::PENDING_CANCELLATION ) );
 	}
 
 	public function test_contract_label_humanizes_an_unknown_status(): void {
@@ -43,7 +43,7 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 	public function test_history_type_label_names_lite_types_and_shows_any_other_slug(): void {
 		$this->assertSame( 'Put on hold', StatusLabels::history_type_label( History::TYPE_HELD ) );
 		$this->assertSame( 'Note', StatusLabels::history_type_label( History::TYPE_NOTE ) );
-		$this->assertSame( 'some-future-type', StatusLabels::history_type_label( 'some-future-type' ) );
+		$this->assertSame( 'Some future type', StatusLabels::history_type_label( 'some-future-type' ) );
 	}
 
 	public function test_lock_operation_label_reads_a_scheduled_renewal_as_a_renewal(): void {

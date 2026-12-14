@@ -47,6 +47,23 @@ final class PlanOrderController {
 	 * Register the reorder route.
 	 */
 	public function register_routes(): void {
+		register_rest_route( self::REST_NAMESPACE, '/plans/(?P<id>\d+)/impact', [
+			'methods' => 'GET',
+			'permission_callback' => static function () { return current_user_can( self::CAPABILITY ); },
+			'callback' => static function ( $request ) {
+				$products = [];
+				$resolver = new ProductPlanResolver();
+				$ids = get_posts( [ 'post_type' => 'product', 'post_status' => [ 'publish','private','draft' ], 'posts_per_page' => -1, 'fields' => 'ids', 'meta_key' => ApplicabilityStore::META_ALLOW_ONE_TIME ] );
+				foreach ( $ids as $id ) {
+					if ( ! $resolver->needs_plan( $id ) ) { continue; }
+					$plans = $resolver->get_plans_for_product( $id );
+					if ( 1 === count( $plans ) && reset( $plans )->get_id() === (int) $request['id'] ) {
+						$products[] = get_the_title( $id );
+					}
+				}
+				return rest_ensure_response( [ 'products' => $products ] );
+			},
+		] );
 		register_rest_route(
 			self::REST_NAMESPACE,
 			self::ROUTE,

@@ -1,0 +1,91 @@
+@use "@wordpress/base-styles/variables" as *;
+@use "@wordpress/base-styles/colors" as *;
+
+.wcsl-settings {
+	margin-top: $grid-unit-30;
+
+	&__tabs > .components-tab-panel__tabs {
+		border-bottom: $border-width solid $gray-200;
+		flex-wrap: wrap;
+	}
+
+	&__heading {
+		display: flex;
+		flex-wrap: wrap;
+		gap: $grid-unit-30;
+		align-items: center;
+		justify-content: space-between;
+		margin: $grid-unit-30 0;
+
+		h2 {
+			margin: 0 0 $grid-unit-10;
+		}
+
+		p {
+			margin: 0;
+			color: $gray-700;
+		}
+	}
+
+	&__save {
+		display: flex;
+		align-items: center;
+		gap: $grid-unit-20;
+		white-space: nowrap;
+
+		span {
+			color: $gray-700;
+		}
+	}
+
+	&__form {
+		max-width: $grid-unit-80 * 12;
+		display: grid;
+		gap: $grid-unit-30;
+	}
+
+	&__form h3 {
+		margin: 0;
+	}
+
+	&__guidance {
+		margin-bottom: $grid-unit-30;
+		max-width: $grid-unit-80 * 11;
+	}
+
+	&__guidance code {
+		line-height: 2;
+		white-space: normal;
+	}
+
+	&__guidance summary,
+	&__comparison summary {
+		cursor: pointer;
+	}
+
+	&__comparison {
+		margin-top: $grid-unit-40;
+		border-top: $border-width solid $gray-200;
+		padding-top: $grid-unit-20;
+	}
+
+	&__wording .components-button {
+		margin-top: $grid-unit-10;
+	}
+
+	&__section .dataforms-layouts-regular {
+		gap: $grid-unit-30;
+	}
+
+	&__section input[type="number"] {
+		max-width: $grid-unit-80 * 3;
+	}
+
+	&__section .components-base-control__help {
+		margin-bottom: 0;
+	}
+}
+
+.wcsl-settings .wc-subscriptions-lite-plans {
+	max-width: none;
+}

@@ -249,7 +249,7 @@ export function builtInFields() {
 			},
 			listColumn: {
 				id: 'discount',
-				label: __( 'Discount', 'woocommerce-subscriptions-lite' ),
+				label: __( 'Pricing', 'woocommerce-subscriptions-lite' ),
 				render: ( item ) => formatDiscount( item ),
 			},
 		},

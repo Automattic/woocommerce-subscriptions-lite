@@ -103,14 +103,21 @@ export function formatDiscount( plan, currency = config.currency ) {
 	if ( discountEntry.type === 'percentage' ) {
 		label = sprintf(
 			/* translators: %s: discount percentage value, e.g. '14' for "14%". */
-			__( '%s%%', 'woocommerce-subscriptions-lite' ),
+			__( '%s%% off', 'woocommerce-subscriptions-lite' ),
 			value
 		);
-	} else if (
-		discountEntry.type === 'fixed_amount' ||
-		discountEntry.type === 'price'
-	) {
-		label = formatCurrency( value, currency );
+	} else if ( discountEntry.type === 'fixed_amount' ) {
+		label = sprintf(
+			/* translators: %s is the formatted monetary discount. */
+			__( '%s off', 'woocommerce-subscriptions-lite' ),
+			formatCurrency( value, currency )
+		);
+	} else if ( discountEntry.type === 'price' ) {
+		label = sprintf(
+			/* translators: %s is the formatted fixed subscription price. */
+			__( '%s fixed price', 'woocommerce-subscriptions-lite' ),
+			formatCurrency( value, currency )
+		);
 	} else if ( discountEntry.type === 'bogo' ) {
 		label = __( 'Buy one, get one', 'woocommerce-subscriptions-lite' );
 	}

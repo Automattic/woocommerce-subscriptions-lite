@@ -36,6 +36,11 @@ $wcsl_select_id  = 'wc-subscriptions-lite-plan-picker-select-' . $wcsl_product_i
 // ignores this key and reads only `_wcsl_selling_plan_id`.
 $wcsl_mode_name = '_wcsl_picker_mode_' . $wcsl_product_id;
 
+$wcsl_display = [];
+foreach ( $plans as $wcsl_plan ) {
+	$wcsl_display[ $wcsl_plan->get_id() ] = PlanOptionFormatter::display_data( $wcsl_plan, $product );
+}
+$wcsl_first = reset( $wcsl_display );
 $wcsl_picker_classes = 'wc-subscriptions-lite-plan-picker'
 	. ( $is_variable ? ' wc-subscriptions-lite-plan-picker--variable' : '' );
 
@@ -51,6 +56,8 @@ $wcsl_context = (string) wp_json_encode(
 ?>
 <fieldset
 	class="<?php echo esc_attr( $wcsl_picker_classes ); ?>"
+	data-wcsl-display="<?php echo esc_attr( wp_json_encode( $wcsl_display ) ); ?>"
+	data-wp-init--display="callbacks.initDisplay"
 	data-wp-interactive="woocommerce-subscriptions-lite/plan-picker"
 	data-wp-context="<?php echo esc_attr( $wcsl_context ); ?>"
 	<?php if ( $is_variable ) : ?>
@@ -115,7 +122,7 @@ $wcsl_context = (string) wp_json_encode(
 						data-wp-on--change="actions.setMode"
 						data-wp-init="callbacks.enableSubscribeRadio"
 					/>
-					<?php esc_html_e( 'Subscribe', 'woocommerce-subscriptions-lite' ); ?>
+					<span data-wcsl-subscribe-label><?php echo esc_html( $wcsl_first['label'] ); ?></span>
 				</label>
 			</li>
 		</ul>
@@ -131,6 +138,7 @@ $wcsl_context = (string) wp_json_encode(
 		<label class="wc-subscriptions-lite-plan-picker__plans-label" for="<?php echo esc_attr( $wcsl_select_id ); ?>">
 			<?php echo esc_html( $plan_select_label ); ?>
 		</label>
+		<?php if ( ! $one_time_allowed ) : ?><strong data-wcsl-subscribe-label><?php echo esc_html( $wcsl_first['label'] ); ?></strong><?php endif; ?>
 		<select
 			id="<?php echo esc_attr( $wcsl_select_id ); ?>"
 			class="wc-subscriptions-lite-plan-picker__select"
@@ -147,11 +155,12 @@ $wcsl_context = (string) wp_json_encode(
 					// wc_price() wraps the amount in a span, so the option text
 					// carries inline HTML - wp_kses_post keeps it safe. The
 					// browser drops the tags inside <option> and shows the text.
-					echo wp_kses_post( PlanOptionFormatter::format( $wcsl_plan, $base_price ) );
+					echo wp_kses_post( PlanOptionFormatter::plan_label( $wcsl_plan ) );
 					?>
 				</option>
 			<?php endforeach; ?>
 		</select>
+		<p data-wcsl-renewal><?php echo wp_kses_post( $wcsl_first['renewal'] ); ?></p>
 	</div>
 	</div>
 </fieldset>

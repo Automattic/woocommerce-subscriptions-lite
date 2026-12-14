@@ -66,7 +66,7 @@ final class ErasureSettingTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'no', $field['default'] );
 		$this->assertFalse( $field['autoload'] );
 		$this->assertSame( 'Remove personal data from subscriptions', $field['desc'] );
-		$this->assertStringContainsString( 'Running subscriptions are cancelled before their personal data is removed.', $field['desc_tip'] );
+		$this->assertStringContainsString( 'Cancel any running subscription before requesting its erasure.', $field['desc_tip'] );
 		$this->assertStringContainsString( 'saved payment methods, which can stop automatic renewals', $field['desc_tip'] );
 		$this->assertStringContainsString( 'erase-personal-data.php', $field['desc_tip'], 'An admin gets a link to the erasure requests.' );
 	}

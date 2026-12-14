@@ -1,0 +1,290 @@
+@use "@wordpress/base-styles/colors";
+@use "@wordpress/base-styles/variables";
+@use "@wordpress/base-styles/breakpoints";
+
+.wcsl-management {
+	margin: variables.$grid-unit-30 variables.$grid-unit-30 variables.$grid-unit-60 0;
+	color: colors.$gray-900;
+	font-family: variables.$font-family-body;
+	font-size: variables.$font-size-medium;
+
+	h1,
+	h2,
+	h3,
+	p {
+		margin-top: 0;
+	}
+
+	h1 {
+		font-size: variables.$font-size-2x-large;
+		line-height: variables.$font-line-height-2x-large;
+		font-weight: 600;
+		margin-bottom: variables.$grid-unit-10;
+	}
+
+	h2 {
+		font-size: variables.$font-size-x-large;
+		line-height: variables.$font-line-height-large;
+	}
+
+	.components-notice {
+		margin: variables.$grid-unit-20 0;
+	}
+
+	.wcsl-page-header {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: variables.$grid-unit-30;
+		margin-bottom: variables.$grid-unit-40;
+
+		p {
+			color: colors.$gray-700;
+			font-size: variables.$font-size-large;
+			margin-bottom: 0;
+		}
+	}
+
+	.wcsl-page-actions,
+	.wcsl-overview-heading {
+		display: flex;
+		align-items: center;
+		gap: variables.$grid-unit-15;
+	}
+
+	.wcsl-overview-heading {
+		justify-content: space-between;
+		margin-bottom: variables.$grid-unit-20;
+
+		h2 {
+			font-size: variables.$font-size-large;
+			font-weight: 600;
+			margin: 0;
+		}
+	}
+
+	.wcsl-overview {
+		margin-bottom: variables.$grid-unit-30;
+	}
+
+	.wcsl-metrics {
+		display: grid;
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+		gap: variables.$grid-unit-20;
+		margin-bottom: variables.$grid-unit-10;
+
+		.components-card__body {
+			display: flex;
+			flex-direction: column;
+			gap: variables.$grid-unit-10;
+			padding: variables.$grid-unit-30;
+		}
+	}
+
+	.wcsl-metrics-secondary {
+		grid-template-columns: repeat(3, minmax(0, 1fr));
+		margin-top: variables.$grid-unit-15;
+	}
+
+	.wcsl-metric-label {
+		color: colors.$gray-700;
+	}
+
+	.wcsl-metric-value {
+		display: block;
+		width: fit-content;
+		font-size: variables.$font-size-2x-large;
+		font-weight: 600;
+		line-height: variables.$font-line-height-2x-large;
+		text-decoration: none;
+		font-variant-numeric: tabular-nums;
+	}
+
+	.wcsl-metric-comparison {
+		display: block;
+		color: colors.$gray-600;
+		font-size: variables.$font-size-small;
+		margin-top: variables.$grid-unit-05;
+	}
+
+	.wcsl-list-card {
+		overflow: hidden;
+	}
+
+	.wcsl-list-heading {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		flex-wrap: wrap;
+		gap: variables.$grid-unit-15;
+		padding: variables.$grid-unit-10 variables.$grid-unit-20;
+		border-bottom: variables.$border-width solid colors.$gray-200;
+	}
+
+	.wcsl-status-tabs {
+		display: flex;
+		flex-wrap: wrap;
+		gap: variables.$grid-unit-05;
+
+		.components-button {
+			color: colors.$gray-700;
+			gap: variables.$grid-unit-10;
+		}
+
+		.components-button[aria-current="page"] {
+			color: var(--wp-admin-theme-color);
+			background: colors.$gray-100;
+			font-weight: 600;
+		}
+	}
+
+	.wcsl-tab-count {
+		font-variant-numeric: tabular-nums;
+		color: colors.$gray-600;
+		font-size: variables.$font-size-small;
+	}
+
+	.wcsl-cell {
+		white-space: normal;
+		overflow-wrap: anywhere;
+		min-width: 0;
+		display: flex;
+		flex-direction: column;
+		gap: variables.$grid-unit-05;
+		line-height: variables.$font-line-height-small;
+
+		.components-button {
+			justify-content: flex-start;
+			text-align: start;
+			font-weight: 600;
+			text-decoration: none;
+			white-space: normal;
+			height: auto;
+			gap: variables.$grid-unit-10;
+		}
+	}
+
+	.wcsl-muted {
+		color: colors.$gray-600;
+		font-size: variables.$font-size-small;
+		font-weight: variables.$font-weight-regular;
+	}
+
+	.wcsl-products {
+		min-width: variables.$grid-unit-80 * 2;
+		max-width: variables.$grid-unit-80 * 3;
+	}
+
+	.wcsl-date {
+		min-width: variables.$grid-unit-80 * 2;
+	}
+
+	.wcsl-total {
+		min-width: variables.$grid-unit-80 + variables.$grid-unit-60;
+	}
+
+	.wcsl-payment {
+		display: block;
+		min-width: variables.$grid-unit-80 * 2;
+	}
+
+	.wcsl-attention {
+		color: colors.$alert-red;
+	}
+
+	.wcsl-status {
+		display: inline-block;
+		padding: variables.$grid-unit-05 variables.$grid-unit-10;
+		border-radius: variables.$radius-small;
+		background: colors.$gray-100;
+		color: colors.$gray-800;
+		font-size: variables.$font-size-small;
+		font-weight: 600;
+		white-space: nowrap;
+	}
+
+	.wcsl-status-active {
+		background: color-mix(in srgb, colors.$alert-green 15%, colors.$white);
+		color: colors.$gray-900;
+	}
+
+	.wcsl-status-past-due {
+		background: color-mix(in srgb, colors.$alert-red 12%, colors.$white);
+		color: colors.$gray-900;
+	}
+
+	.wcsl-status-payment-pending,
+	.wcsl-status-pauses-soon,
+	.wcsl-status-pending-cancellation {
+		background: colors.$alert-yellow;
+		color: colors.$gray-900;
+	}
+
+	.dataviews-wrapper {
+		min-height: variables.$grid-unit-80 * 4;
+	}
+
+	.dataviews-view-table {
+
+		thead th,
+		tbody td {
+			vertical-align: middle;
+		}
+
+		.dataviews-view-table__cell-content-wrapper {
+			white-space: normal;
+		}
+	}
+
+	.wcsl-loading,
+	.wcsl-empty {
+		display: flex;
+		align-items: center;
+		justify-content: center;
+		gap: variables.$grid-unit-15;
+		padding: variables.$grid-unit-60;
+		min-height: variables.$grid-unit-80 * 3;
+	}
+
+	.wcsl-empty {
+		flex-direction: column;
+	}
+
+	@media (max-width: breakpoints.$break-large) {
+
+		.wcsl-metrics {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+	}
+
+	@media (max-width: breakpoints.$break-medium) {
+		margin: variables.$grid-unit-20 variables.$grid-unit-10 variables.$grid-unit-40 0;
+
+		.wcsl-page-header {
+			align-items: flex-start;
+			flex-direction: column;
+			gap: variables.$grid-unit-20;
+		}
+
+		.wcsl-page-actions {
+			flex-wrap: wrap;
+		}
+
+		.wcsl-metrics .components-card__body {
+			padding: variables.$grid-unit-20;
+		}
+
+		.wcsl-metric-value {
+			font-size: variables.$font-size-x-large;
+			line-height: variables.$font-line-height-large;
+		}
+
+		.wcsl-list-heading {
+			align-items: flex-start;
+		}
+
+		.dataviews-view-table {
+			min-width: breakpoints.$break-large;
+		}
+	}
+}

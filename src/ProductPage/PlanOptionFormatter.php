@@ -89,7 +89,28 @@ final class PlanOptionFormatter {
 	public static function plan_label( PlanView $plan ): string {
 		$terms = BillingTerms::from_plan( $plan );
 
-		return null === $terms ? '' : self::frequency_label( $terms->get_period(), $terms->get_interval() );
+		if ( ! $terms ) {
+			return '';
+		}
+		$label = self::format_frequency( $plan );
+		if ( $terms->get_max_cycles() ) {
+			$label .= sprintf( __( ' for %d payments', 'woocommerce-subscriptions-lite' ), $terms->get_max_cycles() );
+		}
+		$discount = self::format_terms_discount( PricingTerms::from_plan( $plan ), get_woocommerce_currency() );
+		return $discount ? $label . ', ' . html_entity_decode( wp_strip_all_tags( $discount ), ENT_QUOTES, 'UTF-8' ) : $label;
+	}
+
+	public static function display_data( PlanView $plan, \WC_Product $product ): array {
+		$base = (float) $product->get_price();
+		$unit = PriceCalculator::for_plan( $plan )->unit_price( $base, 1 );
+		$price = wc_price( wc_get_price_to_display( $product, [ 'price' => $unit ] ) );
+		$saves = $unit < $base;
+		$terms = BillingTerms::from_plan( $plan );
+		return [
+			'label' => $saves ? __( 'Subscribe & save', 'woocommerce-subscriptions-lite' ) : __( 'Subscribe', 'woocommerce-subscriptions-lite' ),
+			'price' => wp_kses_post( $saves ? wc_format_sale_price( wc_price( wc_get_price_to_display( $product, [ 'price' => $base ] ) ), $price ) : $price ),
+			'renewal' => \Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement::wording( 'renewal' ) . ( $terms && $terms->get_max_cycles() ? ' ' . __( 'Your subscription ends after the last payment.', 'woocommerce-subscriptions-lite' ) : '' ),
+		];
 	}
 
 	/**

@@ -77,7 +77,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertSame( (int) $plan->get_id(), $data['plan_id'] );
-		$this->assertSame( 'Monthly', $data['plan_label'] );
+		$this->assertSame( 'Every 1 month, 10% off', $data['plan_label'] );
 		$this->assertSame( '/ month', $data['price_cadence'] );
 		$this->assertSame( 'month', $data['billing_period'] );
 		$this->assertSame( 1, $data['billing_interval'] );

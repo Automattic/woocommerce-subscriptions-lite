@@ -30,6 +30,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\RenewalPolicy;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
@@ -118,7 +120,18 @@ final class Settlement {
 		// Every status change: settle() reads the outcome off the order (`is_paid()` decides
 		// paid, so paid statuses registered after load are covered too). A completed payment
 		// always changes the status, so it needs no listener of its own.
-		add_action( 'woocommerce_order_status_changed', [ $instance, 'handle_order' ] );
+		// Woo sends order email on the subsequent from-to hook. Update the
+		// contract before the receipt or on-hold order email reads its terms.
+		$early_statuses = array_unique( array_merge( wc_get_is_paid_statuses(), [ OrderStatus::ON_HOLD, OrderStatus::FAILED ] ) );
+		foreach ( $early_statuses as $status ) {
+			add_action( 'woocommerce_order_status_' . $status, [ $instance, 'handle_order' ], 1 );
+		}
+		add_action( 'woocommerce_order_status_changed', static function ( $order_id, $from = '', $to = '' ) use ( $instance, $early_statuses ) {
+			// The early handler has already settled or scheduled a retry for this transition.
+			if ( ! in_array( $to, $early_statuses, true ) ) {
+				$instance->handle_order( $order_id );
+			}
+		}, 10, 3 );
 		add_action( 'woocommerce_trash_order', [ $instance, 'handle_order' ] );
 		// Removal before it happens, while the order can still be read: permanent deletion,
 		// and trash or deletion through the posts screens of the legacy order storage.
@@ -570,7 +583,7 @@ final class Settlement {
 				$this->settle_paid( $renewal_order, $contract, $cycle, $utc_now, $lock );
 			} elseif ( $renewal_order->has_status( OrderStatus::FAILED ) ) {
 				$this->settle_failed( $renewal_order, $contract, $cycle, $utc_now, $lock );
-				if ( ContractStatus::CANCELLED === $contract->get_status() ) {
+				if ( ContractStatus::CANCELLED === $contract->get_status() && $order_id !== (int) ( SubscriptionLifecycle::state( $contract_id )['reactivation_order'] ?? 0 ) ) {
 					// Refused after the subscription was cancelled: a failed order could be paid again.
 					// The cycle is read again, because settle_failed() may have changed its status.
 					$failed_cycle = self::find_order_cycle( $order_id, $contract_id );
@@ -612,7 +625,7 @@ final class Settlement {
 				return;
 			}
 			if ( ! self::is_head( $cycle ) || self::contract_records_payment( $contract, $cycle ) ) {
-				self::record_paid_entry( $cycle );
+				self::record_paid_entry( $cycle, $order );
 				return;
 			}
 		} elseif ( ! in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true ) ) {
@@ -625,24 +638,32 @@ final class Settlement {
 			);
 			return;
 		} else {
-			$billed = Contracts::transition_cycle(
-				$cycle->get_id(),
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'from_status'    => $cycle->get_status(),
-					'to_status'      => CycleStatus::BILLED,
-					'order_id'       => $order->get_id(),
-					'reason'         => null,
-				],
-				$lock
-			);
+			$fields = [
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'from_status'    => $cycle->get_status(),
+				'to_status'      => CycleStatus::BILLED,
+				'order_id'       => $order->get_id(),
+				'reason'         => null,
+			];
+			$state = SubscriptionLifecycle::state( $contract->get_id() );
+			if ( 'past-due' === $contract->get_status() || (int) ( $state['reactivation_order'] ?? 0 ) === $order->get_id() ) {
+				$paid = $order->get_date_paid();
+				$start = $paid ? ( new DateTimeImmutable( '@' . $paid->getTimestamp() ) ) : $now;
+				$terms = ContractTerms::get_billing_terms_for( $contract );
+				if ( $terms ) {
+					$terms = $terms->with_billing_day( (int) $start->setTimezone( wp_timezone() )->format( 'j' ) );
+					$fields['starts_at_gmt'] = $start;
+					$fields['ends_at_gmt'] = $terms->get_period_to_bill( $start, $start )[1]->get_moment();
+				}
+			}
+			$billed = Contracts::transition_cycle( $cycle->get_id(), $fields, $lock );
 			if ( ! $billed ) {
 				return;
 			}
 		}
 
 		$resumed = $this->record_payment( $order, $contract, $cycle, $now, $lock );
-		self::record_paid_entry( $cycle );
+		self::record_paid_entry( $cycle, $order );
 		if ( $resumed ) {
 			// Only on the status change: a re-delivery reads the contract active and gets here with false.
 			History::add_system( $contract->get_id(), History::TYPE_REACTIVATED, [ 'cycle_id' => $cycle->get_id() ] );
@@ -686,7 +707,9 @@ final class Settlement {
 		$contract_id  = $contract->get_id();
 		$status       = $contract->get_status();
 
-		if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ], true ) ) {
+		$state = SubscriptionLifecycle::state( $contract_id );
+		$reactivating = 'cancelled' === $status && (int) ( $state['reactivation_order'] ?? 0 ) === $order->get_id();
+		if ( ! $reactivating && ! in_array( $status, [ 'active', 'past-due', 'payment-pending', ContractStatus::ON_HOLD ], true ) ) {
 			Contracts::update(
 				$contract_id,
 				[
@@ -695,6 +718,10 @@ final class Settlement {
 				],
 				$lock
 			);
+			if ( 'processing' === $cycle->get_status() && in_array( $status, [ 'cancelled', 'suspended' ], true ) ) {
+				$order->add_order_note( sprintf( __( 'Payment confirmed after the subscription was %s. Review this payment before issuing a refund.', 'woocommerce-subscriptions-lite' ), $status ) );
+				SubscriptionLifecycle::event( $contract, 'payment-after-stop', [ 'order_id' => $order->get_id(), 'stopped_status' => $status ] );
+			}
 			return false;
 		}
 
@@ -702,23 +729,20 @@ final class Settlement {
 		$next  = null === $terms
 			? null
 			: $terms->get_next_due_after( new DateTimeImmutable( $cycle->get_ends_at_gmt(), new DateTimeZone( 'UTC' ) ), $now );
-		if ( null !== $next ) {
+		if ( $terms && ( 'past-due' === $status || $reactivating ) ) {
+			$terms = $terms->with_billing_day( (int) $last_payment->setTimezone( wp_timezone() )->format( 'j' ) );
+			$next = $terms->get_period_to_bill( $last_payment, $last_payment )[1];
+			BillingDay::store( $lock, (int) $last_payment->setTimezone( wp_timezone() )->format( 'j' ) );
+		} elseif ( null !== $next ) {
 			BillingDay::store_reanchored_day( $lock, $next );
 		}
 
+		// Preserve the saved resume date for an existing customer hold created before distinct hold statuses.
 		if ( ContractStatus::ON_HOLD === $status && null !== HoldAnchor::read( $contract_id ) ) {
-			// A customer hold absorbs a late payment: it resumes from the period after this one.
 			if ( null !== $next ) {
 				HoldAnchor::store( $lock, $next->get_moment()->format( 'Y-m-d H:i:s' ) );
 			}
-			Contracts::update(
-				$contract_id,
-				[
-					'extension_slug'   => Package::EXTENSION_SLUG,
-					'last_payment_gmt' => $last_payment,
-				],
-				$lock
-			);
+			Contracts::update( $contract_id, [ 'extension_slug' => Package::EXTENSION_SLUG, 'last_payment_gmt' => $last_payment ], $lock );
 			return false;
 		}
 
@@ -727,6 +751,7 @@ final class Settlement {
 			[
 				'extension_slug'   => Package::EXTENSION_SLUG,
 				'status'           => ContractStatus::ACTIVE,
+				'end_gmt'          => null,
 				'next_payment_gmt' => null === $next ? null : $next->get_moment(),
 				'last_payment_gmt' => $last_payment,
 			],
@@ -744,6 +769,12 @@ final class Settlement {
 			);
 		}
 
+		if ( $active_contract ) {
+			RenewalPolicy::paid( $active_contract, $cycle, $order, $lock );
+			if ( class_exists( \Automattic\WooCommerce\SubscriptionsLite\Checkout\CouponTerms::class ) ) {
+				\Automattic\WooCommerce\SubscriptionsLite\Checkout\CouponTerms::after_payment( $active_contract, $lock, $order );
+			}
+		}
 		return null !== $active_contract && ContractStatus::ON_HOLD === $status;
 	}
 
@@ -757,7 +788,16 @@ final class Settlement {
 	 */
 	private static function contract_records_payment( ContractView $contract, CycleView $cycle ): bool {
 		$status = $contract->get_status();
+		if ( in_array( $status, [ 'past-due', 'payment-pending' ], true ) ) {
+			return false;
+		}
+		if ( (int) ( SubscriptionLifecycle::state( $contract->get_id() )['reactivation_order'] ?? 0 ) === $cycle->get_order_id() ) {
+			return false;
+		}
 		if ( ContractStatus::ACTIVE === $status ) {
+			if ( ! $contract->get_next_payment_gmt() && $contract->get_end_gmt() && ! empty( SubscriptionLifecycle::state( $contract->get_id() )['expire_at'] ) ) {
+				return true;
+			}
 			$resumes_at = $contract->get_next_payment_gmt();
 		} elseif ( ContractStatus::ON_HOLD === $status ) {
 			$resumes_at = HoldAnchor::read( $contract->get_id() );
@@ -802,6 +842,9 @@ final class Settlement {
 		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			if ( CycleStatus::FAILED === $cycle->get_status() && self::REASON_PAYMENT_FAILED === $cycle->get_reason() ) {
 				self::record_failed_entry( $cycle, $order, max( 1, self::get_failure_count( $order ) ) );
+				if ( in_array( $contract->get_status(), [ 'active', 'payment-pending' ], true ) && self::is_head( $cycle ) ) {
+					RenewalPolicy::failed( $contract, $lock, $cycle );
+				}
 			}
 			return;
 		}
@@ -816,9 +859,10 @@ final class Settlement {
 		}
 
 		self::record_failed_entry( $cycle, $order, $attempt );
+		self::record_reactivation_failure( $contract, $cycle );
 
 		$contract_id = $contract->get_id();
-		if ( in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ], true ) ) {
+		if ( in_array( $contract->get_status(), [ 'active', 'past-due', 'payment-pending', ContractStatus::ON_HOLD ], true ) ) {
 			// Also over a customer hold: its anchor would sit on the end of an unpaid period.
 			Hold::system_hold( $lock, $contract, $cycle, Hold::REASON_RENEWAL_FAILED, [ 'last_attempt_gmt' => $now ] );
 		}
@@ -851,28 +895,23 @@ final class Settlement {
 	 * @param ContractLock $lock     The held lock.
 	 */
 	private function settle_in_progress( ContractView $contract, CycleView $cycle, ContractLock $lock ): void {
-		if ( CycleStatus::PENDING !== $cycle->get_status() ) {
+		if ( ! self::is_head( $cycle ) || ! in_array( $cycle->get_status(), [ CycleStatus::PENDING, CycleStatus::PROCESSING ], true ) ) {
 			return;
 		}
-
-		$processing = Contracts::transition_cycle(
+		if ( CycleStatus::PENDING === $cycle->get_status() && ! Contracts::transition_cycle(
 			$cycle->get_id(),
 			[
 				'extension_slug' => Package::EXTENSION_SLUG,
-				'from_status'    => CycleStatus::PENDING,
-				'to_status'      => CycleStatus::PROCESSING,
+				'from_status' => CycleStatus::PENDING,
+				'to_status' => CycleStatus::PROCESSING,
 			],
 			$lock
-		);
-		if ( $processing ) {
-			Contracts::update(
-				$contract->get_id(),
-				[
-					'extension_slug'   => Package::EXTENSION_SLUG,
-					'next_payment_gmt' => null,
-				],
-				$lock
-			);
+		) ) {
+			return;
+		}
+		if ( in_array( $contract->get_status(), [ 'active', 'past-due' ], true ) ) {
+			$contract = SubscriptionLifecycle::change( $lock, [ 'status' => 'payment-pending', 'next_payment_gmt' => null ] );
+			SubscriptionLifecycle::event( $contract, 'payment-pending', [ 'order_id' => $cycle->get_order_id() ] );
 		}
 	}
 
@@ -894,8 +933,20 @@ final class Settlement {
 			return;
 		}
 
-		if ( in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ], true ) ) {
+		self::record_reactivation_failure( $contract, $cycle );
+		if ( in_array( $contract->get_status(), [ 'active', 'past-due', 'payment-pending', ContractStatus::ON_HOLD ], true ) ) {
 			Hold::system_hold( $lock, $contract, $cycle, Hold::REASON_RENEWAL_FAILED );
+		}
+	}
+
+	/** An unsuccessful attempt to restart a cancelled contract keeps its actor and date. */
+	private static function record_reactivation_failure( ContractView $contract, CycleView $cycle ): void {
+		if ( 'cancelled' !== $contract->get_status() ) {
+			return;
+		}
+		$state = SubscriptionLifecycle::state( $contract->get_id() );
+		if ( $cycle->get_order_id() && $cycle->get_order_id() === (int) ( $state['reactivation_order'] ?? 0 ) ) {
+			SubscriptionLifecycle::event( $contract, 'reactivation-failed', [ 'order_id' => $cycle->get_order_id(), 'cycle_id' => $cycle->get_id() ], $state['reactivation_actor'] ?? 'customer', $state['reactivation_user_id'] ?? null );
 		}
 	}
 
@@ -904,13 +955,14 @@ final class Settlement {
 	 *
 	 * @param CycleView $cycle The billed cycle.
 	 */
-	private static function record_paid_entry( CycleView $cycle ): void {
+	private static function record_paid_entry( CycleView $cycle, WC_Order $order ): void {
 		History::add_system(
 			$cycle->get_contract_id(),
 			History::TYPE_RENEWAL_PAID,
 			[
 				'cycle_id'     => $cycle->get_id(),
 				'creation_key' => sprintf( 'renewal-paid-%d', $cycle->get_id() ),
+				'payload'      => 'yes' === $order->get_meta( '_wcsl_automatic_retry' ) ? [ 'recovered_by_retry' => true ] : [],
 			]
 		);
 	}
@@ -925,12 +977,16 @@ final class Settlement {
 	 * @param int       $attempt The order's failure number, from 1.
 	 */
 	private static function record_failed_entry( CycleView $cycle, WC_Order $order, int $attempt ): void {
+		if ( $order->get_meta( '_wcsl_automatic_retry' ) ) {
+			$order->delete_meta_data( '_wcsl_automatic_retry' );
+			$order->save_meta_data();
+		}
 		History::add_system(
 			$cycle->get_contract_id(),
 			History::TYPE_RENEWAL_FAILED,
 			[
 				'cycle_id'     => $cycle->get_id(),
-				'payload'      => [ 'order_id' => $order->get_id() ],
+				'payload'      => [ 'order_id' => $order->get_id() ] + ( 'authentication_required' === $order->get_meta( '_wcsl_payment_outcome' ) ? [ 'approval_required' => true ] : [] ),
 				'creation_key' => sprintf( 'renewal-failed-%d-%d-%d', $cycle->get_id(), $order->get_id(), $attempt ),
 			]
 		);

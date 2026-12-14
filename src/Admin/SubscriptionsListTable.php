@@ -74,9 +74,13 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 */
 	public function get_columns(): array {
 		return [
+			 'cb'           => '<input type="checkbox">',
 			'id'           => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
 			'customer'     => __( 'Customer', 'woocommerce-subscriptions-lite' ),
 			'items'        => __( 'Items', 'woocommerce-subscriptions-lite' ),
+			'gateway'      => __( 'Payment method', 'woocommerce-subscriptions-lite' ),
+			'start'        => __( 'Started', 'woocommerce-subscriptions-lite' ),
+			'last'         => __( 'Last paid', 'woocommerce-subscriptions-lite' ),
 			'status'       => __( 'Status', 'woocommerce-subscriptions-lite' ),
 			'next_payment' => __( 'Next payment', 'woocommerce-subscriptions-lite' ),
 			'total'        => __( 'Total', 'woocommerce-subscriptions-lite' ),
@@ -100,6 +104,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * empty list plus a notice rather than a fatal.
 	 */
 	public function prepare_items(): void {
+		SubscriptionList::clear_cache();
 		$this->_column_headers = [ $this->get_columns(), [], $this->get_sortable_columns(), $this->get_default_primary_column_name() ];
 
 		$per_page = PageController::PER_PAGE;
@@ -111,22 +116,9 @@ final class SubscriptionsListTable extends WP_List_Table {
 		$sort   = $this->current_sort();
 
 		try {
-			$rows  = Contracts::list(
-				[
-					'limit'   => $per_page,
-					'offset'  => $offset,
-					'status'  => $status,
-					'search'  => $search,
-					'orderby' => $sort['orderby'],
-					'order'   => $sort['order'],
-				]
-			);
-			$total = Contracts::count(
-				[
-					'status' => $status,
-					'search' => $search,
-				]
-			);
+			$matching = SubscriptionList::filtered( SubscriptionList::filters( wp_unslash( $_GET ) ) );
+			$total = count( $matching );
+			$rows = array_slice( $matching, $offset, $per_page );
 		} catch ( Throwable $e ) {
 			$this->load_error = true;
 			wc_get_logger()->error(
@@ -141,28 +133,6 @@ final class SubscriptionsListTable extends WP_List_Table {
 		}
 
 		$this->items = $rows;
-
-		// One batched read for the whole page's items counts; a failure is logged and degrades
-		// to no counts (rendered as 0) rather than a fatal or a per-row query.
-		$this->item_counts = [];
-		if ( ! empty( $rows ) ) {
-			try {
-				$ids = [];
-				foreach ( $rows as $row ) {
-					$ids[] = (int) $row->get_id();
-				}
-				$this->item_counts = Contracts::item_counts( $ids );
-			} catch ( Throwable $e ) {
-				wc_get_logger()->error(
-					'Admin subscriptions list item counts could not be loaded: ' . $e->getMessage(),
-					[
-						'source'    => Package::EXTENSION_SLUG,
-						'exception' => $e,
-					]
-				);
-				$this->item_counts = [];
-			}
-		}
 
 		$this->set_pagination_args(
 			[
@@ -182,33 +152,20 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @return array<string, string> View slug => link markup.
 	 */
 	protected function get_views(): array {
-		try {
-			$counts = Contracts::count_by_status();
-		} catch ( Throwable $e ) {
-			wc_get_logger()->error(
-				'Admin subscriptions list status counts could not be loaded: ' . $e->getMessage(),
-				[
-					'source'    => Package::EXTENSION_SLUG,
-					'exception' => $e,
-				]
-			);
-			return [];
+		if ( $this->load_error ) { return []; }
+		$counts = [];
+		foreach ( SubscriptionList::all() as $c ) {
+			$key = SubscriptionList::status( $c );
+			$counts[ $key ] = ( $counts[ $key ] ?? 0 ) + 1;
 		}
-
+		$total = array_sum( $counts ) - ( $counts['trash'] ?? 0 );
+		$counts['active'] = ( $counts['active'] ?? 0 ) + ( $counts['pauses-soon'] ?? 0 ) + ( $counts['pending-cancellation'] ?? 0 ) + ( $counts['payment-pending'] ?? 0 );
 		$current = $this->current_status();
-		$views   = [
-			'all' => $this->view_link( '', __( 'All', 'woocommerce-subscriptions-lite' ), (int) array_sum( $counts ), '' === $current ),
-		];
-
-		foreach ( ContractStatus::get_all() as $status ) {
-			$views[ $status ] = $this->view_link(
-				$status,
-				StatusLabels::contract_label( $status ),
-				isset( $counts[ $status ] ) ? (int) $counts[ $status ] : 0,
-				$status === $current
-			);
+		$views = [ 'all' => $this->view_link( '', __( 'All', 'woocommerce-subscriptions-lite' ), $total, '' === $current ) ];
+		foreach ( [ 'active','pauses-soon','pending-cancellation','paused','suspended','past-due','payment-pending','cancelled','expired','trash' ] as $key ) {
+			if ( 'trash' === $key && empty( $counts['trash'] ) ) { continue; }
+			$views[ $key ] = $this->view_link( $key, StatusLabels::contract_label( $key ), $counts[ $key ] ?? 0, $key === $current );
 		}
-
 		return $views;
 	}
 
@@ -220,7 +177,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 */
 	protected function get_sortable_columns(): array {
 		return [
-			'id'           => [ 'id', true ],
+			'id' => [ 'id', true ], 'start' => [ 'start', false ], 'last' => [ 'last', false ],
 			'next_payment' => [ 'next_payment', false ],
 			'total'        => [ 'total', false ],
 		];
@@ -235,7 +192,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only list filter.
 		$status = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( (string) $_GET['status'] ) ) : '';
 
-		return ContractStatus::is_registered( $status ) ? $status : '';
+		return $status;
 	}
 
 	/**
@@ -337,7 +294,8 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item Current row.
 	 */
 	public function column_status( $item ): string {
-		$badge = StatusLabels::contract_badge_html( $item->get_status() );
+		$badge = StatusLabels::contract_badge_html( SubscriptionList::status( $item ) );
+		if ( ! empty( \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle::state( $item->get_id() )['stock_due'] ) ) { $badge .= '<br>Waiting for stock'; }
 		$lock  = $item->get_lock_state();
 		if ( null === $lock ) {
 			return $badge;
@@ -380,7 +338,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 			'<a href="%s">%s</a>',
 			esc_url( $edit_link ),
 			esc_html( $user->display_name )
-		);
+		) . '<br>' . esc_html( $user->user_email );
 	}
 
 	/**
@@ -390,15 +348,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item Current row.
 	 */
 	public function column_items( $item ): string {
-		$count = $this->item_counts[ (int) $item->get_id() ] ?? 0;
-
-		return esc_html(
-			sprintf(
-				/* translators: %s: number of line items on the subscription. */
-				_n( '%s item', '%s items', (int) $count, 'woocommerce-subscriptions-lite' ),
-				number_format_i18n( (int) $count )
-			)
-		);
+		return esc_html( implode( ', ', array_column( $item->get_items() ?? [], 'item_name' ) ) );
 	}
 
 	/**
@@ -407,7 +357,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item Current row.
 	 */
 	public function column_next_payment( $item ): string {
-		return esc_html( Formatting::date( $item->get_next_payment_gmt() ) );
+		return esc_html( Formatting::date( SubscriptionList::next( $item ) ) );
 	}
 
 	/**
@@ -416,7 +366,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item Current row.
 	 */
 	public function column_total( $item ): string {
-		return Formatting::price( $item->get_billing_total(), (string) ( $item->get_currency() ?? '' ) );
+		return Formatting::price( $item->get_billing_total(), (string) ( $item->get_currency() ?? '' ) ) . ' ' . esc_html( SubscriptionList::cadence( $item ) );
 	}
 
 	/**
@@ -448,29 +398,15 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @return array<string, string> Action slug => markup.
 	 */
 	private function row_action_links( $item ): array {
-		$id      = (int) $item->get_id();
-		$status  = $item->get_status();
-		$actions = [];
-
-		if ( RenewalProcessor::can_renew_now( $item ) ) {
-			$actions['renew'] = PageController::action_form(
-				PageController::ACTION_RENEW_NOW,
-				$id,
-				__( 'Renew now', 'woocommerce-subscriptions-lite' )
-			);
+		$controls = \Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionControls::class;
+		$links = [];
+		$filters = SubscriptionList::filters( wp_unslash( $_GET ) );
+		foreach ( $controls::actions( $item, true ) as $action ) {
+			if ( in_array( $action, [ 'edit', 'reissue' ], true ) || ( 'renew' === $action && 'active' === $item->get_status() ) ) { continue; }
+			$url = PageController::page_url( $filters + [ 'row' => $item->get_id(), 'manage' => $action ] ) . '#wcsl-row-action';
+			$links[ $action ] = '<a href="' . esc_url( $url ) . '">' . esc_html( $controls::LABELS[ $action ] ) . '</a>';
 		}
-
-		if ( Package::EXTENSION_SLUG === $item->get_extension_slug() && Cancellation::can_cancel( $status ) ) {
-			$actions['cancel'] = PageController::action_form(
-				PageController::ACTION_CANCEL,
-				$id,
-				__( 'Cancel', 'woocommerce-subscriptions-lite' ),
-				'button-link wc-subs-lite-cancel-link',
-				__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' )
-			);
-		}
-
-		return $actions;
+		return $links;
 	}
 
 	/**
@@ -480,6 +416,11 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item        Current row.
 	 * @param string       $column_name Column slug.
 	 */
+	public function column_cb( $item ): string { return '<input type="checkbox" name="ids[]" value="' . absint( $item->get_id() ) . '" aria-label="Select subscription ' . absint( $item->get_id() ) . '">'; }
+	public function column_gateway( $item ): string { return $item->get_payment_token_id() ? esc_html( $item->get_payment_method_title() ) : '<strong>No saved method</strong>'; }
+	public function column_start( $item ): string { return esc_html( Formatting::date( $item->get_start_gmt() ) ); }
+	public function column_last( $item ): string { return esc_html( Formatting::date( $item->get_last_payment_gmt() ) ); }
+
 	public function column_default( $item, $column_name ): string {
 		return '';
 	}

@@ -2,11 +2,9 @@
 /**
  * ContractCreationHandler - turns a paid checkout order into a subscription contract.
  *
- * On a paid status change (`is_paid()`, so offline payments count too), one clean plan group
- * becomes one active contract written through the engine facade; divergent plans, a mixed
- * cart, or a payment method that cannot charge the renewals are left uncreated with a note and
- * a flag, and checkout is never blocked. A creation cut short leaves a draft that the next paid
- * change or the resume action finishes.
+ * A paid order creates a separate subscription for each purchased plan. The
+ * order line keeps its accepted terms. Interrupted writes resume under the
+ * original plan's creation key, even when the catalog has since changed.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Checkout
  */
@@ -40,14 +38,14 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\RecurringTotals;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\ContractQuote;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\ScheduledActions;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Create one contract per paid subscription order.
+ * Create one contract for each purchased plan on a paid order.
  *
  * The engine facades are called directly; the grouping, mapping, idempotency, and error paths
  * are covered by integration tests against real WooCommerce.
@@ -59,18 +57,6 @@ final class ContractCreationHandler {
 	 * holding the reason. Read by the order-received page to warn the shopper.
 	 */
 	public const CREATION_DEFERRED_META = '_wcsl_subscription_creation_deferred';
-
-	/**
-	 * Deferral reason: the order carries two or more distinct plans (Lite is one
-	 * contract per checkout; multiple contracts are Premium).
-	 */
-	public const REASON_DIVERGENT_PLANS = 'divergent_plans';
-
-	/**
-	 * Deferral reason: the order mixes a plan line with a one-time line; mixed
-	 * carts are not supported yet.
-	 */
-	public const REASON_MIXED_CART = 'mixed_cart';
 
 	/**
 	 * Deferral reason: a line carries saved plan terms that are unreadable or cannot
@@ -143,7 +129,17 @@ final class ContractCreationHandler {
 	 */
 	public static function register(): void {
 		$instance = new self();
-		add_action( 'woocommerce_order_status_changed', [ $instance, 'create_contracts_for_order' ], 10, 1 );
+		$paid_statuses = wc_get_is_paid_statuses();
+		foreach ( $paid_statuses as $paid_status ) {
+			// Woo sends transactional mail during the from-to transition, after this hook.
+			add_action( 'woocommerce_order_status_' . $paid_status, [ $instance, 'create_contracts_for_order' ], 1, 1 );
+		}
+		add_action( 'woocommerce_order_status_changed', static function ( $order_id, $from, $to ) use ( $instance, $paid_statuses ) {
+			// A gateway may register another paid status after Lite has loaded.
+			if ( ! in_array( $to, $paid_statuses, true ) && in_array( $to, wc_get_is_paid_statuses(), true ) ) {
+				$instance->create_contracts_for_order( $order_id );
+			}
+		}, 10, 3 );
 		add_action( 'woocommerce_subscriptions_lite_resume_checkout', [ $instance, 'resume_checkout' ] );
 	}
 
@@ -228,46 +224,47 @@ final class ContractCreationHandler {
 		// The read of the order's contracts may fail on a database error: transient, so the
 		// creation is resumed later within the attempt cap, and no deferral is recorded.
 		try {
-			$outcome = $this->classify_order( $order );
-			if ( null === $outcome['reason'] && null === $outcome['plan_snapshot'] ) {
-				return true; // No subscription line on the order.
-			}
-
-			// Idempotency fast path: a repeat paid-status transition (e.g. processing -> completed)
-			// must neither double-create a contract nor duplicate a deferral note; it resumes a draft
-			// left by a creation cut short. Two signals racing past it are told apart by the order's
-			// creation key.
 			if ( '' !== (string) $order->get_meta( self::CREATION_DEFERRED_META ) ) {
 				return true;
 			}
-			$existing = Contracts::find_by_origin_order( $order_id );
-			if ( [] !== $existing ) {
-				return $this->resume_drafts( $order, $existing );
+			$plans = [];
+			$invalid = false;
+			foreach ( OrderUtil::get_items_with_plan( $order ) as $line ) {
+				$plan = PlanSnapshot::from_order_item( $line );
+				if ( ! $plan || ! $plan->can_be_billed() ) {
+					$invalid = true;
+					continue;
+				}
+				$plans[ $plan->get_selling_plan_id() ] = $plan;
 			}
-
-			if ( null !== $outcome['reason'] ) {
-				$this->record_deferral( $order, $outcome['reason'] );
+			if ( ! $plans && ! $invalid ) {
 				return true;
 			}
-
-			if ( ! $this->can_renew_with_payment_method( $order ) ) {
+			$existing = Contracts::find_by_origin_order( $order_id );
+			if ( ! $this->resume_drafts( $order, $existing ) ) {
+				return false;
+			}
+			foreach ( $existing as $contract ) {
+				if ( Package::EXTENSION_SLUG === $contract->get_extension_slug() ) {
+					unset( $plans[ $contract->get_selling_plan_id() ] );
+				}
+			}
+			if ( $invalid && ! $existing ) {
+				$this->record_deferral( $order, self::REASON_PLAN_UNAVAILABLE );
+				return true;
+			}
+			// A merchant may settle an admin order manually without a saved method.
+			if ( $plans && 'admin' !== $order->get_created_via() && ! $this->can_renew_with_payment_method( $order ) ) {
 				$this->record_deferral( $order, self::REASON_PAYMENT_METHOD_CANNOT_RENEW );
 				return true;
 			}
-
-			try {
-				$contract = $this->create_contract( $order, $outcome['plan_snapshot'] );
-			} catch ( Throwable $e ) {
-				$this->log_error( sprintf( 'failed to create a contract for order %d: %s', $order_id, $e->getMessage() ) );
+			foreach ( $plans as $plan ) {
 				try {
-					// A draft blocks retries through the idempotency check. Without one, a refused
-					// input (a LogicException: the engine rejected a field, or the billing does not
-					// parse) fails the same way every time, so the deferral flag stops the retries;
-					// any other failure (a database error) may be transient: it gets a note and no
-					// flag, and the resume `create_contract()` scheduled before its insert retries it.
-					$has_contract = $this->note_stuck_draft( $order );
-					if ( ! $has_contract ) {
-						if ( $e instanceof LogicException ) {
+					$this->create_contract( $order, $plan );
+				} catch ( Throwable $error ) {
+					$this->log_error( sprintf( 'failed to create a contract for order %d: %s', $order_id, $error->getMessage() ) );
+					if ( ! $this->note_stuck_draft( $order, $plan->get_selling_plan_id() ) ) {
+						if ( $error instanceof LogicException ) {
 							$this->record_deferral( $order, self::REASON_CREATION_FAILED );
 						} elseif ( ScheduledActions::is_pending( 'woocommerce_subscriptions_lite_resume_checkout', [ 'order_id' => $order_id ] ) ) {
 							$order->add_order_note( __( 'The subscription for this order could not be created. It will be retried automatically. If it keeps failing, this order needs manual review.', 'woocommerce-subscriptions-lite' ) );
@@ -276,23 +273,18 @@ final class ContractCreationHandler {
 							self::note_unretried_creation( $order );
 						}
 					}
-				} catch ( Throwable $note_error ) {
-					$this->log_error( sprintf( 'failed to record the failed creation on order %d: %s', $order_id, $note_error->getMessage() ) );
+					return false;
 				}
-				return false;
 			}
-
-			if ( null === $contract ) {
-				// The creation key is taken: a signal racing past the fast path created it first.
-				wc_get_logger()->info(
-					sprintf( 'ContractCreationHandler: the contract for order %d was already created.', $order_id ),
-					[ 'source' => self::LOG_SOURCE ]
-				);
-				return $this->resume_drafts( $order, Contracts::find_by_origin_order( $order_id ) );
+			foreach ( Contracts::find_by_origin_order( $order_id ) as $contract ) {
+				if ( Package::EXTENSION_SLUG === $contract->get_extension_slug() && ContractStatus::DRAFT === $contract->get_status() ) {
+					self::schedule_resume( $order_id, self::RESUME_AFTER_LOCK_EXPIRY_SECONDS );
+					return true;
+				}
 			}
-
+			self::finish_resume( $order );
 			return true;
-		} catch ( RuntimeException $read_error ) {
+		} catch ( Throwable $read_error ) {
 			$this->log_error( sprintf( 'failed to read the subscription data of order %d: %s', $order_id, $read_error->getMessage() ) );
 			$scheduled = self::schedule_resume( $order_id, self::RESUME_AFTER_LOCK_EXPIRY_SECONDS );
 			if ( ! $scheduled ) {
@@ -375,8 +367,14 @@ final class ContractCreationHandler {
 
 			$plan_snapshot = ContractTerms::get_snapshot_for( $draft );
 			if ( null === $plan_snapshot ) {
-				$plan_lines    = OrderUtil::get_items_with_plan( $order );
-				$plan_snapshot = [] === $plan_lines ? null : PlanSnapshot::from_order_item( $plan_lines[0] );
+				// Each plan on a mixed order has its own draft and billing terms.
+				foreach ( OrderUtil::get_items_with_plan( $order ) as $line ) {
+					$candidate = PlanSnapshot::from_order_item( $line );
+					if ( $candidate && $candidate->get_selling_plan_id() === $draft->get_selling_plan_id() ) {
+						$plan_snapshot = $candidate;
+						break;
+					}
+				}
 			}
 
 			$activated = self::finish_draft( $order, $draft, $plan_snapshot, self::get_start( $order ), $lock );
@@ -389,7 +387,6 @@ final class ContractCreationHandler {
 			return true;
 		}
 
-		self::finish_resume( $order );
 		$order->add_order_note(
 			sprintf(
 				/* translators: %d: subscription (contract) id. */
@@ -467,10 +464,10 @@ final class ContractCreationHandler {
 	 * @param WC_Order $order The order.
 	 * @return bool Whether the order has a contract (a draft was noted, or another exists).
 	 */
-	private function note_stuck_draft( WC_Order $order ): bool {
+	private function note_stuck_draft( WC_Order $order, int $plan_id ): bool {
 		$contracts = Contracts::find_by_origin_order( $order->get_id() );
 		foreach ( $contracts as $contract ) {
-			if ( ContractStatus::DRAFT !== $contract->get_status() ) {
+			if ( $plan_id !== $contract->get_selling_plan_id() || Package::EXTENSION_SLUG !== $contract->get_extension_slug() || ContractStatus::DRAFT !== $contract->get_status() ) {
 				continue;
 			}
 			$order->add_order_note(
@@ -480,9 +477,10 @@ final class ContractCreationHandler {
 					$contract->get_id()
 				)
 			);
+			return true;
 		}
 
-		return [] !== $contracts;
+		return false;
 	}
 
 	/**
@@ -506,13 +504,14 @@ final class ContractCreationHandler {
 
 		$selling_plan_id = $plan_snapshot->get_selling_plan_id();
 		$start           = self::get_start( $order );
-		$totals          = RecurringTotals::from_order( $order );
+		$schedule        = CouponTerms::for_order( $order, $selling_plan_id );
+		$totals          = $schedule['steps'][1];
 
 		self::schedule_resume( $order->get_id(), self::RESUME_AFTER_LOCK_EXPIRY_SECONDS );
 		$created = Contracts::create(
 			[
 				'extension_slug'       => Package::EXTENSION_SLUG,
-				'creation_key'         => self::get_creation_key( $order ),
+				'creation_key'         => self::get_creation_key( $order ) . ':plan:' . $selling_plan_id,
 				'status'               => ContractStatus::DRAFT,
 				'customer_id'          => $order->get_customer_id() > 0 ? $order->get_customer_id() : null,
 				'currency'             => $order->get_currency(),
@@ -522,11 +521,11 @@ final class ContractCreationHandler {
 				'payment_method_title' => '' !== $order->get_payment_method_title() ? $order->get_payment_method_title() : null,
 				'payment_token_id'     => $this->get_payment_token_id( $order ),
 				'start_gmt'            => $start,
-				'billing_total'        => $totals->get_billing_total(),
-				'discount_total'       => $totals->get_discount_total(),
-				'shipping_total'       => $totals->get_shipping_total(),
-				'tax_total'            => $totals->get_tax_total(),
-				'items'                => $this->map_items( OrderUtil::get_items_with_plan( $order ) ),
+				'billing_total'        => $totals['billing_total'],
+				'discount_total'       => $totals['discount_total'],
+				'shipping_total'       => $totals['shipping_total'],
+				'tax_total'            => $totals['tax_total'],
+				'items'                => $totals['items'],
 				'addresses'            => [
 					'billing'  => $this->map_address( $order, 'billing' ),
 					'shipping' => $this->map_address( $order, 'shipping' ),
@@ -547,9 +546,6 @@ final class ContractCreationHandler {
 			HeldLocks::release( $lock );
 		}
 
-		if ( null !== $activated ) {
-			self::finish_resume( $order );
-		}
 
 		return $activated;
 	}
@@ -562,9 +558,7 @@ final class ContractCreationHandler {
 	 * @param WC_Order $order The paid order.
 	 */
 	private function can_renew_with_payment_method( WC_Order $order ): bool {
-		$totals = RecurringTotals::from_order( $order );
-		// The renewal amount is the contract's billing total: 0 or less renews for free.
-		if ( (float) $totals->get_billing_total() <= 0 ) {
+		if ( ! PaymentRequirement::order_has_future_charge( $order ) ) {
 			return true;
 		}
 
@@ -633,25 +627,32 @@ final class ContractCreationHandler {
 			}
 		}
 
+		$schedule = CouponTerms::for_order( $order, $plan_snapshot->get_selling_plan_id() );
+		ContractQuote::save_shipping( $lock, $schedule['steps'][1]['shipping_lines'] );
+		if ( ! empty( $schedule['coupons'] ) ) {
+			Contracts::update_meta( $contract_id, Package::EXTENSION_SLUG, CouponTerms::META, $schedule, null, $lock );
+		}
 		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $contract->get_items() ?? [] );
 
-		// Null when cycle 1 exists: a resumed draft whose creation was cut short after it.
-		Contracts::add_cycle(
-			$contract_id,
-			[
-				'extension_slug'    => Package::EXTENSION_SLUG,
-				'status'            => CycleStatus::BILLED,
-				'count'             => 1,
-				'order_id'          => $order->get_id(),
-				'starts_at_gmt'     => $start,
-				'ends_at_gmt'       => $next,
-				'expected_total'    => $contract->get_billing_total(),
-				'currency'          => $order->get_currency(),
-				'plan_snapshot_id'  => $contract->get_plan_snapshot()->get_id(),
-				'items_snapshot_id' => $items_snapshot_id,
-			],
-			$lock
-		);
+		// The contract lock covers this read and the first cycle write.
+		if ( ! Contracts::get_cycles( $contract_id ) ) {
+			Contracts::add_cycle(
+				$contract_id,
+				[
+					'extension_slug'    => Package::EXTENSION_SLUG,
+					'status'            => CycleStatus::BILLED,
+					'count'             => 1,
+					'order_id'          => $order->get_id(),
+					'starts_at_gmt'     => $start,
+					'ends_at_gmt'       => $next,
+					'expected_total'    => $contract->get_billing_total(),
+					'currency'          => $order->get_currency(),
+					'plan_snapshot_id'  => $contract->get_plan_snapshot()->get_id(),
+					'items_snapshot_id' => $items_snapshot_id,
+				],
+				$lock
+			);
+		}
 
 		BillingDay::store( $lock, $terms->get_billing_day_from( $start ) );
 
@@ -665,34 +666,18 @@ final class ContractCreationHandler {
 			$lock
 		);
 		if ( null !== $activated ) {
-			History::add( $activated, History::TYPE_CREATED, [ 'creation_key' => 'created' ] );
+			$saved_agreement = $order->get_meta( Agreement::ORDER_META );
+			$record = is_array( $saved_agreement ) ? $saved_agreement : [];
+			if ( $record ) {
+				$record['summary'] = $record['summary'][ $plan_snapshot->get_selling_plan_id() ] ?? [];
+				$record['order_id'] = $order->get_id();
+			}
+			CouponTerms::after_payment( $activated, $lock );
+			$activated = Contracts::get( $contract_id ) ?? $activated;
+			History::add( $activated, History::TYPE_CREATED, [ 'creation_key' => 'created', 'payload' => $record ? [ 'agreement' => $record ] : [ 'source' => $order->get_created_via() ] ] );
 		}
 
 		return $activated;
-	}
-
-	/**
-	 * Map plan lines to contract item rows.
-	 *
-	 * @param array<int, WC_Order_Item_Product> $plan_lines The order's plan lines.
-	 * @return array<int, array<string, mixed>>
-	 */
-	private function map_items( array $plan_lines ): array {
-		$items = [];
-		foreach ( $plan_lines as $item ) {
-			$items[] = [
-				'item_name'    => $item->get_name(),
-				'item_type'    => 'line_item',
-				'product_id'   => $item->get_product_id(),
-				'variation_id' => $item->get_variation_id(),
-				'quantity'     => (string) $item->get_quantity(),
-				'subtotal'     => (string) $item->get_subtotal(),
-				'total'        => (string) $item->get_total(),
-				'taxes'        => $item->get_taxes(),
-			];
-		}
-
-		return $items;
 	}
 
 	/**
@@ -716,48 +701,6 @@ final class ContractCreationHandler {
 		$token  = [] !== $tokens ? (int) end( $tokens ) : 0;
 
 		return $token > 0 ? $token : null;
-	}
-
-	/**
-	 * Decide the outcome from the terms saved on the product lines, never the live plan; terms
-	 * from any writer (REST line meta, imports) are trusted when they can be billed. Returns the
-	 * single plan's terms when they cover every product line; a `reason` when the order cannot be
-	 * one contract (terms unreadable, not billable, or of several plans; a line without a plan);
-	 * or neither when no line has a plan.
-	 *
-	 * @param WC_Order $order The paid order.
-	 * @return array{plan_snapshot: PlanSnapshot|null, reason: string|null}
-	 */
-	private function classify_order( WC_Order $order ): array {
-		$plan_items     = OrderUtil::get_items_with_plan( $order );
-		$has_plain      = count( $order->get_items() ) > count( $plan_items ); // A product line with no plan.
-		$plan_snapshots = [];
-		$unavailable    = false; // A line whose saved terms cannot be used.
-
-		foreach ( $plan_items as $item ) {
-			$plan_snapshot = PlanSnapshot::from_order_item( $item );
-			if ( null === $plan_snapshot || ! $plan_snapshot->can_be_billed() ) {
-				$unavailable = true;
-				continue;
-			}
-
-			// The first line's terms stand for its plan, as when a draft is resumed.
-			$plan_snapshots += [ $plan_snapshot->get_selling_plan_id() => $plan_snapshot ];
-		}
-
-		$reason = null;
-		if ( $unavailable ) {
-			$reason = self::REASON_PLAN_UNAVAILABLE;
-		} elseif ( count( $plan_snapshots ) > 1 ) {
-			$reason = self::REASON_DIVERGENT_PLANS;
-		} elseif ( [] !== $plan_snapshots && $has_plain ) {
-			$reason = self::REASON_MIXED_CART;
-		}
-
-		return [
-			'plan_snapshot' => null === $reason && [] !== $plan_snapshots ? reset( $plan_snapshots ) : null,
-			'reason'        => $reason,
-		];
 	}
 
 	/**

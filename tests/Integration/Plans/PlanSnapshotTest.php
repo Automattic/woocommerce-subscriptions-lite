@@ -199,7 +199,7 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 	 */
 	private function assert_terms_of( PlanView $plan, PlanSnapshot $snapshot ): void {
 		$this->assertSame( $plan->get_id(), $snapshot->get_selling_plan_id() );
-		$this->assertSame( $plan->get_name(), $snapshot->to_payload()['name'] );
+		$this->assertSame( 'Every 2 weeks, 12.5% off (3 cycles)', $snapshot->to_payload()['name'] );
 		$this->assertEquals( BillingTerms::from_plan( $plan ), $snapshot->get_billing_terms() );
 		$this->assertEquals( PricingTerms::from_plan( $plan ), $snapshot->get_pricing_terms() );
 	}

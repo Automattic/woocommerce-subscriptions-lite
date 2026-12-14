@@ -60,7 +60,37 @@ final class NoteController {
 	 * Bind the admin-post handler. Called once from the bootstrap in an admin context.
 	 */
 	public static function register(): void {
+		add_action( 'admin_post_woocommerce_subscriptions_lite_note_edit', [ self::class, 'edit_note' ] );
 		add_action( 'admin_post_' . PageController::ACTION_ADD_NOTE, [ new self(), 'add_note_request' ] );
+	}
+
+	public static function edit_note(): void {
+		$id = absint( $_POST['contract_id'] ?? 0 );
+		$entry = absint( $_POST['entry'] ?? 0 );
+		check_admin_referer( 'wcsl_note_' . $id . '_' . $entry );
+		if ( ! current_user_can( PageController::CAPABILITY ) ) { wp_die( 'Permission denied.', '', [ 'response' => 403 ] ); }
+		$lock = \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks::acquire( $id, 'note-edit' );
+		try {
+			if ( ! $lock ) { throw new \DomainException( 'This subscription is busy.' ); }
+			$found = null;
+			for ( $offset = 0; ; $offset += 100 ) {
+				$page = Contracts::get_history( $id, [ 'limit'=>100, 'offset'=>$offset ] );
+				foreach ( $page as $e ) { if ( $e->get_id() === $entry ) { $found = $e; break 2; } }
+				if ( count( $page ) < 100 ) { break; }
+			}
+			$payload = $found ? $found->get_payload() : [];
+			if ( ! $found || 'note' !== $found->get_type() || get_current_user_id() !== (int) ( $payload['actor']['user_id'] ?? 0 ) ) { throw new \DomainException( 'Only your own notes can be changed.' ); }
+			if ( 'remove' === ( $_POST['edit'] ?? '' ) ) { $payload = null; }
+			else {
+				$text = trim( sanitize_textarea_field( wp_unslash( $_POST['text'] ?? '' ) ) );
+				if ( '' === $text || mb_strlen( $text ) > self::MAX_LENGTH ) { throw new \DomainException( 'Enter a note within the length limit.' ); }
+				$payload['text'] = $text;
+			}
+			if ( ! Contracts::amend_history_entry( $id, Package::EXTENSION_SLUG, $entry, 'note', $payload, $lock ) ) { throw new \RuntimeException( 'The note could not be saved.' ); }
+			PageController::set_flash_notice( 'success', 'Note updated.' );
+		} catch ( \Throwable $e ) { PageController::set_flash_notice( 'error', $e->getMessage() ); }
+		finally { if ( $lock ) { \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks::release( $lock ); } }
+		wp_safe_redirect( PageController::page_url( [ 'action'=>'view', 'id'=>$id ] ) . '#' . DetailRenderer::HISTORY_BOX_ID ); exit;
 	}
 
 	/**
@@ -80,6 +110,7 @@ final class NoteController {
 			[
 				'contract_id' => $contract_id,
 				'text'        => $text,
+				'visibility'  => ( $_POST['visibility'] ?? '' ) === 'public' ? 'public' : 'private',
 			]
 		);
 		if ( $result->is_forbidden() ) {
@@ -172,7 +203,11 @@ final class NoteController {
 			);
 		}
 
-		$recorded = History::add( $contract, History::TYPE_NOTE, [ 'payload' => [ 'text' => $text ] ] );
+		$payload = [ 'text' => $text, 'visibility' => ( $params['visibility'] ?? '' ) === 'public' ? 'public' : 'private' ];
+		$recorded = History::add( $contract, History::TYPE_NOTE, [ 'payload' => $payload ] );
+		if ( $recorded && 'public' === $payload['visibility'] ) {
+			do_action( 'woocommerce_subscriptions_lite_event', 'public-note', $contract, $payload );
+		}
 		if ( ! $recorded ) {
 			$this->keep_draft( $contract_id, $text );
 			return RowActionResult::failed( __( 'The note could not be added. Check the WooCommerce logs for details.', 'woocommerce-subscriptions-lite' ) );

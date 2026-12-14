@@ -101,7 +101,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 		$this->assertSame( 39.98, (float) $items[0]->get_total() );
 	}
 
-	public function test_copies_the_origin_gateway_data_and_tokens(): void {
+	public function test_uses_only_the_contracts_current_payment_token(): void {
 		$customer_id    = $this->create_customer();
 		$origin_token   = $this->make_token( $customer_id, '4242' );
 		$contract_token = $this->make_token( $customer_id, '1111' );
@@ -131,11 +131,11 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$reloaded = wc_get_order( $order->get_id() );
 		$this->assertInstanceOf( WC_Order::class, $reloaded );
-		$this->assertSame( 'cus_123', $reloaded->get_meta( '_gateway_customer_id' ) );
+		$this->assertSame( '', $reloaded->get_meta( '_gateway_customer_id' ) );
 		foreach ( [ '_wc_points_earned', '_edit_lock', '_wcsl_marker', '_subscription_renewal', '_wc_order_attribution_source_type' ] as $excluded ) {
 			$this->assertSame( '', $reloaded->get_meta( $excluded ), $excluded . ' is not copied.' );
 		}
-		$this->assertSame( [ $origin_token->get_id(), $contract_token->get_id() ], array_map( 'intval', $reloaded->get_payment_tokens() ) );
+		$this->assertSame( [ $contract_token->get_id() ], array_map( 'intval', $reloaded->get_payment_tokens() ) );
 	}
 
 	public function test_the_contract_token_is_not_attached_twice(): void {
@@ -160,31 +160,17 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ $token->get_id() ], array_map( 'intval', $order->get_payment_tokens() ) );
 	}
 
-	public function test_a_deleted_product_returns_null_and_leaves_no_draft(): void {
+	public function test_a_deleted_product_renews_from_the_agreed_item(): void {
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
 		$contract    = $this->get_contract( $contract_id );
 		$items       = $contract->get_items() ?? [];
 		wp_delete_post( (int) $items[0]['product_id'], true );
-		$this->capture_log();
-		$drafts_before = wc_get_orders(
-			[
-				'status' => 'checkout-draft',
-				'return' => 'ids',
-			]
-		);
-
 		$order = $this->build_renewal_order( $contract, $this->add_cycle_two( $contract_id ) );
 
-		$this->assertNull( $order );
-		$this->assertSame(
-			$drafts_before,
-			wc_get_orders(
-				[
-					'status' => 'checkout-draft',
-					'return' => 'ids',
-				]
-			)
-		);
-		$this->assertTrue( $this->has_logged( 'cannot build the renewal order' ) );
+		$this->assertInstanceOf( WC_Order::class, $order );
+		$line = array_values( $order->get_items() )[0];
+		$this->assertSame( $items[0]['item_name'], $line->get_name() );
+		$this->assertSame( (float) $items[0]['total'], (float) $line->get_total() );
+		$this->assertSame( 0, $line->get_product_id() );
 	}
 }

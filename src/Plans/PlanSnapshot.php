@@ -97,7 +97,7 @@ final class PlanSnapshot {
 		return new self(
 			[
 				'selling_plan_id' => $plan->get_id(),
-				'name'            => $plan->get_name(),
+				'name'            => \Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter::plan_label( $plan ),
 				'billing_policy'  => $plan->get_billing_policy(),
 				'pricing_policy'  => $plan->get_pricing_policy(),
 			],

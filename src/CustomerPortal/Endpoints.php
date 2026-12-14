@@ -166,11 +166,11 @@ final class Endpoints {
 		foreach ( $items as $key => $label ) {
 			$new_items[ $key ] = $label;
 			if ( 'orders' === $key ) {
-				$new_items[ self::LIST_ENDPOINT ] = __( 'Subscriptions', 'woocommerce-subscriptions-lite' );
+				$new_items[ self::LIST_ENDPOINT ] = ( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Lite subscriptions' : __( 'Subscriptions', 'woocommerce-subscriptions-lite' ) );
 			}
 		}
 		if ( ! isset( $new_items[ self::LIST_ENDPOINT ] ) ) {
-			$new_items[ self::LIST_ENDPOINT ] = __( 'Subscriptions', 'woocommerce-subscriptions-lite' );
+			$new_items[ self::LIST_ENDPOINT ] = ( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Lite subscriptions' : __( 'Subscriptions', 'woocommerce-subscriptions-lite' ) );
 		}
 		return $new_items;
 	}

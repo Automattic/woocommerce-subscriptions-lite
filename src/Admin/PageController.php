@@ -20,6 +20,8 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionControls;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -82,8 +84,8 @@ final class PageController {
 	public static function register_menu(): void {
 		$hook = add_submenu_page(
 			'woocommerce',
-			__( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
-			__( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
+			( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Subscriptions Lite' : __( 'Subscriptions', 'woocommerce-subscriptions-lite' ) ),
+			( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Subscriptions Lite' : __( 'Subscriptions', 'woocommerce-subscriptions-lite' ) ),
 			self::CAPABILITY,
 			self::PAGE_SLUG,
 			[ self::class, 'render_page' ]
@@ -91,7 +93,7 @@ final class PageController {
 
 		if ( false !== $hook ) {
 			add_action( 'admin_print_styles-' . $hook, [ self::class, 'enqueue_assets' ] );
-			add_action( 'load-' . $hook, [ self::class, 'on_load' ] );
+			// The component application owns the page layout and its dialogs.
 		}
 	}
 
@@ -127,6 +129,7 @@ final class PageController {
 	 * screen too, with our overrides layered on top.
 	 */
 	public static function enqueue_assets(): void {
+		ManagementPage::enqueue();
 		$asset_path = Package::get_path() . '/build/scripts/admin-php.asset.php';
 		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
 		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
@@ -204,19 +207,7 @@ final class PageController {
 			);
 		}
 
-		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view routing.
-		$view_action = isset( $_GET['action'] ) ? sanitize_key( wp_unslash( (string) $_GET['action'] ) ) : '';
-
-		if ( 'view' === $view_action ) {
-			// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only view routing.
-			$id = isset( $_GET['id'] ) ? absint( wp_unslash( $_GET['id'] ) ) : 0;
-			DetailRenderer::render( $id );
-		} else {
-			self::render_list_view();
-		}
-
-		// The inline confirm script drives the Cancel links on both views.
-		self::render_confirm_script();
+		ManagementPage::render();
 	}
 
 	/**
@@ -229,7 +220,7 @@ final class PageController {
 		?>
 		<div class="wrap wc-subs-lite-admin wc-subs-lite-subscriptions-list">
 			<h1 class="wp-heading-inline">
-				<?php esc_html_e( 'Subscriptions', 'woocommerce-subscriptions-lite' ); ?>
+				<?php echo esc_html( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Subscriptions Lite' : __( 'Subscriptions', 'woocommerce-subscriptions-lite' ) ); ?>
 			</h1>
 			<hr class="wp-header-end" />
 
@@ -241,36 +232,29 @@ final class PageController {
 				</div>
 			<?php endif; ?>
 
-			<?php $table->views(); ?>
+			<?php if ( ! $table->has_load_error() ) { Analytics::render(); $table->views(); } ?>
 
 			<?php
-			// The search box is its own GET form ABOVE the table, carrying the page
-			// slug and the active status view. The table is left unwrapped so the
-			// per-row Renew now / Cancel POST forms are never nested inside a GET form
-			// (invalid HTML). Sort, pagination and view links are query-arg links, so
-			// they carry the search/status state without a wrapping form.
-			//
-			// WP_List_Table::search_box() renders nothing when the current view has no
-			// rows and no active search, so the form is emitted only when it will hold
-			// a visible field - a genuinely empty view (e.g. Expired with zero rows and
-			// no search) shows no search box, matching the orders screen. The merchant
-			// searches from a non-empty view (All).
-			$status     = $table->current_status();
-			$has_search = '' !== self::current_search_term();
-			if ( $table->has_items() || $has_search ) :
-				?>
+			$row_id = absint( $_GET['row'] ?? 0 );
+			$command = sanitize_key( $_GET['manage'] ?? '' );
+			$row = $row_id ? Contracts::get( $row_id ) : null;
+			if ( $row && in_array( $command, SubscriptionControls::actions( $row, true ), true ) ) {
+				echo '<div id="wcsl-row-action" role="dialog" aria-label="Subscription action" class="notice notice-warning inline"><h2>Subscription #' . absint( $row_id ) . '</h2>';
+				SubscriptionControls::render( $row, true );
+				echo '</div>';
+			}
+			$status = $table->current_status();
+			?>
 				<form method="get" class="wc-subs-lite-search-form">
 					<input type="hidden" name="page" value="<?php echo esc_attr( self::PAGE_SLUG ); ?>" />
 					<?php if ( '' !== $status ) : ?>
 						<input type="hidden" name="status" value="<?php echo esc_attr( $status ); ?>" />
 					<?php endif; ?>
-					<?php $table->search_box( __( 'Search subscriptions', 'woocommerce-subscriptions-lite' ), 'subscription' ); ?>
+					<?php if ( ! $table->has_load_error() ) { SubscriptionList::filter_fields(); } $table->search_box( __( 'Search subscriptions', 'woocommerce-subscriptions-lite' ), 'subscription' ); ?>
 				</form>
-				<?php
-			endif;
-			?>
 
-			<?php $table->display(); ?>
+			<p><a class="button" href="<?php echo esc_url( wp_nonce_url( add_query_arg( SubscriptionList::filters( wp_unslash( $_GET ) ) + [ 'action' => SubscriptionList::EXPORT ], admin_url( 'admin-post.php' ) ), SubscriptionList::EXPORT ) ); ?>">Export matching subscriptions (CSV)</a></p>
+			<?php BulkChanges::render( $table ); ?>
 		</div>
 		<?php
 	}

@@ -87,7 +87,7 @@ final class ErasureSetting {
 			'desc'          => __( 'Remove personal data from subscriptions', 'woocommerce-subscriptions-lite' ),
 			'desc_tip'      => sprintf(
 				/* translators: %s: "account erasure request", linked to the erasure requests screen when the user can manage them. */
-				esc_html__( 'When handling an %s, should personal data within subscriptions be retained or removed? Running subscriptions are cancelled before their personal data is removed. When this is off, subscriptions are kept, but the erasure may still remove the customer\'s saved payment methods, which can stop automatic renewals.', 'woocommerce-subscriptions-lite' ),
+				esc_html__( 'When handling an %s, should personal data within subscriptions be retained or removed? Only ended subscriptions are erased. Cancel any running subscription before requesting its erasure. When this is off, subscriptions are kept, but the erasure may still remove the customer\'s saved payment methods, which can stop automatic renewals.', 'woocommerce-subscriptions-lite' ),
 				$erasure_text
 			),
 			'id'            => self::OPTION,

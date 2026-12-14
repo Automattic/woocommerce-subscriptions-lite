@@ -37,6 +37,43 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 		},
 	},
 	callbacks: {
+		initDisplay() {
+			const { ref } = getElement();
+			const select = ref.querySelector( 'select' );
+			const form = ref.closest( 'form' );
+			const product = ref.closest( '.product' );
+			const titlePrice = product?.querySelector( '.summary > .price, .wp-block-woocommerce-product-price' );
+			const initialPrice = titlePrice?.innerHTML;
+			const initialDisplay = JSON.parse( ref.dataset.wcslDisplay );
+			let display = initialDisplay;
+			let oneTime = initialPrice;
+			const refresh = () => {
+				const row = display[ select.value ];
+				if ( ! row ) return;
+				const radio = ref.querySelector( 'input[value="one-time"]' );
+				const subscribed = ! radio || ! radio.checked;
+				ref.querySelector( '[data-wcsl-subscribe-label]' ).textContent = row.label;
+				ref.querySelector( '[data-wcsl-renewal]' ).innerHTML = row.renewal;
+				if ( titlePrice ) titlePrice.innerHTML = subscribed ? row.price : oneTime;
+			};
+			ref.addEventListener( 'change', refresh );
+			if ( form && window.jQuery ) {
+				window.jQuery( form ).on( 'found_variation.wcslDisplay', ( _, variation ) => {
+					display = variation.subscriptions_lite?.display || initialDisplay;
+					oneTime = variation.subscriptions_lite?.one_time || initialPrice;
+					refresh();
+				} ).on( 'reset_data.wcslDisplay hide_variation.wcslDisplay', () => {
+					display = initialDisplay;
+					oneTime = initialPrice;
+					if ( titlePrice ) titlePrice.innerHTML = initialPrice;
+				} );
+			}
+			refresh();
+			return () => {
+				ref.removeEventListener( 'change', refresh );
+				if ( form && window.jQuery ) window.jQuery( form ).off( '.wcslDisplay' );
+			};
+		},
 		/**
 		 * Enable the Subscribe radio once the module is running.
 		 *

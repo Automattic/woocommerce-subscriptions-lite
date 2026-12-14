@@ -146,7 +146,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 		$this->assertSame(
 			[
 				[ 'Subscription number', '#' . $contract_id ],
-				[ 'Status', 'Pending cancellation' ],
+				[ 'Status', 'Cancels soon' ],
 				[ 'Start date', '2025-12-31 19:00' ],
 				[ 'Next payment', '2026-06-30 23:30' ],
 				[ 'End date', '2026-08-01 08:00' ],
@@ -563,11 +563,10 @@ final class ExporterTest extends LiteIntegrationTestCase {
 
 	public function test_history_entries_export_with_labels_dates_and_by_you_for_the_requesters_own_actions(): void {
 		$this->set_store_timezone( 'UTC' );
-		$contract_id = $this->create_contract( $this->customer_id );
-		wp_set_current_user( $this->customer_id );
-		( new Hold() )->hold( $contract_id );
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
-		( new Cancellation() )->cancel( $contract_id );
+		$contract_id = $this->seed_contract( [ 'customer_id' => $this->customer_id ] );
+		$this->add_raw_entry( $contract_id, History::TYPE_CREATED );
+		$this->add_raw_entry( $contract_id, History::TYPE_HELD, [ 'actor' => [ 'role' => History::ROLE_CUSTOMER, 'user_id' => $this->customer_id ] ] );
+		$this->add_raw_entry( $contract_id, History::TYPE_CANCELLED, [ 'actor' => [ 'role' => History::ROLE_MERCHANT, 'user_id' => get_current_user_id() ] ] );
 		$this->add_raw_entry( $contract_id, 'some-future-type' );
 		$entries = Contracts::get_history( $contract_id );
 		$dates   = [ '2026-04-01 11:45:00', '2026-03-01 10:30:00', '2026-02-01 09:15:00', '2026-01-01 08:00:00' ];
@@ -586,7 +585,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 			[
 				[
 					'name'  => '2026-04-01 11:45',
-					'value' => 'some-future-type',
+					'value' => 'Some future type',
 				],
 				[
 					'name'  => '2026-03-01 10:30',
@@ -602,7 +601,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 				],
 			],
 			$item['data'],
-			'Newest first; an unknown type shows its slug; only the customer\'s own action is "by you".'
+			'Newest first; an unknown type has a readable label; only the customer\'s own action is "by you".'
 		);
 	}
 

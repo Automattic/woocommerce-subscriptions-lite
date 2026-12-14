@@ -24,7 +24,6 @@ import {
 	dragHandle,
 	pencil,
 	trash,
-	undo,
 } from '@wordpress/icons';
 
 /**
@@ -122,8 +121,7 @@ export function PlansTable( {
 	paginationInfo,
 	isLoading,
 	onEdit,
-	onArchive,
-	onRestore,
+	onDelete,
 	onReorder,
 } ) {
 	const { fields, columnIds } = useTableFields( registry, definitions );
@@ -178,18 +176,10 @@ export function PlansTable( {
 				callback: ( items ) => onEdit( items[ 0 ] ),
 			},
 			{
-				id: 'archive',
-				label: __( 'Archive', 'woocommerce-subscriptions-lite' ),
+				id: 'delete',
+				label: __( 'Delete permanently', 'woocommerce-subscriptions-lite' ),
 				icon: <Icon icon={ trash } />,
-				isEligible: ( item ) => item.status !== 'archived',
-				callback: ( items ) => onArchive( items[ 0 ] ),
-			},
-			{
-				id: 'restore',
-				label: __( 'Restore', 'woocommerce-subscriptions-lite' ),
-				icon: <Icon icon={ undo } />,
-				isEligible: ( item ) => item.status === 'archived',
-				callback: ( items ) => onRestore( items[ 0 ] ),
+				callback: ( items ) => onDelete( items[ 0 ] ),
 			},
 			{
 				id: 'move-up',
@@ -215,7 +205,7 @@ export function PlansTable( {
 				callback: ( items ) => move( items[ 0 ], 'down' ),
 			},
 		],
-		[ move, onArchive, onEdit, onRestore, localPlans ]
+		[ move, onDelete, onEdit, localPlans ]
 	);
 
 	// HTML5 drag-and-drop, wired outside JSX because DataViews owns its DOM.

@@ -170,6 +170,7 @@ final class HeldLocks {
 			self::CONFLICT_CODE,
 			StatusLabels::get_lock_conflict_message( $contract_id, $operation ),
 			[
+				'status'      => 409,
 				'contract_id' => $contract_id,
 				'operation'   => $operation,
 			]

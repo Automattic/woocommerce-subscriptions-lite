@@ -85,7 +85,7 @@ final class ViewModel {
 		$status             = (string) ( $contract['status'] ?? '' );
 		$has_unpaid_renewal = ! empty( $contract['has_unpaid_renewal'] );
 		$payment_method     = $this->normalize_payment_method( $contract['payment_method'] ?? [] );
-		$needs_payment      = CustomerActionRules::needs_payment( $status, $has_unpaid_renewal );
+		$needs_payment      = $has_unpaid_renewal && in_array( $status, [ 'past-due', 'payment-pending', ContractStatus::ON_HOLD ], true );
 
 		return [
 			'id'                     => (int) ( $contract['id'] ?? 0 ),
@@ -138,6 +138,7 @@ final class ViewModel {
 				continue;
 			}
 			$items[] = [
+				'url'      => $this->to_string( $item['url'] ?? null ),
 				'name'     => $name,
 				'quantity' => $this->format_quantity( $item['quantity'] ?? 1 ),
 				'subtotal' => $this->format_price( $this->to_string( $item['subtotal'] ?? '0' ), $contract ),
@@ -476,7 +477,9 @@ final class ViewModel {
 		}
 
 		$cadence = Formatter::price_cadence( $period, $interval );
-		return '' === $cadence ? $price : $price . ' ' . $cadence;
+		$text = '' === $cadence ? $price : $price . ' ' . $cadence;
+		$length = absint( $contract['max_cycles'] ?? 0 );
+		return $length ? $text . sprintf( _n( ' for %d payment', ' for %d payments', $length, 'woocommerce-subscriptions-lite' ), $length ) : $text;
 	}
 
 	/**

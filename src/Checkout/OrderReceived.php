@@ -64,7 +64,7 @@ final class OrderReceived {
 		}
 
 		try {
-			$contract = $this->find_contract( $order );
+			$contracts = $this->find_contracts( $order );
 		} catch ( RuntimeException $e ) {
 			wc_get_logger()->error(
 				sprintf( 'OrderReceived: failed to read the subscription of order %d: %s', $order->get_id(), $e->getMessage() ),
@@ -76,8 +76,11 @@ final class OrderReceived {
 			return;
 		}
 
-		if ( null !== $contract ) {
-			$this->render_table( $contract );
+		if ( $contracts ) {
+			foreach ( $contracts as $contract ) {
+				$this->render_table( $contract );
+			}
+			echo '<p>' . wp_kses_post( Agreement::wording( 'cancellation_instructions' ) ) . '</p>';
 			return;
 		}
 
@@ -95,19 +98,27 @@ final class OrderReceived {
 	 *
 	 * @param WC_Order $order The order.
 	 */
-	private function find_contract( WC_Order $order ): ?ContractView {
+	private function find_contracts( WC_Order $order ): array {
+		$matches = [];
 		$customer_id = $order->get_customer_id();
 		if ( $customer_id <= 0 ) {
-			return null;
+			return [];
 		}
 
-		foreach ( Contracts::find_by_origin_order( $order->get_id() ) as $contract ) {
+		$contracts = Contracts::find_by_origin_order( $order->get_id() );
+		foreach ( Contracts::find_cycles_by_order( $order->get_id() ) as $cycle ) {
+			$contract = Contracts::get( $cycle->get_contract_id() );
+			if ( $contract ) {
+				$contracts[] = $contract;
+			}
+		}
+		foreach ( $contracts as $contract ) {
 			if ( $customer_id === $contract->get_customer_id() && CustomerVisibility::is_visible( $contract ) ) {
-				return $contract;
+				$matches[ $contract->get_id() ] = $contract;
 			}
 		}
 
-		return null;
+		return $matches;
 	}
 
 	/**
@@ -187,7 +198,14 @@ final class OrderReceived {
 	private function get_cadence( ContractView $contract ): string {
 		$terms = ContractTerms::get_saved_billing_terms_for( $contract );
 
-		return null === $terms ? '' : Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
+		if ( ! $terms ) {
+			return '';
+		}
+		$cadence = Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
+		if ( $terms->get_max_cycles() ) {
+			$cadence .= ' ' . sprintf( _n( 'for %d payment', 'for %d payments', $terms->get_max_cycles(), 'woocommerce-subscriptions-lite' ), $terms->get_max_cycles() );
+		}
+		return $cadence;
 	}
 
 	/**

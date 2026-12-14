@@ -47,7 +47,7 @@ final class StatusLabels {
 			case ContractStatus::ON_HOLD:
 				return __( 'On hold', 'woocommerce-subscriptions-lite' );
 			case ContractStatus::PENDING_CANCELLATION:
-				return __( 'Pending cancellation', 'woocommerce-subscriptions-lite' );
+				return __( 'Cancels soon', 'woocommerce-subscriptions-lite' );
 			case ContractStatus::CANCELLED:
 				return __( 'Cancelled', 'woocommerce-subscriptions-lite' );
 			case ContractStatus::EXPIRED:
@@ -95,7 +95,7 @@ final class StatusLabels {
 			History::TYPE_PERSONAL_DATA_REMOVED  => __( 'Personal data removed', 'woocommerce-subscriptions-lite' ),
 		];
 
-		return $labels[ $type ] ?? $type;
+		return $labels[ $type ] ?? self::humanize( $type );
 	}
 
 	/**

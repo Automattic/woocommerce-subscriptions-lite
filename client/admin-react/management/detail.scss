@@ -1,0 +1,204 @@
+@use "@wordpress/base-styles/colors" as *;
+@use "@wordpress/base-styles/variables" as *;
+@use "@wordpress/base-styles/breakpoints" as *;
+
+.wcsl-detail {
+
+	&__header,
+	&__actions {
+		display: flex;
+		align-items: center;
+		justify-content: space-between;
+		gap: $grid-unit-20;
+	}
+
+	&__header {
+		margin: $grid-unit-20 0 $grid-unit-30;
+	}
+
+	h1 {
+		margin: 0;
+		font-size: $font-size-2x-large;
+		line-height: 1.4;
+	}
+
+	h2,
+	h3 {
+		font-size: $font-size-large;
+	}
+
+	.components-card__header h2 {
+		margin: 0;
+	}
+
+	&__columns {
+		display: grid;
+		grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+		gap: $grid-unit-30;
+	}
+
+	&__main,
+	&__aside {
+		display: flex;
+		flex-direction: column;
+		gap: $grid-unit-30;
+		min-width: 0;
+	}
+
+	&__facts {
+		display: grid;
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+		gap: $grid-unit-30;
+		margin: 0;
+	}
+
+	&__fact dt,
+	&__subtle {
+		color: $gray-700;
+		font-size: $font-size-small;
+	}
+
+	&__fact dd {
+		margin: $grid-unit-10 0 0;
+	}
+
+	&__total {
+		font-size: $font-size-x-large;
+	}
+
+	&__subtle,
+	&__address span,
+	&__address a {
+		display: block;
+	}
+
+	&__address {
+		font-style: normal;
+		line-height: 1.7;
+		overflow-wrap: anywhere;
+	}
+
+	&__items {
+		margin: 0;
+	}
+
+	&__items li {
+		display: flex;
+		justify-content: space-between;
+		gap: $grid-unit-20;
+		padding: $grid-unit-15 0;
+		border-bottom: $border-width solid $gray-100;
+	}
+
+	&__tab-content {
+		padding: $grid-unit-30;
+	}
+
+	&__activity-text {
+		margin: 0;
+		white-space: pre-line;
+		overflow-wrap: anywhere;
+	}
+
+	&__agreement {
+		margin-top: $grid-unit-15;
+
+		summary {
+			cursor: pointer;
+		}
+	}
+
+	&__activity-heading {
+		display: flex;
+		align-items: baseline;
+		flex-wrap: wrap;
+		gap: $grid-unit-05 $grid-unit-10;
+	}
+
+	&__activity {
+
+		.dataviews-wrapper {
+			min-height: 0;
+		}
+
+		.dataviews-view-activity__item-description:empty {
+			display: none;
+		}
+
+
+		.dataviews-view-activity__item.is-compact .dataviews-view-activity__item-content {
+			margin: $grid-unit-10 0;
+		}
+
+		.wcsl-detail__agreement {
+			margin-top: $grid-unit-05;
+		}
+	}
+
+	&__table-scroll {
+		overflow-x: auto;
+	}
+
+	&__loading {
+		display: flex;
+		align-items: center;
+		gap: $grid-unit-10;
+		padding: $grid-unit-40;
+	}
+
+	@media (max-width: $break-medium) {
+
+		&__columns {
+			grid-template-columns: 1fr;
+		}
+
+		&__header {
+			align-items: flex-start;
+			flex-direction: column;
+		}
+	}
+}
+
+.wcsl-action {
+
+	&__section,
+	&__review {
+		display: flex;
+		flex-direction: column;
+		gap: $grid-unit-20;
+		padding-top: $grid-unit-20;
+	}
+
+	&__item {
+		border-bottom: $border-width solid $gray-100;
+		padding-bottom: $grid-unit-20;
+
+		h3,
+		h4 {
+			margin: 0 0 $grid-unit-15;
+		}
+	}
+
+	&__summary {
+		white-space: pre-line;
+	}
+
+	&__footer {
+		display: flex;
+		justify-content: flex-end;
+		flex-wrap: wrap;
+		gap: $grid-unit-10;
+		margin-top: $grid-unit-30;
+	}
+
+	&__loading {
+		display: flex;
+		align-items: center;
+		gap: $grid-unit-10;
+		padding: $grid-unit-20 0;
+	}
+
+	.components-base-control {
+		margin-bottom: $grid-unit-15;
+	}
+}

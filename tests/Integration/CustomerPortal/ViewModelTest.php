@@ -99,11 +99,13 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame(
 			[
 				[
+					'url'      => '',
 					'name'     => 'Monthly coffee box',
 					'quantity' => '1',
 					'subtotal' => $this->money( 12.49 ),
 				],
 				[
+					'url'      => '',
 					'name'     => 'Espresso beans top-up',
 					'quantity' => '2',
 					'subtotal' => $this->money( 5.00 ),
@@ -221,7 +223,7 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Next payment date', $detail['date_row_label'] );
 		$this->assertSame( $this->date( '2099-01-15 00:00:00' ), $detail['date_row_value'] );
 		$this->assertTrue( $detail['cancel_visible'] );
-		$this->assertTrue( $detail['hold_visible'] );
+		$this->assertFalse( $detail['hold_visible'], 'The current pause flow is provided by reviewed subscription controls.' );
 		$this->assertFalse( $detail['reactivate_visible'] );
 		$this->assertFalse( $detail['needs_payment_notice'] );
 		$this->assertTrue( $detail['at_period_end'], 'Active cancels at period end.' );
@@ -279,7 +281,7 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( $this->date( '2098-10-01 00:00:00' ), $detail['date_row_value'] );
 	}
 
-	public function test_on_hold_admin_action_path_allows_reactivate(): void {
+	public function test_legacy_on_hold_does_not_expose_a_customer_restart(): void {
 		// On hold with NO next payment = admin-action path: reactivate is safe,
 		// no needs-payment notice, the date-row falls back to "On-hold since".
 		$detail = ( new ViewModel() )->build_detail(
@@ -295,9 +297,9 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'On hold', $detail['status_label'] );
 		$this->assertSame( 'On-hold since', $detail['date_row_label'] );
 		$this->assertSame( $this->date( '2098-12-20 00:00:00' ), $detail['date_row_value'] );
-		$this->assertTrue( $detail['cancel_visible'] );
+		$this->assertFalse( $detail['cancel_visible'] );
 		$this->assertFalse( $detail['hold_visible'], 'On-hold does not show pause.' );
-		$this->assertTrue( $detail['reactivate_visible'] );
+		$this->assertFalse( $detail['reactivate_visible'] );
 		$this->assertFalse( $detail['needs_payment_notice'] );
 		$this->assertFalse( $detail['at_period_end'], 'On-hold cancels immediately.' );
 	}
@@ -321,11 +323,11 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertFalse( $detail['reactivate_visible'] );
 	}
 
-	public function test_a_hold_with_a_next_payment_and_no_unpaid_renewal_offers_reactivate(): void {
+	public function test_a_customer_pause_with_a_scheduled_date_offers_resume(): void {
 		$detail = ( new ViewModel() )->build_detail(
 			$this->contract(
 				[
-					'status'               => ContractStatus::ON_HOLD,
+					'status'               => 'paused',
 					'next_payment_gmt'     => '2099-03-01 00:00:00',
 					'unpaid_order_pay_url' => 'https://example.com/checkout/order-pay/42/',
 				]

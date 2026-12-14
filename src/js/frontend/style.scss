@@ -94,7 +94,7 @@ $error-fg: colors.$alert-red;
 /* Detail data block (Status / Recurring / dates / Payment). */
 .subscription-detail-block {
 	display: grid;
-	grid-template-columns: minmax(8em, 12em) 1fr;
+	grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
 	gap: variables.$grid-unit-05 variables.$grid-unit-15;
 	margin-bottom: variables.$grid-unit-30;
 	padding: variables.$grid-unit-15 variables.$grid-unit-20;

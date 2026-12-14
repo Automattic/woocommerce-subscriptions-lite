@@ -3,11 +3,17 @@
  */
 
 import { createRoot } from '@wordpress/element';
-import { PlansApp } from './plans/app';
+import { SettingsApp } from './settings/app';
+import { ManagementApp } from './management/app';
 import './style.scss';
 
-const mount = document.getElementById( 'wc-subscriptions-lite-plan-manager' );
-
-if ( mount ) {
-	createRoot( mount ).render( <PlansApp /> );
+const settings = document.getElementById( 'wc-subscriptions-lite-settings' );
+if ( settings ) {
+	createRoot( settings ).render( <SettingsApp /> );
+}
+const management = document.getElementById(
+	'wc-subscriptions-lite-management'
+);
+if ( management ) {
+	createRoot( management ).render( <ManagementApp /> );
 }

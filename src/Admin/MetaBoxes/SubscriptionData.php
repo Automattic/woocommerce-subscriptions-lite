@@ -59,7 +59,7 @@ final class SubscriptionData {
 		return [
 			[
 				'label' => __( 'Status', 'woocommerce-subscriptions-lite' ),
-				'value' => StatusLabels::contract_badge_html( $contract->get_status() ),
+				'value' => StatusLabels::contract_badge_html( \Automattic\WooCommerce\SubscriptionsLite\Admin\SubscriptionList::status( $contract ) ),
 			],
 			[
 				'label' => __( 'Recurring total', 'woocommerce-subscriptions-lite' ),

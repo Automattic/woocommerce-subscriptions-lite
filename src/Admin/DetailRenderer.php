@@ -210,7 +210,7 @@ final class DetailRenderer {
 			<h1 class="wp-heading-inline">
 				<?php
 				/* translators: %d: subscription number. */
-				printf( esc_html__( 'Subscription #%d', 'woocommerce-subscriptions-lite' ), (int) $contract->get_id() );
+				printf( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Lite subscription #%d' : esc_html__( 'Subscription #%d', 'woocommerce-subscriptions-lite' ), (int) $contract->get_id() );
 				?>
 			</h1>
 			<hr class="wp-header-end" />

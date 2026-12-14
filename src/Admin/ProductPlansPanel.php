@@ -125,7 +125,7 @@ final class ProductPlansPanel {
 	 */
 	public function add_tab( array $tabs ): array {
 		$tabs[ self::TAB_ID ] = [
-			'label'    => __( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
+			'label'    => \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'Subscriptions Lite' : __( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
 			'target'   => self::PANEL_ID,
 			'class'    => [ 'show_if_simple', 'show_if_variable' ],
 			'priority' => 65,
@@ -328,7 +328,7 @@ final class ProductPlansPanel {
 					<?php endif; ?>
 
 					<p class="wc-subscriptions-lite-manage-plans">
-						<a href="<?php echo esc_url( admin_url( 'admin.php?page=wc-settings&tab=' . SettingsPage::TAB_SLUG ) ); ?>">
+						<a href="<?php echo esc_url( admin_url( 'admin.php?page=wc-settings&tab=' . SettingsPage::tab_slug() ) ); ?>">
 							<?php esc_html_e( 'Manage plans', 'woocommerce-subscriptions-lite' ); ?>
 						</a>
 					</p>

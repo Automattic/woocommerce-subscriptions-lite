@@ -15,7 +15,9 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\SubscriptionsListTable;
+use Automattic\WooCommerce\SubscriptionsLite\Admin\SubscriptionList;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
 /**
@@ -57,14 +59,14 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$customer = $this->create_customer();
 		$this->create_contract( $customer );                              // Active.
 		$this->create_contract( $customer );                              // Active.
-		$this->create_contract( $customer, [ 'status' => 'on-hold' ] );   // On hold.
+		SubscriptionLifecycle::act( $this->create_contract( $customer ), 'suspend', [], true );
 		$this->create_contract( $customer, [ 'status' => 'cancelled' ] ); // Cancelled.
 
 		$views = $this->call_get_views( $this->prepared_table() );
 
 		$this->assertStringContainsString( '(4)', $views['all'] );
 		$this->assertStringContainsString( '(2)', $views['active'] );
-		$this->assertStringContainsString( '(1)', $views['on-hold'] );
+		$this->assertStringContainsString( '(1)', $views['suspended'] );
 		$this->assertStringContainsString( '(1)', $views['cancelled'] );
 		$this->assertStringContainsString( '(0)', $views['expired'] );
 	}
@@ -150,61 +152,55 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$this->assertSame( $wanted, (int) $table->items[0]->get_id() );
 	}
 
-	public function test_search_form_does_not_nest_the_row_action_forms(): void {
-		$customer = $this->create_customer();
-		$this->create_contract( $customer ); // Active -> renders Renew now / Cancel POST forms.
-
+	public function test_management_page_mounts_one_application_with_accessible_loading_feedback(): void {
 		$html = $this->render_list_page();
-
-		$this->assertStringContainsString( 'wc-subs-lite-search-form', $html );
-		$search_open  = strpos( $html, 'wc-subs-lite-search-form' );
-		$search_close = strpos( $html, '</form>', (int) $search_open );
-		$table_pos    = strpos( $html, 'wp-list-table' );
-		$post_form    = strpos( $html, 'wc-subs-lite-action-form' );
-
-		$this->assertNotFalse( $search_close );
-		$this->assertNotFalse( $table_pos );
-		$this->assertNotFalse( $post_form );
-		$this->assertLessThan( $table_pos, $search_close, 'The search GET form must close before the table.' );
-		$this->assertGreaterThan( $table_pos, $post_form, 'Row-action POST forms render inside the table, never inside the GET form.' );
+		$this->assertSame( 1, substr_count( $html, 'id="wc-subscriptions-lite-management"' ) );
+		$this->assertStringContainsString( 'role="status"', $html );
+		$this->assertStringContainsString( '<noscript>', $html );
+		$this->assertStringNotContainsString( '<form', $html );
 	}
 
-	public function test_search_form_is_hidden_on_an_empty_view_without_search(): void {
+	public function test_an_empty_view_still_offers_product_and_payment_filters(): void {
 		$customer = $this->create_customer();
 		$this->create_contract( $customer ); // Active only.
 
 		$this->set_request( [ 'status' => 'expired' ] ); // Zero expired rows, no search term.
-		$html = $this->render_list_page();
+		ob_start();
+		SubscriptionList::filter_fields();
+		$html = (string) ob_get_clean();
 
-		// No empty search form on a view that has nothing to search and no active term.
-		$this->assertStringNotContainsString( 'wc-subs-lite-search-form', $html );
+		$this->assertStringContainsString( 'name="gateway"', $html );
+		$this->assertStringContainsString( 'name="product"', $html );
 	}
 
 	public function test_columns_follow_the_design_order_without_an_actions_column(): void {
 		$this->assertSame(
-			[ 'id', 'customer', 'items', 'status', 'next_payment', 'total' ],
+			[ 'cb', 'id', 'customer', 'items', 'gateway', 'start', 'last', 'status', 'next_payment', 'total' ],
 			array_keys( ( new SubscriptionsListTable() )->get_columns() )
 		);
 	}
 
-	public function test_items_column_reports_the_line_item_count(): void {
+	public function test_items_column_shows_the_product_name(): void {
 		$customer = $this->create_customer();
 		$this->create_contract( $customer ); // One line item.
 
 		$table = $this->prepared_table();
 
 		$this->assertCount( 1, $table->items );
-		$this->assertStringContainsString( '1 item', $table->column_items( $table->items[0] ) );
+		$this->assertStringContainsString( 'Monthly Coffee Box', $table->column_items( $table->items[0] ) );
 	}
 
 	public function test_active_row_renders_native_row_actions_not_an_actions_column(): void {
 		$customer = $this->create_customer();
 		$this->create_contract( $customer ); // Active -> renewable + cancellable.
 
-		$html = $this->render_list_page();
+		ob_start();
+		$this->prepared_table()->display();
+		$html = (string) ob_get_clean();
 
 		$this->assertStringContainsString( 'row-actions', $html );
-		$this->assertStringContainsString( 'Renew now', $html );
+		$this->assertStringNotContainsString( 'manage=renew', $html );
+		$this->assertStringContainsString( 'manage=cancel', $html );
 		$this->assertStringContainsString( 'column-items', $html );
 		// The dedicated Actions column is gone (actions are hover row-actions now).
 		$this->assertStringNotContainsString( 'column-actions', $html );
@@ -253,28 +249,15 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		return (string) ob_get_clean();
 	}
 
-	public function test_a_failed_item_counts_read_is_logged_and_the_list_still_loads(): void {
+	public function test_a_failed_list_read_is_logged_and_the_screen_offers_recovery(): void {
 		$this->create_contract( $this->create_customer() );
 		$this->capture_log();
-
-		$this->fail_next_query( '/SELECT contract_id, COUNT\(\*\)/' );
+		$this->fail_next_query( '/SELECT .*FROM .*wc_subscription_contracts.*ORDER BY/is' );
 		$table = $this->prepared_table();
-
-		$this->assertCount( 1, $table->items, 'The list still loads.' );
-		$this->assertTrue( $this->has_logged( 'item counts could not be loaded' ) );
-		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ) );
-		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( 'item counts could not be loaded' ), 'Logged under the Lite source.' );
-	}
-
-	public function test_a_failed_status_counts_read_is_logged_and_shows_no_views(): void {
-		$this->create_contract( $this->create_customer() );
-		$table = $this->prepared_table();
-		$this->capture_log();
-
-		$this->fail_next_query( '/SELECT status, COUNT\(\*\)/' );
-
+		$this->assertTrue( $table->has_load_error() );
+		$this->assertSame( [], $table->items );
 		$this->assertSame( [], $this->call_get_views( $table ) );
-		$this->assertTrue( $this->has_logged( 'status counts could not be loaded' ) );
-		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ) );
+		$this->assertTrue( $this->has_logged( 'subscriptions list could not be loaded' ) );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( 'subscriptions list could not be loaded' ) );
 	}
 }

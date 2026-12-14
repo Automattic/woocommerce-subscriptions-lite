@@ -2,7 +2,7 @@
 /**
  * Plugin Name: WooCommerce Subscriptions Lite
  * Plugin URI: https://github.com/Automattic/woocommerce-subscriptions-lite
- * Description: Free subscriptions for WooCommerce, built on the WooCommerce subscriptions engine. Early development scaffold - not functional yet.
+ * Description: Sell subscriptions and manage recurring payments. Deactivating stops renewals. Deleting preserves subscription records unless the WooCommerce remove-all-data switch is enabled.
  * Author: Automattic
  * Author URI: https://automattic.com
  * Version: 0.0.1-dev
@@ -22,6 +22,12 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite;
 
 defined( 'ABSPATH' ) || exit;
+
+add_action( 'before_woocommerce_init', static function () {
+	if ( class_exists( \Automattic\WooCommerce\Utilities\FeaturesUtil::class ) ) {
+		\Automattic\WooCommerce\Utilities\FeaturesUtil::declare_compatibility( 'custom_order_tables', __FILE__, true );
+	}
+} );
 
 /*
  * Load order:
@@ -107,6 +113,7 @@ add_action(
 register_activation_hook(
 	__FILE__,
 	static function (): void {
+		Launch::activation_check();
 		if ( class_exists( CustomerPortal\Endpoints::class ) ) {
 			( new CustomerPortal\Endpoints() )->add_endpoints();
 		}

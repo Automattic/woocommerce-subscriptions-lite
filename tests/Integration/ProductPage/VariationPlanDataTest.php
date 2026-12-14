@@ -134,14 +134,10 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 
 		$plan_id = (int) $plan->get_id();
 		$this->assertSame( [ $plan_id ], array_keys( $expensive['subscriptions_lite']['option_html'] ) );
-		$this->assertSame(
-			'$27.00 / month (10% off)',
-			html_entity_decode( wp_strip_all_tags( $expensive['subscriptions_lite']['option_html'][ $plan_id ] ), ENT_QUOTES )
-		);
-		$this->assertSame(
-			'$18.00 / month (10% off)',
-			html_entity_decode( wp_strip_all_tags( $cheap['subscriptions_lite']['option_html'][ $plan_id ] ), ENT_QUOTES )
-		);
+		$this->assertSame( 'Every 1 month, 10% off', $expensive['subscriptions_lite']['option_html'][ $plan_id ] );
+		$this->assertSame( 'Every 1 month, 10% off', $cheap['subscriptions_lite']['option_html'][ $plan_id ] );
+		$this->assertStringContainsString( '27.00', $expensive['subscriptions_lite']['display'][ $plan_id ]['price'] );
+		$this->assertStringContainsString( '18.00', $cheap['subscriptions_lite']['display'][ $plan_id ]['price'] );
 	}
 
 	/**
@@ -199,7 +195,7 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 
 		$result = $this->dispatch_payload( [], $parent, $variation );
 
-		$option_html = implode( '', $result['subscriptions_lite']['option_html'] );
+		$option_html = array_values( $result['subscriptions_lite']['display'] )[0]['price'];
 		$this->assertStringNotContainsString( '<script', $option_html, 'Script tags never reach the innerHTML sink.' );
 		$this->assertStringContainsString( '<span class="amount">$30.00</span>', $option_html, 'The allowed price markup survives.' );
 	}

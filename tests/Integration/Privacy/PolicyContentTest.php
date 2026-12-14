@@ -68,6 +68,6 @@ final class PolicyContentTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'billing and shipping addresses, email address and phone number', $content );
 		$this->assertStringContainsString( 'a reference to the saved payment method', $content );
 		$this->assertStringContainsString( 'WooCommerce also removes the customer&#039;s saved payment methods', $content );
-		$this->assertStringContainsString( 'keeps subscription data in the database', $content );
+		$this->assertStringContainsString( 'keeps subscription data unless the store explicitly enables WC_REMOVE_ALL_DATA', $content );
 	}
 }

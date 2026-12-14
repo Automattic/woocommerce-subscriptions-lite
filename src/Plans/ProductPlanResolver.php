@@ -57,6 +57,9 @@ final class ProductPlanResolver {
 	 * @return array<int, PlanView> Plans in display order.
 	 */
 	public function get_plans_for_product( int $product_id ): array {
+		if ( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ) {
+			return [];
+		}
 		$plans = array_filter(
 			$this->get_applicable_plans( $product_id ),
 			static function ( PlanView $plan ): bool {

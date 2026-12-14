@@ -497,7 +497,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
 		$this->assertCount( 1, $cancelled );
 		$this->assertCount( 0, $wound_down );
-		$this->assertSame( array_merge( $history_before, [ History::TYPE_CANCELLED ] ), $this->get_history_types( $contract_id ), 'No hold or failure is recorded.' );
+		$this->assertSame( array_merge( $history_before, [ History::TYPE_CANCELLED, 'access-blocked', 'email-sent' ] ), $this->get_history_types( $contract_id ), 'No hold or failure is recorded.' );
 		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), sprintf( 'Order cancelled because subscription #%d was cancelled.', $contract_id ) ) );
 	}
 

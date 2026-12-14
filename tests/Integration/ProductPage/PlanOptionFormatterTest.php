@@ -201,11 +201,11 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Every 2 weeks', PlanOptionFormatter::format_frequency( $this->make_priced_plan( null, 'week', 2 ) ) );
 	}
 
-	public function test_plan_label_reads_a_single_interval_as_an_adjective(): void {
-		$this->assertSame( 'Daily', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'day', 1 ) ) );
-		$this->assertSame( 'Weekly', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'week', 1 ) ) );
-		$this->assertSame( 'Monthly', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'month', 1 ) ) );
-		$this->assertSame( 'Yearly', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'year', 1 ) ) );
+	public function test_plan_label_includes_the_billing_frequency(): void {
+		$this->assertSame( 'Every 1 day', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'day', 1 ) ) );
+		$this->assertSame( 'Every 1 week', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'week', 1 ) ) );
+		$this->assertSame( 'Every 1 month', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'month', 1 ) ) );
+		$this->assertSame( 'Every 1 year', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'year', 1 ) ) );
 	}
 
 	public function test_plan_label_reads_a_multi_interval_as_a_count(): void {

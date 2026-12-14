@@ -79,6 +79,7 @@ final class Bootstrap {
 		// Plans: the REST route that saves Lite's plan display order, used by
 		// the plans manager (REST requests are not is_admin()).
 		Plans\PlanOrderController::register();
+		Plans\PlanEditorWrites::register();
 
 		// Cart/Checkout Blocks: expose per-item plan data on core's Store API and
 		// enqueue the checkout filters (frequency suffix + "Total due today").
@@ -92,6 +93,9 @@ final class Bootstrap {
 		// the new subscription on the order-received page.
 		Checkout\ContractCreationHandler::register();
 		Checkout\AccountRequirement::register();
+		Checkout\Agreement::register();
+		Checkout\CouponTerms::register();
+		Checkout\ExpressWallet::register();
 		Checkout\PaymentRequirement::register();
 		Checkout\OrderReceived::register();
 
@@ -102,6 +106,7 @@ final class Bootstrap {
 
 		// History: an entry written inside any Action Scheduler action is the system's.
 		Lifecycle\History::register();
+		Lifecycle\SubscriptionLifecycle::register();
 
 		// Customer portal (My Account): the subscriptions list + single
 		// subscription detail, with the lifecycle actions (cancel / hold /
@@ -110,12 +115,17 @@ final class Bootstrap {
 		// on those endpoints; the customer actions are registered on the engine's
 		// contract action endpoint the store posts to.
 		CustomerPortal\Endpoints::register();
+		CustomerPortal\SubscriptionControls::register();
+		Admin\OrderTools::register();
+		Admin\Analytics::register();
+		Admin\ManagementApi::register();
 		CustomerPortal\Assets::register();
 		CustomerPortal\OrderAgainButton::register();
 		Lifecycle\CustomerActions::register();
 
 		// Privacy: the subscription erasure setting (also read by WooCommerce's settings REST
 		// route), the suggested privacy policy text, and the personal data exporter and eraser.
+		Launch::register();
 		Privacy\ErasureSetting::register();
 		Privacy\PolicyContent::register();
 		Privacy\Exporter::register();
@@ -127,11 +137,12 @@ final class Bootstrap {
 		// Front-end requests never need this.
 		if ( is_admin() ) {
 			Admin\PageController::register();
-			Admin\RowActionController::register();
+			Admin\SubscriptionList::register();
 			Admin\NoteController::register();
 
 			// Register the WooCommerce Settings > Subscriptions tab (plans manager).
 			Admin\SettingsPage::register();
+			Admin\Preferences::register();
 
 			// Product edit screen: the Subscriptions product-data tab writing
 			// Lite-owned plan applicability, validated against the engine's
@@ -143,6 +154,6 @@ final class Bootstrap {
 		}
 
 		// Email: contract and renewal notifications.
-		// TODO: Email module - register once the email widening slice lands.
+		Email\Notifications::register();
 	}
 }

@@ -161,7 +161,7 @@ final class OrderReceivedTest extends LiteIntegrationTestCase {
 	public function test_renders_a_warning_when_creation_was_deferred(): void {
 		$customer_id = $this->create_customer();
 		$order       = $this->create_subscription_order( $customer_id );
-		$order->update_meta_data( ContractCreationHandler::CREATION_DEFERRED_META, ContractCreationHandler::REASON_MIXED_CART );
+		$order->update_meta_data( ContractCreationHandler::CREATION_DEFERRED_META, ContractCreationHandler::REASON_PLAN_UNAVAILABLE );
 		$order->save();
 
 		$this->assertStringContainsString( 'wc-subscriptions-lite-order-notice', $this->render( $order->get_id() ), 'The deferral warning renders.' );

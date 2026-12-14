@@ -33,8 +33,7 @@
  * pricing pass and the display filters log a cart item's failure once per request
  * ({@see PlanReadFailureLog}).
  *
- * Mixed-cart guards are out of scope: this module keeps mixed
- * carts working, it does not police them.
+ * The mixed-cart preference can require one subscription product per cart.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Cart
  */
@@ -101,6 +100,13 @@ final class CartPlanHooks {
 	 */
 	public static function register(): void {
 		$instance = new self();
+		add_filter( 'woocommerce_store_api_add_to_cart_data', static function ( $data, $request ) {
+			$id = absint( $request['extensions']['woocommerce-subscriptions-lite']['plan_id'] ?? 0 );
+			if ( $id ) {
+				$data['cart_item_data'][ self::SELLING_PLAN_ID_KEY ] = $id;
+			}
+			return $data;
+		}, 10, 2 );
 		add_filter( 'woocommerce_add_to_cart_validation', [ $instance, 'validate_plan' ], 10, 6 );
 		add_filter( 'woocommerce_add_cart_item_data', [ $instance, 'add_cart_item_data' ], 10, 2 );
 		add_action( 'woocommerce_before_calculate_totals', [ $instance, 'apply_plan_pricing' ], 10, 1 );
@@ -136,6 +142,10 @@ final class CartPlanHooks {
 			return $passed;
 		}
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( is_array( $cart_item_data ) ? $cart_item_data : [] );
+		if ( $plan_id && \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ) {
+			wc_add_notice( esc_html__( 'This subscription plan is no longer available for new purchases.', 'woocommerce-subscriptions-lite' ), 'error' );
+			return false;
+		}
 		if ( null === $plan_id ) {
 			if ( ! $this->resolver->needs_plan( $product_id ) ) {
 				return $passed;
@@ -199,11 +209,8 @@ final class CartPlanHooks {
 	/**
 	 * Price each plan line at its cycle-1 recurring amount.
 	 *
-	 * Reads the base from `get_regular_price()` (never the already-mutated
-	 * `get_price()`) so the discount does not compound across the multiple
-	 * `woocommerce_before_calculate_totals` fires per request, and mutates only
-	 * the cart's product clone (`$cart_item['data']`) so plan state never smears
-	 * across rows. A plan that no longer resolves leaves the price untouched; one that
+	 * Reads the current catalog price, including sales, and mutates only the cart
+	 * product clone. Recalculating totals therefore applies the discount once. A plan that no longer resolves leaves the price untouched; one that
 	 * cannot be read does too, without throwing, and the line is recorded so checkout is
 	 * refused. A later pass that reads the plan clears the record.
 	 *
@@ -228,11 +235,13 @@ final class CartPlanHooks {
 				continue;
 			}
 
-			$base_price = (float) $product->get_regular_price();
-			$discounted = PriceCalculator::for_plan( $plan )->unit_price( $base_price, 1 );
-			if ( $discounted !== $base_price ) {
-				$product->set_price( (string) $discounted );
+			$catalog_product = wc_get_product( $product->get_id() );
+			if ( ! $catalog_product ) {
+				continue;
 			}
+			$base_price = (float) $catalog_product->get_price();
+			$discounted = PriceCalculator::for_plan( $plan )->unit_price( $base_price, 1 );
+			$product->set_price( (string) $discounted );
 		}
 	}
 
@@ -273,7 +282,7 @@ final class CartPlanHooks {
 	 * @return string
 	 */
 	public function cart_item_price( string $price_html, array $cart_item ): string {
-		return $this->append_cadence( $price_html, $cart_item );
+		return $this->append_cadence( $price_html, $cart_item, true );
 	}
 
 	/**
@@ -361,6 +370,14 @@ final class CartPlanHooks {
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 */
 	private function get_cart_item_error( array $cart_item ): ?WP_Error {
+		if ( ! empty( $cart_item[ self::SELLING_PLAN_ID_KEY ] ) ) {
+			if ( \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ) {
+				return new WP_Error( 'wcsl_sales_disabled', __( 'This subscription plan is no longer available for new purchases. Please update your cart.', 'woocommerce-subscriptions-lite' ) );
+			}
+			if ( 'no' === get_option( 'wcsl_mixed_cart', 'yes' ) && WC()->cart && count( WC()->cart->get_cart() ) > 1 ) {
+				return new WP_Error( 'wcsl_mixed_cart', __( 'A subscription must be purchased on its own in this store. Remove other products or remove the subscription to continue.', 'woocommerce-subscriptions-lite' ) );
+			}
+		}
 		$cart_item_key = (string) ( $cart_item['key'] ?? '' );
 		if ( isset( $this->unpriced_cart_items[ $cart_item_key ] ) ) {
 			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
@@ -409,7 +426,7 @@ final class CartPlanHooks {
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @return string
 	 */
-	private function append_cadence( string $html, array $cart_item ): string {
+	private function append_cadence( string $html, array $cart_item, bool $show_discount = false ): string {
 		try {
 			$plan = $this->resolve_line_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
@@ -418,6 +435,13 @@ final class CartPlanHooks {
 		}
 		if ( ! $plan instanceof PlanView ) {
 			return $html;
+		}
+		if ( $show_discount && ( $cart_item['data'] ?? null ) instanceof \WC_Product ) {
+			$product = $cart_item['data'];
+			$original = wc_get_product( $product->get_id() );
+			if ( $original && (float) $original->get_price() > (float) $product->get_price() ) {
+				$html = wc_format_sale_price( WC()->cart->get_product_price( $original ), $html );
+			}
 		}
 		// Wrap the suffix so it is styleable and does not inherit stray styling
 		// from a preceding closed price element.

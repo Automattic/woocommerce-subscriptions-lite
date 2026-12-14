@@ -43,7 +43,7 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 
 		$this->assertCount( 1, $rows );
 		$this->assertSame(
-			[ 'id', 'status', 'billing_total', 'currency', 'billing_period', 'billing_interval', 'next_payment_gmt', 'payment_method' ],
+			[ 'id', 'status', 'billing_total', 'currency', 'billing_period', 'billing_interval', 'max_cycles', 'next_payment_gmt', 'payment_method' ],
 			array_keys( $rows[0] )
 		);
 		$this->assertSame( 'active', $rows[0]['status'] );
@@ -78,7 +78,7 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 
 		$this->assertCount( 1, $detail['items'] );
 		$item = $detail['items'][0];
-		$this->assertSame( [ 'name', 'quantity', 'subtotal', 'total' ], array_keys( $item ) );
+		$this->assertSame( [ 'url', 'name', 'quantity', 'subtotal', 'total' ], array_keys( $item ) );
 		$this->assertSame( 'Weekly Veg Box', $item['name'] );
 		$this->assertSame( 2.0, $item['quantity'] );
 		// Decimal columns read back with full storage precision; the ViewModel's

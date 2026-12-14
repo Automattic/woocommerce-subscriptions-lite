@@ -21,7 +21,6 @@ import {
 import { useId } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { config } from '../../config';
-import { NumberControl } from '../controls/number-control';
 import { FormErrorMessage } from '../controls/form-error-message';
 
 /**
@@ -80,15 +79,11 @@ export function DiscountEdit( {
 } ) {
 	const errorIdBase = useId();
 	const valueErrorId = `${ errorIdBase }-value-error`;
-	const cyclesErrorId = `${ errorIdBase }-cycles-error`;
 	const typeOptions = definitions.pricingTypes.map( ( type ) => ( {
 		label: type.label,
 		value: type.value,
 	} ) );
-	const scopeOptions = definitions.pricingScopes.map( ( scope ) => ( {
-		label: scope.label,
-		value: scope.value,
-	} ) );
+
 
 	// BOGO is value-less: it grants one free unit per purchased unit, so the
 	// amount input is hidden and only the type and cycle scope are editable.
@@ -161,55 +156,7 @@ export function DiscountEdit( {
 				id={ valueErrorId }
 				message={ errors.pricingValue }
 			/>
-			<div className="wc-subscriptions-lite-plans__applies-to">
-				<SelectControl
-					__next40pxDefaultSize
-					label={ __(
-						'Applies to',
-						'woocommerce-subscriptions-lite'
-					) }
-					value={ data.pricingScope }
-					options={ scopeOptions }
-					onChange={ ( value ) =>
-						onChange( { pricingScope: value } )
-					}
-				/>
-				{ data.pricingScope === 'n_cycles' && (
-					<div className="wc-subscriptions-lite-plans__cycle-count">
-						<NumberControl
-							label={ __(
-								'Number of discounted payments',
-								'woocommerce-subscriptions-lite'
-							) }
-							value={ String( data.durationCycles ) }
-							onChange={ ( value ) =>
-								onChange( {
-									durationCycles: parseInt( value, 10 ) || 0,
-								} )
-							}
-							onBlur={ onBlur }
-							min={ 2 }
-							step={ 1 }
-							help={ __(
-								'How many payments the discount applies to, starting with the first payment.',
-								'woocommerce-subscriptions-lite'
-							) }
-							aria-describedby={
-								errors.durationCycles
-									? cyclesErrorId
-									: undefined
-							}
-							aria-invalid={
-								errors.durationCycles ? 'true' : undefined
-							}
-						/>
-						<FormErrorMessage
-							id={ cyclesErrorId }
-							message={ errors.durationCycles }
-						/>
-					</div>
-				) }
-			</div>
+			<p>Applies to every payment.</p>
 		</div>
 	);
 }

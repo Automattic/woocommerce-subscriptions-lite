@@ -52,3 +52,75 @@ registerCheckoutFilters( NAMESPACE, {
 			: value;
 	},
 } );
+
+// Woo resolves the submit label before some carts finish loading. Update only
+// the label text, preserving the optional amount, separator and loading icon.
+const originalLabels = new WeakMap();
+function checkoutLabel( button, custom ) {
+	const container = button?.querySelector( '.wc-block-components-checkout-place-order-button__text' );
+	const node = container && Array.from( container.childNodes ).find( child => child.nodeType === Node.TEXT_NODE && child.nodeValue.trim() );
+	if ( ! node ) {
+		return button?.innerText?.trim() || '';
+	}
+	if ( custom ) {
+		if ( node.nodeValue !== custom ) {
+			originalLabels.set( node, node.nodeValue );
+			node.nodeValue = custom;
+		}
+	} else if ( originalLabels.has( node ) ) {
+		node.nodeValue = originalLabels.get( node );
+		originalLabels.delete( node );
+	}
+	return node.nodeValue.trim();
+}
+
+// Woo does not expose a slot immediately above the checkout button. Keep the
+// disclosure there on re-renders and send its proof through the Store API.
+function mountDisclosure() {
+	const data = window.wp?.data;
+	const store = data?.select( 'wc/store/cart' );
+	const cart = store?.getCartData?.();
+	const terms = cart?.extensions?.[ NAMESPACE ];
+	const checkout = document.querySelector( '.wc-block-components-checkout-place-order-button' );
+	const totals = document.querySelector( '.wp-block-woocommerce-cart-order-summary-totals-block' );
+	const anchor = checkout || totals;
+	if ( ! anchor ) {
+		return;
+	}
+	const parent = anchor.parentElement;
+	let wrapper = parent.querySelector( ':scope > .wcsl-block-disclosure' );
+	const label = checkoutLabel( checkout, terms?.button_label );
+	const markup = checkout ? terms?.agreement_html : terms?.summary_html;
+	if ( ! markup ) {
+		wrapper?.remove();
+		return;
+	}
+	if ( ! wrapper ) {
+		wrapper = document.createElement( 'div' );
+		wrapper.className = 'wcsl-block-disclosure';
+		parent.insertBefore( wrapper, anchor );
+	}
+	if ( wrapper.dataset.terms === markup && wrapper.dataset.button === label ) {
+		return;
+	}
+	wrapper.dataset.terms = markup;
+	wrapper.dataset.button = label;
+	wrapper.innerHTML = markup; // The server escapes the order figures and filters editable HTML.
+	if ( checkout ) {
+		wrapper.querySelectorAll( '[data-wcsl-order-label]' ).forEach( span => { span.textContent = label; } );
+		const box = wrapper.querySelector( 'input[type="checkbox"]' );
+		const set = data.dispatch( 'wc/store/checkout' ).setExtensionData;
+		set( NAMESPACE, { proof: terms.proof, checked: false, button: label } );
+		box?.addEventListener( 'change', () => set( NAMESPACE, { proof: terms.proof, checked: box.checked, button: label } ) );
+	}
+}
+let scheduled = false;
+function scheduleMount() {
+	if ( ! scheduled ) {
+		scheduled = true;
+		requestAnimationFrame( () => { scheduled = false; mountDisclosure(); } );
+	}
+}
+new MutationObserver( scheduleMount ).observe( document.body, { childList: true, subtree: true } );
+window.wp?.data?.subscribe( scheduleMount, 'wc/store/cart' );
+scheduleMount();

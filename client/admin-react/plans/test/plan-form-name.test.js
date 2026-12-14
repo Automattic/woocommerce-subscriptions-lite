@@ -96,22 +96,6 @@ describe( 'PlanForm name field', () => {
 	};
 	const nameInput = () => inputByLabel( 'Name' );
 	const intervalInput = () => inputByLabel( 'Frequency' );
-	const errorFor = ( input ) => {
-		const id = input.getAttribute( 'aria-describedby' );
-		return id ? document.getElementById( id ) : null;
-	};
-	const saveButton = () =>
-		[ ...container.querySelectorAll( 'button' ) ].find(
-			( button ) => button.textContent === 'Save'
-		);
-	const blur = ( input ) => {
-		act( () => {
-			input.dispatchEvent(
-				new window.FocusEvent( 'focusout', { bubbles: true } )
-			);
-		} );
-	};
-
 	const change = ( input, value ) => {
 		const setter = Object.getOwnPropertyDescriptor(
 			window.HTMLInputElement.prototype,
@@ -134,42 +118,21 @@ describe( 'PlanForm name field', () => {
 		} );
 	};
 
-	it( 'prefills the stored name and saves it after a cadence change', () => {
+	it( 'derives the plan name from the updated frequency and discount', () => {
 		renderForm( storedPlan );
-		expect( nameInput().value ).toBe( 'Lite monthly coffee refill' );
-
+		expect( nameInput() ).toBeNull();
 		change( intervalInput(), '3' );
 		submit();
-
 		const payload = onSave.mock.calls[ 0 ][ 0 ];
-		expect( payload.name ).toBe( 'Lite monthly coffee refill' );
+		expect( payload.name ).toBe( 'Every 3 months, 10% off' );
 		expect( payload.billing_policy.interval ).toBe( 3 );
-		expect( payload.pricing_policy.policies ).toEqual(
-			storedPlan.pricing_policy.policies
-		);
 	} );
 
-	it( 'saves a renamed plan', () => {
-		renderForm( storedPlan );
-		change( nameInput(), 'Coffee club' );
-		submit();
-
-		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe( 'Coffee club' );
-	} );
-
-	it( 'suggests the frequency for a new plan until the merchant names it', () => {
+	it( 'saves a new plan with no merchant-entered name', () => {
 		renderForm();
-		expect( nameInput().value ).toBe( '1 month' );
-
 		change( intervalInput(), '2' );
-		expect( nameInput().value ).toBe( '2 months' );
-
-		change( nameInput(), 'Bi-monthly box' );
-		change( intervalInput(), '3' );
-		expect( nameInput().value ).toBe( 'Bi-monthly box' );
-
 		submit();
-		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe( 'Bi-monthly box' );
+		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe( 'Every 2 months' );
 	} );
 
 	it( 'suggests from the saved billing policy, not the frequency form keys', () => {
@@ -206,58 +169,9 @@ describe( 'PlanForm name field', () => {
 				field.id === 'frequency' ? customFrequency : field
 			)
 		);
-		expect( nameInput().value ).toBe( '2 weeks' );
-
 		change( inputByLabel( 'Every' ), '5' );
-		expect( nameInput().value ).toBe( '5 weeks' );
-
 		submit();
-		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe( '5 weeks' );
+		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe( 'Every 5 weeks' );
 	} );
 
-	it( 'marks the name as required for assistive technology', () => {
-		renderForm();
-		expect( nameInput().getAttribute( 'aria-required' ) ).toBe( 'true' );
-		// Not native `required`: the field error, not the browser's, reports it.
-		expect( nameInput().required ).toBe( false );
-	} );
-
-	it( 'shows the error on blur and disables Save for an emptied name', () => {
-		renderForm( storedPlan );
-		change( nameInput(), '' );
-		blur( nameInput() );
-
-		const input = nameInput();
-		expect( input.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
-		expect( errorFor( input ).textContent ).toBe( 'Name is required.' );
-		expect( saveButton().disabled ).toBe( true );
-
-		// Any edit clears the error until the next blur or submit.
-		change( nameInput(), 'C' );
-		expect( errorFor( nameInput() ) ).toBeNull();
-		expect( saveButton().disabled ).toBe( false );
-	} );
-
-	it( 'raises no error when an untouched new-plan name is blurred', () => {
-		renderForm();
-		blur( nameInput() );
-
-		expect( nameInput().getAttribute( 'aria-invalid' ) ).toBeNull();
-		expect( errorFor( nameInput() ) ).toBeNull();
-		expect( saveButton().disabled ).toBe( false );
-
-		submit();
-		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe( '1 month' );
-	} );
-
-	it( 'requires a name and does not save an emptied one', () => {
-		renderForm( storedPlan );
-		change( nameInput(), '  ' );
-		submit();
-
-		expect( onSave ).not.toHaveBeenCalled();
-		const input = nameInput();
-		expect( input.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
-		expect( errorFor( input ).textContent ).toBe( 'Name is required.' );
-	} );
 } );

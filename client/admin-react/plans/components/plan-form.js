@@ -13,7 +13,7 @@
 import { useMemo, useRef, useState } from '@wordpress/element';
 import { Button } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
-import { formatFrequency } from '../format';
+import { formatFrequency, formatDiscount, formatExpiration, EMPTY_VALUE } from '../format';
 import {
 	formDataToPayload,
 	makeDefaultFormData,
@@ -63,19 +63,18 @@ export function PlanForm( {
 
 	// The data the fields show and the form saves: an unnamed new plan carries
 	// its suggested name.
-	const shownData = useMemo(
-		() =>
-			formData.name === null
-				? {
-						...formData,
-						name: formatFrequency(
-							formDataToPayload( registry, formData, plan ),
-							definitions
-						),
-				  }
-				: formData,
-		[ formData, registry, plan, definitions ]
-	);
+	const shownData = useMemo( () => {
+		const data = { ...formData, pricingScope: 'all' };
+		const payload = formDataToPayload( registry, data, plan );
+		const discount = formatDiscount( payload );
+		const length = formatExpiration( payload );
+		const name = [ 'Every ' + formatFrequency( payload, definitions ),
+			length !== EMPTY_VALUE && length,
+			discount !== EMPTY_VALUE && discount
+		].filter( Boolean ).join( ', ' );
+		return { ...data, name };
+	}, [ formData, registry, plan, definitions ] );
+	formDataRef.current = shownData;
 
 	const handleChange = ( patch ) => {
 		setFormData( ( current ) => {
@@ -140,7 +139,7 @@ export function PlanForm( {
 		>
 			{ registry.map( ( field ) => {
 				const Edit = field.Edit;
-				if ( ! Edit ) {
+				if ( ! Edit || field.id === 'name' ) {
 					return null;
 				}
 				return (

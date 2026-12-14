@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 use Throwable;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\ContractQuote;
 use WC_Meta_Data;
 use WC_Order;
 use WC_Order_Item_Product;
@@ -41,36 +42,6 @@ final class RenewalOrderBuilder {
 	 * `created_via` of Lite renewal orders: how settlement recognises its own orders.
 	 */
 	public const CREATED_VIA = 'woocommerce_subscriptions_lite_renewal';
-
-	/**
-	 * Origin-order meta keys that belong to that one order and are never copied.
-	 */
-	private const EXCLUDED_META_KEYS = [
-		'_paid_date',
-		'_date_paid',
-		'_completed_date',
-		'_date_completed',
-		'_edit_last',
-		'_edit_lock',
-		'_order_key',
-		'_wc_points_earned',
-		'_transaction_id',
-		'_payment_method',
-		'_payment_method_title',
-		'_created_via',
-		'_order_stock_reduced',
-		'_new_order_email_sent',
-		'_recorded_sales',
-		'_recorded_coupon_usage_counts',
-		'_download_permissions_granted',
-		'_cart_hash',
-	];
-
-	/**
-	 * Origin-order meta key prefixes that are never copied (Lite's own markers, subscription
-	 * bookkeeping, order attribution).
-	 */
-	private const EXCLUDED_META_PREFIXES = [ '_wcsl_', '_subscription_', '_wc_order_attribution_' ];
 
 	/**
 	 * Build the draft renewal order for `$cycle` of `$contract`.
@@ -101,7 +72,24 @@ final class RenewalOrderBuilder {
 			$order->set_payment_method_title( (string) $contract->get_payment_method_title() );
 			$this->set_addresses( $order, $contract );
 			$this->add_lines( $order, $billed_items );
-			$order->set_total( $contract->get_billing_total() );
+			ContractQuote::add_shipping( $order, ContractQuote::get_shipping( $contract_id ) );
+			$order->update_taxes();
+			$order->calculate_totals( false );
+			$agreed = wc_format_decimal( $contract->get_billing_total(), wc_get_price_decimals() );
+			$delta = wc_format_decimal( (float) $agreed - (float) $order->get_total(), wc_get_price_decimals() );
+			if ( 0.0 !== (float) $delta ) {
+				// Older contracts can carry a negotiated total separately from their lines.
+				$adjustment = new \WC_Order_Item_Fee();
+				$adjustment->set_name( __( 'Agreed subscription total adjustment', 'woocommerce-subscriptions-lite' ) );
+				$adjustment->set_tax_status( 'none' );
+				$adjustment->set_amount( $delta );
+				$adjustment->set_total( $delta );
+				$order->add_item( $adjustment );
+				$order->calculate_totals( false );
+				if ( $agreed !== wc_format_decimal( $order->get_total(), wc_get_price_decimals() ) ) {
+					throw new \RuntimeException( 'The renewal order could not be reconciled to the agreed subscription total.' );
+				}
+			}
 			$this->copy_gateway_data( $order, $contract );
 			$order->save();
 		} catch ( Throwable $e ) {
@@ -168,68 +156,41 @@ final class RenewalOrderBuilder {
 		foreach ( $billed_items as $item ) {
 			$line = new WC_Order_Item_Product();
 			$line->set_name( self::item_string( $item, 'item_name' ) );
-			$line->set_product_id( self::item_int( $item, 'product_id' ) );
-			$line->set_variation_id( self::item_int( $item, 'variation_id' ) );
+			$product = wc_get_product( self::item_int( $item, 'product_id' ) );
+			if ( $product ) {
+				$line->set_product_id( $product->get_id() );
+				$variation = self::item_int( $item, 'variation_id' );
+				if ( $variation && wc_get_product( $variation ) ) {
+					$line->set_variation_id( $variation );
+				}
+			}
 			// The quantity passes through as is (zero and fractional are valid); the
 			// woocommerce_stock_amount filter decides precision.
 			$line->set_quantity( self::item_string( $item, 'quantity' ) ); // @phpstan-ignore argument.type (docblock-only int; fractional quantities are valid)
 			$line->set_subtotal( self::item_string( $item, 'subtotal' ) );
 			$line->set_total( self::item_string( $item, 'total' ) );
+			$line->set_taxes( $item['taxes'] ?? [] );
+			$line->set_backorder_meta();
 			$order->add_item( $line );
 		}
 	}
 
 	/**
-	 * Copy the origin order's gateway data: its meta except per-order keys, and its payment
-	 * tokens; then the contract's own token when the origin did not carry it.
+	 * Use the contract's current, customer-owned instrument. Gateway adapters may
+	 * add provider-specific data that their off-session requests require.
 	 *
 	 * @param WC_Order     $order    The renewal order.
 	 * @param ContractView $contract The contract.
 	 */
 	private function copy_gateway_data( WC_Order $order, ContractView $contract ): void {
-		$token_ids       = [];
-		$origin_order_id = $contract->get_origin_order_id();
-		$origin_order    = null === $origin_order_id ? false : wc_get_order( $origin_order_id );
-
-		if ( $origin_order instanceof WC_Order ) {
-			foreach ( $origin_order->get_meta_data() as $meta ) {
-				if ( $meta instanceof WC_Meta_Data && self::is_copied_meta_key( (string) $meta->key ) ) {
-					$order->add_meta_data( (string) $meta->key, $meta->value );
-				}
-			}
-			$token_ids = array_map( 'intval', $origin_order->get_payment_tokens() );
+		$token_id = (int) $contract->get_payment_token_id();
+		$token = $token_id ? WC_Payment_Tokens::get( $token_id ) : null;
+		if ( $token && $token->get_user_id() === $contract->get_customer_id() && $token->get_gateway_id() === $contract->get_payment_method() ) {
+			$order->add_payment_token( $token );
 		}
-
-		$contract_token_id = $contract->get_payment_token_id();
-		if ( null !== $contract_token_id && ! in_array( $contract_token_id, $token_ids, true ) ) {
-			$token_ids[] = $contract_token_id;
-		}
-
-		foreach ( $token_ids as $token_id ) {
-			$token = WC_Payment_Tokens::get( $token_id );
-			if ( $token instanceof WC_Payment_Token ) {
-				$order->add_payment_token( $token );
-			}
-		}
-	}
-
-	/**
-	 * Whether an origin-order meta key is copied onto renewal orders.
-	 *
-	 * @param string $key Meta key.
-	 */
-	private static function is_copied_meta_key( string $key ): bool {
-		if ( in_array( $key, self::EXCLUDED_META_KEYS, true ) ) {
-			return false;
-		}
-
-		foreach ( self::EXCLUDED_META_PREFIXES as $prefix ) {
-			if ( 0 === strpos( $key, $prefix ) ) {
-				return false;
-			}
-		}
-
-		return true;
+		// Gateway-specific data belongs to its adapter. Never replay an origin
+		// order's transaction ID, payment intent or a replaced payment method.
+		do_action( 'woocommerce_subscriptions_lite_prepare_renewal_payment', $order, $contract, $token );
 	}
 
 	/**

@@ -240,7 +240,7 @@ final class ContractCreationPaymentMethodTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
-	public function test_a_mixed_cart_on_a_gateway_that_cannot_renew_keeps_the_mixed_cart_reason_and_note(): void {
+	public function test_a_mixed_cart_requires_a_gateway_that_can_renew(): void {
 		$order   = $this->plan_order( 'cod' );
 		$product = new WC_Product_Simple();
 		$product->set_name( 'One-time mug' );
@@ -252,10 +252,10 @@ final class ContractCreationPaymentMethodTest extends LiteIntegrationTestCase {
 
 		$order->update_status( OrderStatus::PROCESSING );
 
-		$this->assertSame( ContractCreationHandler::REASON_MIXED_CART, $this->deferral_reason( $order ) );
+		$this->assertSame( ContractCreationHandler::REASON_PAYMENT_METHOD_CANNOT_RENEW, $this->deferral_reason( $order ) );
 		$notes = $this->deferral_notes( $order );
 		$this->assertCount( 1, $notes );
-		$this->assertStringContainsString( '(reason: mixed_cart)', $notes[0], 'The generic note, not the payment-method one.' );
+		$this->assertStringContainsString( 'cannot charge subscription renewals automatically', $notes[0] );
 	}
 
 	public function test_the_resume_action_defers_once_without_counting_a_failed_run(): void {

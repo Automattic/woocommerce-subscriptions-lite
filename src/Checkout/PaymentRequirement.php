@@ -64,6 +64,11 @@ final class PaymentRequirement {
 	 */
 	public static function register(): void {
 		$instance = new self();
+		if ( function_exists( 'woocommerce_store_api_register_payment_requirements' ) ) {
+			woocommerce_store_api_register_payment_requirements( [
+				'data_callback' => static function () { return self::is_plan_in_current_cart() ? [ 'subscriptions_engine' ] : []; },
+			] );
+		}
 		add_filter( 'woocommerce_subscriptions_engine_requires_reusable_payment_method', [ $instance, 'is_saving_payment_method_required' ], 10, 2 );
 		add_filter( 'woocommerce_cart_needs_payment', [ $instance, 'is_cart_payment_required' ], 10, 2 );
 		add_filter( 'woocommerce_order_needs_payment', [ $instance, 'is_order_payment_required' ], 10, 3 );
@@ -172,7 +177,7 @@ final class PaymentRequirement {
 		if ( null !== $order_id ) {
 			$order = wc_get_order( $order_id );
 
-			return $order instanceof WC_Order && RenewalOrderBuilder::CREATED_VIA !== $order->get_created_via() && OrderUtil::has_item_with_plan( $order );
+			return $order instanceof WC_Order && ( RenewalOrderBuilder::CREATED_VIA === $order->get_created_via() || OrderUtil::has_item_with_plan( $order ) );
 		}
 
 		return self::is_plan_in_current_cart();
@@ -255,7 +260,17 @@ final class PaymentRequirement {
 			&& (float) $order->get_total() <= 0
 			&& RenewalOrderBuilder::CREATED_VIA !== $order->get_created_via()
 			&& $order->has_status( $valid_order_statuses )
-			&& (float) RecurringTotals::from_order( $order )->get_billing_total() > 0;
+			&& self::order_has_future_charge( $order );
+	}
+
+	public static function order_has_future_charge( WC_Order $order ): bool {
+		foreach ( $order->get_items() as $line ) {
+			$plan = \Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot::from_order_item( $line );
+			if ( $plan && (float) $line->get_subtotal() > 0 ) {
+				return true;
+			}
+		}
+		return (float) RecurringTotals::from_order( $order )->get_billing_total() > 0;
 	}
 
 	/**
@@ -270,7 +285,7 @@ final class PaymentRequirement {
 		foreach ( $cart->get_cart() as $cart_item ) {
 			if ( is_array( $cart_item ) && (int) ( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0 ) {
 				$has_plan = true;
-				$total   += (float) ( $cart_item['line_total'] ?? 0 ) + (float) ( $cart_item['line_tax'] ?? 0 );
+				$total   += (float) ( $cart_item['line_subtotal'] ?? $cart_item['line_total'] ?? 0 ) + (float) ( $cart_item['line_tax'] ?? 0 );
 			}
 		}
 

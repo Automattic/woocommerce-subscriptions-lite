@@ -2,7 +2,7 @@
 /**
  * CustomerActions - the customer's lifecycle actions on the engine's contract action endpoint.
  *
- * Registers `hold`, `reactivate` and `cancel` for Lite's contracts, dispatched by
+ * Registers Lite lifecycle commands for contracts managed through
  * `wc/v3/subscriptions-engine/contracts/{id}/action`. The engine's `manage_subscription_contract`
  * capability lets the contract's customer and store managers run them; drafts stay hidden from
  * customers, for reads (`read_subscription_contract`) too. Availability follows {@see CustomerActionRules}.
@@ -14,9 +14,10 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
-use WP_Error;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractActions;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement;
+use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionControls;
+use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionReview;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -47,65 +48,59 @@ final class CustomerActions {
 	}
 
 	/**
-	 * Register `hold`, `reactivate` and `cancel` with the engine.
+	 * Register status-specific lifecycle actions with the engine.
 	 */
 	public static function register_actions(): void {
-		ContractActions::register(
-			Package::EXTENSION_SLUG,
-			'hold',
-			[
-				'description'  => __( 'Put the subscription on hold.', 'woocommerce-subscriptions-lite' ),
-				'permission'   => self::MANAGE_CAPABILITY,
-				'is_available' => static function ( ContractView $contract ): bool {
-					return CustomerActionRules::can_hold( $contract->get_status() );
-				},
-				'callback'     => static function ( ContractView $contract ) {
-					return self::run( [ new Hold(), 'hold' ], $contract->get_id() );
-				},
-			]
-		);
-
-		ContractActions::register(
-			Package::EXTENSION_SLUG,
-			'reactivate',
-			[
-				'description'  => __( 'Resume the subscription.', 'woocommerce-subscriptions-lite' ),
-				'permission'   => self::MANAGE_CAPABILITY,
-				'is_available' => static function ( ContractView $contract ): bool {
-					return CustomerActionRules::can_reactivate( $contract->get_status(), Cycles::needs_payment( Cycles::get_latest( $contract->get_id() ) ) );
-				},
-				'callback'     => static function ( ContractView $contract ) {
-					return self::run( [ new Reactivation(), 'reactivate' ], $contract->get_id() );
-				},
-			]
-		);
-
-		ContractActions::register(
-			Package::EXTENSION_SLUG,
-			'cancel',
-			[
-				'description'  => __( 'Cancel the subscription.', 'woocommerce-subscriptions-lite' ),
-				'permission'   => self::MANAGE_CAPABILITY,
-				'args'         => [
-					'at_period_end' => [
-						'description' => __( 'Whether to cancel at the end of the current billing period (true) or immediately (false).', 'woocommerce-subscriptions-lite' ),
-						'type'        => 'boolean',
-						'default'     => true,
+		foreach ( [ 'pause', 'undo-pause', 'skip', 'suspend', 'resume', 'cancel', 'undo-cancel', 'reactivate', 'reissue' ] as $action ) {
+			ContractActions::register(
+				Package::EXTENSION_SLUG,
+				$action,
+				[
+					'description' => sprintf( __( 'Apply the %s action to this subscription.', 'woocommerce-subscriptions-lite' ), $action ),
+					'permission' => self::MANAGE_CAPABILITY,
+					'args' => [
+						'cycles' => [ 'type' => 'integer', 'minimum' => 1 ],
+						'immediate' => [ 'type' => 'boolean' ],
+						'resume_gmt' => [ 'type' => 'string' ],
+						'payment_token_id' => [ 'type' => 'integer', 'minimum' => 1 ],
+						'checked' => [ 'type' => 'boolean' ],
+						'confirmed' => [ 'type' => 'boolean' ],
 					],
-				],
-				'is_available' => static function ( ContractView $contract ): bool {
-					return CustomerActionRules::can_cancel( $contract->get_status() );
-				},
-				'callback'     => static function ( ContractView $contract, array $action_args ) {
-					$cancellation = new Cancellation();
-					$cancel       = false === $action_args['at_period_end']
-						? [ $cancellation, 'cancel' ]
-						: [ $cancellation, 'cancel_at_period_end' ];
-
-					return self::run( $cancel, $contract->get_id() );
-				},
-			]
-		);
+					'is_available' => static function ( ContractView $c ) use ( $action ): bool {
+						return in_array( $action, SubscriptionLifecycle::available( $c, current_user_can( 'manage_woocommerce' ) ), true );
+					},
+					'callback' => static function ( ContractView $c, array $args ) use ( $action ) {
+						if ( in_array( $action, [ 'cancel', 'reactivate', 'suspend', 'resume', 'reissue' ], true ) && empty( $args['confirmed'] ) ) {
+							return SubscriptionLifecycle::error( __( 'Confirm this change first.', 'woocommerce-subscriptions-lite' ) );
+						}
+						$merchant = current_user_can( 'manage_woocommerce' );
+						if ( $merchant && 'resume' === $action && empty( $args['immediate'] ) && empty( $args['resume_gmt'] ) ) {
+							return SubscriptionLifecycle::error( __( 'Choose whether to resume now or on a date.', 'woocommerce-subscriptions-lite' ) );
+						}
+						if ( ! $merchant && in_array( $action, [ 'resume', 'reactivate' ], true ) ) {
+							try {
+								$review = SubscriptionReview::prepare( $c, $action, [ 'token' => $args['payment_token_id'] ?? $c->get_payment_token_id() ], false );
+								$terms = Agreement::change_record( $action, $review['summary'], SubscriptionControls::LABELS[ $action ], ! empty( $args['checked'] ), $c->get_billing_total(), $c->get_billing_total() );
+							} catch ( \DomainException $error ) {
+								return SubscriptionLifecycle::error( $error->getMessage() );
+							}
+							$args += $review['data'][ $c->get_id() ];
+							$terms['surface'] = 'rest';
+							$args['consent_record'] = $terms;
+							$args['agreement'] = $review['summary'];
+						}
+						$result = SubscriptionLifecycle::act( $c->get_id(), $action, $args, $merchant );
+						if ( is_wp_error( $result ) ) {
+							return new \WP_Error( $result->get_error_code(), $result->get_error_message(), [ 'status' => 409 ] );
+						}
+						if ( 'resume' === $action && isset( $terms ) ) {
+							History::add( $result, 'agreement', [ 'payload' => [ 'agreement' => $terms ] ] );
+						}
+						return $result;
+					},
+				]
+			);
+		}
 	}
 
 	/**
@@ -131,40 +126,4 @@ final class CustomerActions {
 		return [ 'manage_woocommerce' ];
 	}
 
-	/**
-	 * Run a lifecycle flow and map its outcome: a missing contract is a 404, a status the flow
-	 * rejects a 409, and a lock conflict (lost acquire or refused write) a 409 the portal shows
-	 * (its retry advice comes from the portal's error suffix), with only its code and message.
-	 *
-	 * @param callable( int ): (ContractView|WP_Error|null) $flow        Lifecycle flow method.
-	 * @param int                                           $contract_id Contract id.
-	 * @return ContractView|WP_Error
-	 */
-	private static function run( callable $flow, int $contract_id ) {
-		try {
-			$result = $flow( $contract_id );
-		} catch ( LifecycleNotAllowedException $e ) {
-			return new WP_Error(
-				'woocommerce_subscriptions_lite_action_not_allowed',
-				__( 'That action is not available for this subscription right now.', 'woocommerce-subscriptions-lite' ),
-				[ 'status' => 409 ]
-			);
-		} catch ( ContractLockedException $e ) {
-			$result = HeldLocks::get_refused_conflict( $e );
-		}
-
-		if ( $result instanceof WP_Error ) {
-			return new WP_Error( $result->get_error_code(), $result->get_error_message(), [ 'status' => 409 ] );
-		}
-
-		if ( null === $result ) {
-			return new WP_Error(
-				'woocommerce_subscriptions_lite_contract_not_found',
-				__( 'Subscription not found.', 'woocommerce-subscriptions-lite' ),
-				[ 'status' => 404 ]
-			);
-		}
-
-		return $result;
-	}
 }

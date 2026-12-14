@@ -315,7 +315,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 18.0, (float) $item['data']->get_price(), 'The discount does not compound.' );
 	}
 
-	public function test_pricing_reads_the_regular_price_not_the_sale_price(): void {
+	public function test_pricing_uses_the_current_sale_price(): void {
 		$product_id = $this->make_product( '20.00', '12.00' );
 		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
@@ -324,7 +324,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		WC()->cart->calculate_totals();
 
 		$item = array_values( WC()->cart->get_cart() )[0];
-		$this->assertSame( 18.0, (float) $item['data']->get_price(), 'Plan discount applies to the regular price, not the sale price.' );
+		$this->assertSame( 10.8, (float) $item['data']->get_price(), 'Plan discount applies to the current sale price.' );
 	}
 
 	public function test_line_price_reflects_a_fixed_amount_discount(): void {
@@ -406,7 +406,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$rows = ( new CartPlanHooks() )->get_item_data( [], $cart_item );
 
 		$this->assertCount( 1, $rows );
-		$this->assertSame( 'Monthly', $rows[0]['value'] );
+		$this->assertSame( 'Every 1 month', $rows[0]['value'] );
 	}
 
 	public function test_a_line_on_an_archived_plan_still_resolves(): void {
@@ -416,7 +416,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$rows = ( new CartPlanHooks() )->get_item_data( [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
 
 		$this->assertCount( 1, $rows );
-		$this->assertSame( 'Monthly', $rows[0]['value'] );
+		$this->assertSame( 'Every 1 month', $rows[0]['value'] );
 	}
 
 	public function test_a_line_on_a_plan_without_usable_billing_reads_as_one_time(): void {
@@ -518,11 +518,12 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	 *
 	 * @return array<string, mixed> The JSON response.
 	 */
-	private function submit_classic_checkout(): array {
+	private function submit_classic_checkout( string $proof = '' ): array {
 		// phpcs:disable WordPress.Security.NonceVerification -- The test builds the request; checkout verifies its nonce.
 		$post_before    = $_POST;
 		$request_before = $_REQUEST;
 		$_POST          = [
+			'wcsl_proof'                         => $proof,
 			'payment_method'                     => 'cod',
 			'woocommerce-process-checkout-nonce' => wp_create_nonce( 'woocommerce-process_checkout' ),
 		];
@@ -1014,7 +1015,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $created, 'No order is created, so nothing is charged.' );
 
 		wc_clear_notices();
-		$accepted = $this->submit_classic_checkout();
+		$proof = \Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement::data()['proof'];
+		$accepted = $this->submit_classic_checkout( $proof );
 
 		$this->assertSame( 'success', $accepted['result'] ?? null, (string) wp_json_encode( $accepted ) );
 		$this->assertCount( 1, $created );

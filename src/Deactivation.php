@@ -28,6 +28,10 @@ final class Deactivation {
 	 * Deregister Lite as an engine consumer.
 	 */
 	public static function run(): void {
+		update_option( 'wcsl_deactivated_at', time(), false );
+		delete_option( 'wcsl_reactivated_at' );
+		wp_clear_scheduled_hook( 'wcsl_scan_reminders' );
+		wp_clear_scheduled_hook( Admin\Analytics::DAILY );
 		if ( class_exists( ConsumerRegistry::class ) ) {
 			ConsumerRegistry::unregister( Package::EXTENSION_SLUG );
 		}

@@ -309,7 +309,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertCount( 1, Contracts::list_for_customer( $customer_id ), 'Confirming the offline payment creates the contract.' );
 	}
 
-	public function test_two_different_plans_defer_without_a_contract(): void {
+	public function test_two_plans_create_two_contracts(): void {
 		$customer_id = $this->create_customer();
 		$monthly     = $this->make_plan( 'month' );
 		$weekly      = $this->make_plan( 'week' );
@@ -319,11 +319,17 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$order->update_status( 'processing' );
 
-		$this->assertSame( [], Contracts::list_for_customer( $customer_id ), 'No contract for divergent plans.' );
-		$this->assertSame( ContractCreationHandler::REASON_DIVERGENT_PLANS, $this->deferral_reason( $order ) );
+		$contracts = Contracts::find_by_origin_order( $order->get_id() );
+		$this->assertCount( 2, $contracts );
+		foreach ( $contracts as $contract ) {
+			$stored = Contracts::get( $contract->get_id() )->get_items();
+			$this->assertCount( 1, $stored );
+			$this->assertNotSame( 'One-time Mug', $stored[0]['item_name'] );
+		}
+		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
-	public function test_a_one_time_line_alongside_a_plan_defers_without_a_contract(): void {
+	public function test_a_one_time_line_stays_outside_the_new_contract(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_plan();
 		$order       = $this->create_subscription_order( $customer_id );
@@ -332,13 +338,46 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$order->update_status( 'processing' );
 
-		$this->assertSame( [], Contracts::list_for_customer( $customer_id ), 'No contract for a mixed cart.' );
-		$this->assertSame( ContractCreationHandler::REASON_MIXED_CART, $this->deferral_reason( $order ) );
+		$contracts = Contracts::find_by_origin_order( $order->get_id() );
+		$this->assertCount( 1, $contracts );
+		foreach ( $contracts as $contract ) {
+			$stored = Contracts::get( $contract->get_id() )->get_items();
+			$this->assertCount( 1, $stored );
+			$this->assertNotSame( 'One-time Mug', $stored[0]['item_name'] );
+		}
+		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
-	public function test_two_plans_plus_a_one_time_line_defer_as_divergent_plans(): void {
-		// classify_order() checks divergent-plans before mixed-cart; this pins that
-		// precedence - if it flipped, the reason below would change.
+	public function test_resuming_a_draft_uses_its_own_plan_on_a_multi_plan_order(): void {
+		$customer_id = $this->create_customer();
+		$order       = $this->create_subscription_order( $customer_id );
+		$weekly      = $this->make_plan( 'week' );
+		$this->apply_and_stamp( $order, $this->make_plan( 'month' ) );
+		$this->add_line( $order, 'Weekly Box', $weekly );
+		$created = Contracts::create(
+			[
+				'extension_slug'  => Package::EXTENSION_SLUG,
+				'creation_key'    => 'order:' . $order->get_id() . ':plan:' . $weekly->get_id(),
+				'status'          => ContractStatus::DRAFT,
+				'customer_id'     => $customer_id,
+				'currency'        => 'USD',
+				'selling_plan_id' => $weekly->get_id(),
+				'origin_order_id' => $order->get_id(),
+				'billing_total'   => '5.00',
+			],
+			[ 'operation' => ContractCreationHandler::OPERATION ]
+		);
+		$created['lock']->release();
+		$order->update_status( OrderStatus::PROCESSING );
+
+		$contract = $this->get_contract( $created['contract']->get_id() );
+		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
+		$snapshot = PlanSnapshot::from_view( $contract->get_plan_snapshot() );
+		$this->assertSame( $weekly->get_id(), $snapshot->get_selling_plan_id() );
+		$this->assertSame( 'week', $snapshot->get_billing_terms()->get_period() );
+	}
+
+	public function test_two_plans_and_a_one_time_line_create_only_two_contracts(): void {
 		$customer_id = $this->create_customer();
 		$monthly     = $this->make_plan( 'month' );
 		$weekly      = $this->make_plan( 'week' );
@@ -349,8 +388,14 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$order->update_status( 'processing' );
 
-		$this->assertSame( [], Contracts::list_for_customer( $customer_id ) );
-		$this->assertSame( ContractCreationHandler::REASON_DIVERGENT_PLANS, $this->deferral_reason( $order ) );
+		$contracts = Contracts::find_by_origin_order( $order->get_id() );
+		$this->assertCount( 2, $contracts );
+		foreach ( $contracts as $contract ) {
+			$stored = Contracts::get( $contract->get_id() )->get_items();
+			$this->assertCount( 1, $stored );
+			$this->assertNotSame( 'One-time Mug', $stored[0]['item_name'] );
+		}
+		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
 	public function test_is_idempotent_across_repeated_paid_transitions(): void {
@@ -611,7 +656,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$table = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS );
 		// phpcs:ignore WordPress.DB.DirectDatabaseQuery.DirectQuery,WordPress.DB.DirectDatabaseQuery.NoCaching,WordPress.DB.PreparedSQL.InterpolatedNotPrepared
 		$key = $wpdb->get_var( $wpdb->prepare( "SELECT creation_key FROM {$table} WHERE id = %d", $contracts[0]->get_id() ) );
-		$this->assertSame( 'order:' . $order->get_id(), $key );
+		$this->assertSame( 'order:' . $order->get_id() . ':plan:' . $plan->get_id(), $key );
 	}
 
 	public function test_a_second_creation_for_the_same_order_is_a_duplicate(): void {
@@ -750,7 +795,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertCount( 1, Contracts::find_by_origin_order( $order->get_id() ) );
 		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), 'activated after its creation was interrupted' ) );
 		$this->assertSame( [], $this->pending_resumes( $order->get_id() ), 'The resume is dropped once active.' );
-		$this->assertSame( [ History::TYPE_CREATED ], $this->get_history_types( $draft_id ), 'The resumed creation records one entry.' );
+		$this->assertSame( 1, count( array_keys( $this->get_history_types( $draft_id ), History::TYPE_CREATED, true ) ), 'Creation is recorded exactly once.' );
 	}
 
 	/**
@@ -789,7 +834,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertNull( $contract->get_lock_state() );
 		$this->assertCount( 1, Contracts::get_cycles( $drafts[0]->get_id() ), 'No second cycle.' );
 		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), 'activated after its creation was interrupted' ) );
-		$this->assertSame( [ History::TYPE_CREATED ], $this->get_history_types( $contract->get_id() ), 'The resumed creation records one entry.' );
+		$this->assertSame( 1, count( array_keys( $this->get_history_types( $contract->get_id() ), History::TYPE_CREATED, true ) ), 'Creation is recorded exactly once.' );
 	}
 
 	/**
@@ -1048,7 +1093,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 			'its link'           => [ self::contract_update( 'plan_snapshot_id' ), 0, false, 0 ],
 			'the items snapshot' => [ self::snapshot_insert(), 1, true, 0 ],
 			'cycle 1'            => [ self::insert_into( SchemaInstaller::TABLE_CYCLES ), 0, true, 0 ],
-			'the billing day'    => [ self::insert_into( SchemaInstaller::TABLE_CONTRACT_META ), 0, true, 1 ],
+			'the billing day'    => [ self::insert_into( SchemaInstaller::TABLE_CONTRACT_META ), 1, true, 1 ],
 			'the activation'     => [ self::activation(), 0, true, 1 ],
 		];
 	}

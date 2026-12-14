@@ -26,7 +26,7 @@ final class CustomerActionRules {
 	 *
 	 * @var array<int, string>
 	 */
-	private const CANCELLABLE_STATUSES = [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ];
+	private const CANCELLABLE_STATUSES = [ 'active', 'payment-pending', 'past-due', 'paused', 'suspended' ];
 
 	/**
 	 * Whether the customer may put the contract on hold.
@@ -34,7 +34,7 @@ final class CustomerActionRules {
 	 * @param string $status Contract status.
 	 */
 	public static function can_hold( string $status ): bool {
-		return ContractStatus::ACTIVE === $status;
+		return false;
 	}
 
 	/**
@@ -44,7 +44,7 @@ final class CustomerActionRules {
 	 * @param bool   $has_unpaid_renewal Whether the newest renewal is unpaid.
 	 */
 	public static function can_reactivate( string $status, bool $has_unpaid_renewal ): bool {
-		return ContractStatus::ON_HOLD === $status && ! $has_unpaid_renewal;
+		return 'paused' === $status;
 	}
 
 	/**
@@ -64,6 +64,6 @@ final class CustomerActionRules {
 	 * @param bool   $has_unpaid_renewal Whether the newest renewal is unpaid.
 	 */
 	public static function needs_payment( string $status, bool $has_unpaid_renewal ): bool {
-		return ContractStatus::ON_HOLD === $status && $has_unpaid_renewal;
+		return 'past-due' === $status && $has_unpaid_renewal;
 	}
 }

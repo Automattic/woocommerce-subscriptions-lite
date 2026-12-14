@@ -162,6 +162,10 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		);
 	}
 
+	private function renewal_history( int $id ): array {
+		return array_values( array_intersect( $this->get_history_types( $id ), [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID, History::TYPE_RENEWAL_FAILED, 'past-due', History::TYPE_REACTIVATED ] ) );
+	}
+
 	public function test_a_due_contract_is_renewed_charged_and_armed_for_the_next_period(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
@@ -179,7 +183,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( $this->period_end, $cycle->get_ends_at_gmt() );
 		$this->assertSame( $this->period_end, $this->get_contract( $contract_id )->get_next_payment_gmt() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID ], $this->renewal_history( $contract_id ) );
 		$this->assertSame( $cycle->get_id(), $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID )[0]->get_cycle_id() );
 	}
 
@@ -308,8 +312,8 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( '30.00000000', $this->get_billed_payload( $after )['billing_total'] );
 		$this->assertSame( '3.0000', $this->get_billed_payload( $after )['items'][0]['quantity'] );
 		$this->assertSame( $before->get_plan_snapshot_id(), $after->get_plan_snapshot_id() );
-		$this->assertSame( $before->get_starts_at_gmt(), $after->get_starts_at_gmt() );
-		$this->assertSame( $before->get_ends_at_gmt(), $after->get_ends_at_gmt() );
+		$this->assertSame( gmdate( 'Y-m-d H:i:s', $order->get_date_paid()->getTimestamp() ), $after->get_starts_at_gmt() );
+		$this->assertSame( $this->get_contract( $contract_id )->get_next_payment_gmt(), $after->get_ends_at_gmt() );
 	}
 
 	public function test_a_failed_order_that_can_still_be_paid_keeps_what_it_bills(): void {
@@ -365,10 +369,10 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-		$this->assertSame( Hold::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, History::TYPE_HELD )[0]->get_payload()['reason'] );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, 'past-due' ], $this->renewal_history( $contract_id ) );
+		$this->assertSame( Hold::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, 'past-due' )[0]->get_payload()['reason'] );
 	}
 
 	public function test_an_async_charge_leaves_the_cycle_processing_and_is_not_charged_again(): void {
@@ -413,7 +417,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PENDING, $head->get_status() );
 		$this->assertSame( $order->get_id(), $head->get_order_id() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt(), 'No due moment, so the order is not charged again.' );
 
 		$reloaded->payment_complete();
@@ -439,16 +443,17 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 	public function test_renew_now_recovers_a_renewal_whose_order_could_not_be_built(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
-		$product_id  = (int) ( $this->get_contract( $contract_id )->get_items()[0]['product_id'] ?? 0 );
-		$this->assertGreaterThan( 0, $product_id );
-		// The product is not a product while the renewal runs, so the order line cannot be built.
-		set_post_type( $product_id, 'post' );
+		// Simulate a transient Woo total-calculation failure during renewal construction.
+		$interrupt = static function (): void {
+			throw new \RuntimeException( 'Simulated total-calculation failure.' );
+		};
+		add_action( 'woocommerce_order_before_calculate_totals', $interrupt );
 
 		$this->assertNull( $this->renew( $contract_id ) );
 		$this->assertSame( RenewalProcessor::REASON_ORDER_BUILD_FAILED, $this->head( $contract_id )->get_reason() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 
-		set_post_type( $product_id, 'product' );
+		remove_action( 'woocommerce_order_before_calculate_totals', $interrupt );
 		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertTrue( $result->is_success() );
@@ -615,7 +620,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		$this->assertNull( $this->renew( $contract_id, $this->from_now( '+1 hour' ) ) );
 		$this->assertSame( 1, $this->charge_count() );
-		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_HELD ), 'The hold re-applied over a held contract records nothing.' );
+		$this->assertCount( 1, $this->get_history( $contract_id, 'past-due' ), 'The hold re-applied over a held contract records nothing.' );
 	}
 
 	public function test_a_manual_retry_of_a_failed_renewal_charges_the_same_order(): void {
@@ -633,13 +638,13 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
-		$this->assertSame( $this->period_end, $contract->get_next_payment_gmt() );
+		$this->assertSame( $this->head( $contract_id )->get_ends_at_gmt(), $contract->get_next_payment_gmt() );
 
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
-			$this->get_history_types( $contract_id ),
-			'One paid and one reactivated entry, also after a re-delivered settlement.'
+			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, 'past-due', History::TYPE_RENEWAL_PAID ],
+			$this->renewal_history( $contract_id ),
+			'One paid and one recovery, also after a re-delivered settlement.'
 		);
 		$this->assertSame( $this->head( $contract_id )->get_id(), $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID )[0]->get_cycle_id() );
 	}
@@ -668,8 +673,8 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 2, $this->charge_count() );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD, History::TYPE_RENEWAL_FAILED ],
-			$this->get_history_types( $contract_id ),
+			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, 'past-due', History::TYPE_RENEWAL_FAILED ],
+			$this->renewal_history( $contract_id ),
 			'Each failure of the same order gets one entry; the contract stays on hold; a re-delivered settlement records nothing more.'
 		);
 		$cycle_id = $this->head( $contract_id )->get_id();
@@ -707,7 +712,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertFalse( wc_get_order( $draft_id ), 'The draft is deleted.' );
 		$this->assertSame( 0, $this->charge_count() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 		$this->assertTrue( $this->has_logged( 'could not be built' ) );
 		$head = $this->head( $contract_id );
@@ -715,8 +720,8 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( RenewalProcessor::REASON_ORDER_BUILD_FAILED, $head->get_reason() );
 		$this->assertNull( $head->get_order_id() );
 		$this->assertTrue( RenewalProcessor::can_renew_now( $contract ), 'Renew now is offered to recover it.' );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-		$held = $this->get_history( $contract_id, History::TYPE_HELD )[0];
+		$this->assertSame( [ History::TYPE_CREATED, 'past-due' ], $this->renewal_history( $contract_id ) );
+		$held = $this->get_history( $contract_id, 'past-due' )[0];
 		$this->assertSame( $head->get_id(), $held->get_cycle_id() );
 		$this->assertSame( Hold::REASON_RENEWAL_FAILED, $held->get_payload()['reason'] );
 
@@ -724,7 +729,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( RowActionResult::ERROR, $result->type(), 'Renew now reports the build failure, not "not renewable".' );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 	}
 
 	/**
@@ -814,9 +819,9 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PENDING, $cycle->get_status() );
 		$this->assertSame( $order->get_id(), $cycle->get_order_id() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$held = $this->get_history( $contract_id, History::TYPE_HELD );
+		$held = $this->get_history( $contract_id, 'past-due' );
 		$this->assertCount( 1, $held );
 		$this->assertSame( $cycle->get_id(), $held[0]->get_cycle_id() );
 		$this->assertSame( Hold::REASON_AWAITING_PAYMENT, $held[0]->get_payload()['reason'] );
@@ -830,19 +835,19 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$contract_id = $this->make_contract();
 		$order       = $this->renew( $contract_id );
 		$this->assertInstanceOf( WC_Order::class, $order );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 
 		wc_get_order( $order->get_id() )->payment_complete(); // The bound listener settles the payment.
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
-			$this->get_history_types( $contract_id ),
+			[ History::TYPE_CREATED, 'past-due', History::TYPE_RENEWAL_PAID ],
+			$this->renewal_history( $contract_id ),
 			'A re-delivered settlement records nothing more.'
 		);
-		$this->assertSame( Hold::REASON_AWAITING_PAYMENT, $this->get_history( $contract_id, History::TYPE_HELD )[0]->get_payload()['reason'] );
-		$this->assertSame( $this->head( $contract_id )->get_id(), $this->get_history( $contract_id, History::TYPE_REACTIVATED )[0]->get_cycle_id() );
+		$this->assertSame( Hold::REASON_AWAITING_PAYMENT, $this->get_history( $contract_id, 'past-due' )[0]->get_payload()['reason'] );
+		$this->assertSame( $this->head( $contract_id )->get_id(), $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID )[0]->get_cycle_id() );
 	}
 
 	public function test_an_engine_gateway_without_the_renewal_feature_gets_a_manual_renewal_order(): void {
@@ -868,7 +873,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( 'pending', wc_get_order( $order->get_id() )->get_status() );
 		$this->assertSame( 0, $charges, 'The gateway supports the engine but not renewal payments.' );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_renew_now_applies_to_active_lite_contracts(): void {
@@ -884,7 +889,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 	public function test_renew_now_applies_to_a_hold_with_an_unpaid_renewal(): void {
 		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id, [ 'status' => 'on-hold' ] );
+		$contract_id = $this->create_contract( $customer_id, [ 'status' => 'past-due' ] );
 		$this->create_renewal_order(
 			$contract_id,
 			$customer_id,

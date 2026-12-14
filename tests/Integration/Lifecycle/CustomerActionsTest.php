@@ -18,7 +18,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
@@ -55,6 +55,8 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 
 		$this->owner_id = $this->create_customer();
 		$this->other_id = $this->create_customer();
+		update_option( 'wcsl_pause_enabled', 'yes' );
+		update_option( 'wcsl_skip_enabled', 'no' );
 	}
 
 	public function tear_down(): void {
@@ -82,13 +84,11 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	 * @param string|null $next_payment_gmt Next payment; a customer or merchant hold clears it.
 	 */
 	private function seed_owned_contract( string $status = ContractStatus::ACTIVE, ?string $next_payment_gmt = '2099-02-01 00:00:00' ): int {
-		return $this->seed_contract(
-			[
-				'customer_id'      => $this->owner_id,
-				'status'           => $status,
-				'next_payment_gmt' => $next_payment_gmt,
-			]
-		);
+		// A real billed cycle and billing snapshot supply the paid boundary and cadence.
+		$this->support_engine_charges( 'cod' );
+		$id = $this->create_contract( $this->owner_id, [ 'date_paid' => '2099-01-01 00:00:00', 'payment_method' => 'cod' ] );
+		Contracts::update( $id, [ 'extension_slug' => Package::EXTENSION_SLUG, 'status' => $status, 'next_payment_gmt' => $next_payment_gmt ] );
+		return $id;
 	}
 
 	/**
@@ -140,64 +140,75 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		return $data;
 	}
 
-	public function test_the_owner_holds_and_gets_the_summary(): void {
+	public function test_the_owner_schedules_pause_and_gets_the_active_summary(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
 
-		$response = $this->post_action( $contract_id, 'hold', [] );
+		$response = $this->post_action( $contract_id, 'pause', [ 'cycles' => 1 ] );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame(
 			[
 				'id'     => $contract_id,
-				'status' => ContractStatus::ON_HOLD,
+				'status' => ContractStatus::ACTIVE,
 			],
 			$this->get_response_data( $response )
 		);
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_an_action_through_the_endpoint_writes_the_contract_and_its_meta(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
 
-		$response = $this->post_action( $contract_id, 'hold', [] );
+		$response = $this->post_action( $contract_id, 'pause', [ 'cycles' => 1 ] );
 
 		$this->assertSame( 200, $response->get_status() );
 		$stored = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $stored->get_status() );
-		$this->assertNull( $stored->get_next_payment_gmt() );
-		$this->assertSame( '2099-02-01 00:00:00', Contracts::get_meta( $contract_id, HoldAnchor::META_KEY, true ), 'The hold anchor is written.' );
+		$this->assertSame( ContractStatus::ACTIVE, $stored->get_status() );
+		$this->assertSame( '2099-02-01 00:00:00', $stored->get_next_payment_gmt() );
+		$this->assertSame( '2099-02-01 00:00:00', SubscriptionLifecycle::state( $contract_id )['pause_at'], 'The pause is scheduled for the paid boundary.' );
 		$this->assert_lock_released( $contract_id );
 	}
 
-	public function test_the_owner_reactivates(): void {
+	public function test_the_owner_resumes_and_pays_a_paused_subscription(): void {
 		wp_set_current_user( $this->owner_id );
-		$contract_id = $this->seed_owned_contract( ContractStatus::ON_HOLD, null );
-
-		$response = $this->post_action( $contract_id, 'reactivate', [] );
-
+		$contract_id = $this->seed_owned_contract( 'paused', null );
+		$response = $this->post_action( $contract_id, 'resume', [ 'confirmed' => true, 'checked' => true ] );
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_response_data( $response )['status'] );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 1, $this->charge_count() );
 	}
 
-	public function test_cancel_without_action_args_cancels_at_the_period_end(): void {
+	public function test_a_merchant_resuming_must_choose_a_date_or_an_immediate_charge(): void {
+		wp_set_current_user( $this->create_store_manager() );
+		$contract_id = $this->seed_owned_contract( 'paused', null );
+		$response = $this->post_action( $contract_id, 'resume', [ 'confirmed' => true ] );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( 'paused', $this->get_contract( $contract_id )->get_status() );
+
+		$scheduled = '2099-06-01 00:00:00';
+		$response = $this->post_action( $contract_id, 'resume', [ 'confirmed' => true, 'resume_gmt' => $scheduled ] );
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( $scheduled, SubscriptionLifecycle::state( $contract_id )['resume_at'] );
+	}
+
+	public function test_cancel_without_confirmation_performs_no_write(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
-
 		$response = $this->post_action( $contract_id, 'cancel' );
-
-		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_response_data( $response )['status'] );
-		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_cancel_at_period_end_winds_the_contract_down(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
 
-		$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => true ] );
+		$response = $this->post_action( $contract_id, 'cancel', [ 'confirmed' => true ] );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_response_data( $response )['status'] );
@@ -205,9 +216,9 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 
 	public function test_cancel_now_cancels_the_contract(): void {
 		wp_set_current_user( $this->owner_id );
-		$contract_id = $this->seed_owned_contract( ContractStatus::ON_HOLD, null );
+		$contract_id = $this->seed_owned_contract( 'past-due', null );
 
-		$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => false ] );
+		$response = $this->post_action( $contract_id, 'cancel', [ 'confirmed' => true, 'immediate' => true ] );
 
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_response_data( $response )['status'] );
@@ -217,7 +228,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	public function test_an_anonymous_request_is_unauthorized(): void {
 		$contract_id = $this->seed_owned_contract();
 
-		$response = $this->post_action( $contract_id, 'hold', [] );
+		$response = $this->post_action( $contract_id, 'pause', [ 'cycles' => 1 ] );
 
 		$this->assertSame( 401, $response->get_status() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
@@ -227,7 +238,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->other_id );
 		$contract_id = $this->seed_owned_contract();
 
-		$response = $this->post_action( $contract_id, 'hold', [] );
+		$response = $this->post_action( $contract_id, 'pause', [ 'cycles' => 1 ] );
 
 		$this->assertSame( 404, $response->get_status() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
@@ -239,17 +250,17 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->create_store_manager() );
 		$contract_id = $this->seed_owned_contract();
 
-		$response = $this->post_action( $contract_id, 'hold', [] );
+		$response = $this->post_action( $contract_id, 'suspend', [ 'confirmed' => true ] );
 
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'suspended', $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_a_draft_is_not_found_for_its_owner(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract( ContractStatus::DRAFT, null );
 
-		$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => false ] );
+		$response = $this->post_action( $contract_id, 'cancel', [ 'confirmed' => true, 'immediate' => true ] );
 
 		$this->assertSame( 404, $response->get_status() );
 		$this->assertSame( ContractStatus::DRAFT, $this->get_contract( $contract_id )->get_status() );
@@ -261,7 +272,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
 
-		$this->assertSame( [ 'hold', 'cancel' ], $this->discover_actions( $contract_id ) );
+		$this->assertSame( [ 'pause', 'cancel' ], $this->discover_actions( $contract_id ) );
 	}
 
 	/**
@@ -292,7 +303,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	public function provide_unavailable_actions(): array {
 		return [
 			'reactivate an active contract'  => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'reactivate' ],
-			'hold a cancelled contract'      => [ ContractStatus::CANCELLED, null, 'hold' ],
+			'pause a cancelled contract'      => [ ContractStatus::CANCELLED, null, 'pause' ],
 			'cancel an expired contract'     => [ ContractStatus::EXPIRED, null, 'cancel' ],
 			'cancel a winding-down contract' => [ ContractStatus::PENDING_CANCELLATION, null, 'cancel' ],
 		];
@@ -319,16 +330,16 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_discovery_by_status(): array {
 		return [
-			'active'           => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', [ 'hold', 'cancel' ] ],
-			'on hold'          => [ ContractStatus::ON_HOLD, null, [ 'reactivate', 'cancel' ] ],
-			'hold with a date' => [ ContractStatus::ON_HOLD, '2099-02-01 00:00:00', [ 'reactivate', 'cancel' ] ],
-			'cancelled'        => [ ContractStatus::CANCELLED, null, [] ],
+			'active'      => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', [ 'pause', 'skip', 'suspend', 'cancel' ] ],
+			'paused'      => [ 'paused', null, [ 'resume', 'cancel' ] ],
+			'suspended'   => [ 'suspended', null, [ 'resume', 'cancel' ] ],
+			'expired'     => [ ContractStatus::EXPIRED, null, [] ],
 		];
 	}
 
 	public function test_a_failed_renewal_is_not_offered_reactivate_and_a_reactivate_post_is_refused(): void {
 		wp_set_current_user( $this->owner_id );
-		$contract_id = $this->seed_owned_contract( ContractStatus::ON_HOLD, null );
+		$contract_id = $this->seed_owned_contract( 'past-due', null );
 		$this->create_renewal_order(
 			$contract_id,
 			$this->owner_id,
@@ -343,7 +354,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$response = $this->post_action( $contract_id, 'reactivate', [] );
 
 		$this->assertSame( 409, $response->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_discovery_describes_the_cancel_args(): void {
@@ -356,8 +367,8 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$actions = array_column( $this->get_response_data( $response )['actions'], null, 'action' );
 		$this->assertSame( Package::EXTENSION_SLUG, $actions['cancel']['extension_slug'] );
 		$args = (array) $actions['cancel']['args'];
-		$this->assertSame( 'boolean', $args['at_period_end']['type'] );
-		$this->assertTrue( $args['at_period_end']['default'] );
+		$this->assertSame( 'boolean', $args['confirmed']['type'] );
+		$this->assertSame( 'boolean', $args['immediate']['type'] );
 	}
 
 	public function test_a_storage_failure_is_a_server_error(): void {
@@ -370,7 +381,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		add_filter( 'query', $break );
 
 		try {
-			$response = $this->post_action( $contract_id, 'hold', [] );
+			$response = $this->post_action( $contract_id, 'pause', [ 'cycles' => 1 ] );
 		} finally {
 			remove_filter( 'query', $break );
 		}
@@ -444,10 +455,10 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_locked_actions(): array {
 		return [
-			'hold'                 => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'hold', [] ],
-			'reactivate'           => [ ContractStatus::ON_HOLD, null, 'reactivate', [] ],
-			'cancel now'           => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'cancel', [ 'at_period_end' => false ] ],
-			'cancel at period end' => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'cancel', [ 'at_period_end' => true ] ],
+			'pause'           => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'pause', [ 'cycles' => 1 ] ],
+			'resume'          => [ 'paused', null, 'resume', [ 'confirmed' => true, 'checked' => true ] ],
+			'cancel now'      => [ 'past-due', null, 'cancel', [ 'confirmed' => true ] ],
+			'cancel at end'   => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'cancel', [ 'confirmed' => true ] ],
 		];
 	}
 }

@@ -163,7 +163,8 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	 * (b) A customer hold arriving while a renewal holds the lock is refused with the retry
 	 * conflict, and the renewal completes.
 	 */
-	public function test_a_customer_hold_during_a_renewal_is_refused_and_the_renewal_completes(): void {
+	public function test_a_customer_pause_during_a_renewal_is_refused_and_the_renewal_completes(): void {
+		update_option( 'wcsl_pause_enabled', 'yes' );
 		$this->support_engine_charges( 'cod' );
 		$customer_id = $this->create_customer();
 		$contract_id = $this->make_due_contract( $customer_id );
@@ -175,7 +176,7 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 					wp_set_current_user( $customer_id );
 					$response = $this->as_another_request(
 						function () use ( $contract_id ): WP_REST_Response {
-							return $this->post_action( $contract_id, 'hold' );
+							return $this->post_action( $contract_id, 'pause' );
 						}
 					);
 					wp_set_current_user( 0 );
@@ -343,7 +344,7 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
 		$order = $this->renewal_orders()[0];
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
 
 		$lock = $this->hold_lock( $contract_id, 'cancel' );
 		$order->payment_complete();
@@ -415,25 +416,25 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	 * gateway marked the order paid is settled by the settlement scheduled before the charge.
 	 */
 	public function test_a_charge_cut_short_on_a_held_contract_is_settled_by_its_scheduled_settlement(): void {
+		$before = time();
 		$this->support_engine_charges( 'cod', 'none' );
 		$contract_id = $this->make_due_contract( $this->create_customer() );
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
 		$order = $this->renewal_orders()[0];
 
 		$this->support_engine_charges( 'cod', 'paid' );
-		$before = time();
 		$this->die_during_renew_now( $contract_id );
 
 		$this->assertTrue( wc_get_order( $order->get_id() )->is_paid(), 'Charged but not recorded.' );
 		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt(), 'No due moment: the due scan never repairs it.' );
 		$scheduled = $this->pending_settlements( $order->get_id() );
 		$this->assertCount( 1, $scheduled );
 		$delay = ContractLock::TTL_SECONDS + ScheduledActions::LOCK_RETRY_DELAY_SECONDS;
-		$this->assertGreaterThanOrEqual( $before + $delay, $scheduled[0], 'Scheduled the retry delay past the lock expiry.' );
+		$this->assertGreaterThanOrEqual( $before + $delay, $scheduled[0], 'The initial charge schedules one backstop after its lock expires. A second charge can reuse it.' );
 		$this->assertLessThanOrEqual( time() + $delay, $scheduled[0] );
 		$charges = $this->charge_count();
 

@@ -91,10 +91,10 @@ final class BootstrapTest extends LiteIntegrationTestCase {
 		$this->assertIsArray( $handler, 'Lite registers a due handler with the engine.' );
 		$this->assertInstanceOf( ContractDueHandler::class, $handler[0] );
 		$this->assertSame( 'handle', $handler[1] );
-		$this->assertTrue(
-			$this->hook_has_callback_on( 'woocommerce_order_status_changed', Settlement::class ),
-			'Renewal orders settle on every status change.'
-		);
+		foreach ( [ 'processing', 'completed', 'failed', 'on-hold' ] as $status ) {
+			$this->assertTrue( $this->hook_has_callback_on( 'woocommerce_order_status_' . $status, Settlement::class ), 'Renewal status settles before the order email.' );
+		}
+		$this->assertTrue( has_action( 'woocommerce_order_status_changed' ), 'A general status-change listener handles other order statuses.' );
 		$this->assertTrue(
 			$this->hook_has_callback_on( 'woocommerce_trash_order', Settlement::class ),
 			'Renewal orders settle when trashed.'

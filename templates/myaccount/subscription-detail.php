@@ -35,6 +35,12 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 	}
 	?>
 
+	<p><a href="<?php echo esc_url( wc_get_account_endpoint_url( \Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints::LIST_ENDPOINT ) ); ?>"><?php esc_html_e( 'Back to subscriptions', 'woocommerce-subscriptions-lite' ); ?></a></p>
+	<h2><?php
+		/* translators: %d is the subscription number. */
+		echo esc_html( sprintf( __( 'Subscription #%d', 'woocommerce-subscriptions-lite' ), $detail['id'] ) );
+	?></h2>
+
 	<dl class="subscription-detail-block">
 		<dt><?php esc_html_e( 'Status', 'woocommerce-subscriptions-lite' ); ?></dt>
 		<dd>
@@ -69,42 +75,10 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 
 	</dl>
 
-	<?php if ( $has_actions ) : ?>
-		<h3 class="subscription-detail-actions-heading"><?php esc_html_e( 'Actions', 'woocommerce-subscriptions-lite' ); ?></h3>
-
-		<div class="subscription-detail-actions">
-			<?php if ( $detail['cancel_visible'] ) : ?>
-				<button
-					type="button"
-					class="woocommerce-button button cancel-subscription<?php echo esc_attr( $wp_button_class ); ?>"
-					data-wp-on--click="actions.openCancelModal"
-				>
-					<?php esc_html_e( 'Cancel subscription', 'woocommerce-subscriptions-lite' ); ?>
-				</button>
-			<?php endif; ?>
-
-			<?php if ( $detail['hold_visible'] ) : ?>
-				<button
-					type="button"
-					class="woocommerce-button button hold-subscription<?php echo esc_attr( $wp_button_class ); ?>"
-					data-wp-on--click="actions.submitHold"
-					data-wp-bind--disabled="state.submitting"
-				>
-					<?php esc_html_e( 'Pause subscription', 'woocommerce-subscriptions-lite' ); ?>
-				</button>
-			<?php endif; ?>
-
-			<?php if ( $detail['reactivate_visible'] ) : ?>
-				<button
-					type="button"
-					class="woocommerce-button button reactivate-subscription<?php echo esc_attr( $wp_button_class ); ?>"
-					data-wp-on--click="actions.submitReactivate"
-					data-wp-bind--disabled="state.submitting"
-				>
-					<?php esc_html_e( 'Reactivate subscription', 'woocommerce-subscriptions-lite' ); ?>
-				</button>
-			<?php endif; ?>
-
+	<?php
+	$subscription = \Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts::get_for_customer( $detail['id'], get_current_user_id() );
+	if ( $subscription ) { \Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionControls::render( $subscription, false ); }
+	?>
 			<?php if ( $detail['needs_payment_notice'] ) : ?>
 				<?php if ( $detail['payment_in_flight'] ) : ?>
 					<div class="woocommerce-message woocommerce-info subscription-needs-payment-notice subscription-needs-payment-notice--awaiting-confirmation">
@@ -121,45 +95,9 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 					</div>
 				<?php endif; ?>
 			<?php endif; ?>
-
-			<?php
-			// Inline error region for the in-page lifecycle actions (Pause /
-			// Reactivate). A failed submit re-enables its button and writes the
-			// message here. Bound to its own state field (`state.actionError`) so
-			// it never cross-renders with the cancel modal's error region. The
-			// seeded copy already carries the "try again" affordance, and the
-			// re-enabled button is the retry. role="alert" announces the message
-			// to assistive tech the moment it appears.
-			?>
-			<div
-				class="subscription-detail-actions__error"
-				role="alert"
-				aria-live="polite"
-				data-wp-bind--hidden="!state.actionError"
-				data-wp-text="state.actionError"
-			></div>
-		</div>
-
-		<?php
-		// The cancel confirmation modal. Rendered for cancelable contracts so
-		// the cancel button has a dialog to open.
-		if ( $detail['cancel_visible'] ) {
-			wc_get_template(
-				'myaccount/cancel-modal.php',
-				[
-					'detail' => $detail,
-					'store'  => $store,
-				],
-				'',
-				\Automattic\WooCommerce\SubscriptionsLite\Package::get_path() . '/templates/'
-			);
-		}
-		?>
-	<?php endif; ?>
-
 	<?php if ( ! empty( $detail['items'] ) ) : ?>
 		<h3 class="subscription-detail-totals-heading"><?php esc_html_e( 'Subscription totals', 'woocommerce-subscriptions-lite' ); ?></h3>
-		<table class="shop_table shop_table_responsive subscription-totals">
+		<table class="woocommerce-table woocommerce-table--order-details shop_table order_details subscription-totals">
 			<thead>
 				<tr>
 					<th class="subscription-item-name"><?php esc_html_e( 'Product', 'woocommerce-subscriptions-lite' ); ?></th>
@@ -170,7 +108,7 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 				<?php foreach ( $detail['items'] as $item ) : ?>
 					<tr class="subscription-item">
 						<td class="subscription-item-name" data-title="<?php esc_attr_e( 'Product', 'woocommerce-subscriptions-lite' ); ?>">
-							<?php echo esc_html( (string) $item['name'] ); ?>
+							<?php if ( ! empty( $item['url'] ) ) : ?><a href="<?php echo esc_url( $item['url'] ); ?>"><?php echo esc_html( $item['name'] ); ?></a><?php else : echo esc_html( $item['name'] ); endif; ?>
 							<strong class="product-quantity">&times;&nbsp;<?php echo esc_html( (string) $item['quantity'] ); ?></strong>
 						</td>
 						<td class="subscription-item-subtotal" data-title="<?php esc_attr_e( 'Total', 'woocommerce-subscriptions-lite' ); ?>">

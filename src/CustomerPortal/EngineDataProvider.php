@@ -37,6 +37,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\RelatedOrders;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 
@@ -63,9 +64,11 @@ final class EngineDataProvider {
 	public function get_contracts_for_customer( int $customer_id, int $limit = 20, int $offset = 0 ): array {
 		$contracts = Contracts::list_for_customer( $customer_id, $limit, $offset, CustomerVisibility::get_list_args() );
 
+		$ids = array_map( static function( $row ) { return $row->get_id(); }, $contracts );
+		$states = Contracts::get_meta_for_contracts( $ids, SubscriptionLifecycle::META );
 		$rows = [];
 		foreach ( $contracts as $contract ) {
-			$rows[] = $this->contract_to_row( $contract );
+			$rows[] = $this->contract_to_row( $contract, $states[ $contract->get_id() ] ?? [] );
 		}
 		return $rows;
 	}
@@ -133,16 +136,17 @@ final class EngineDataProvider {
 	 * @param ContractView $contract The contract.
 	 * @return array<string, mixed>
 	 */
-	private function contract_to_row( ContractView $contract ): array {
+	private function contract_to_row( ContractView $contract, ?array $state = null ): array {
 		$cadence = $this->billing_cadence( $contract );
 
 		return [
 			'id'               => (int) $contract->get_id(),
-			'status'           => $contract->get_status(),
+			'status'           => \Automattic\WooCommerce\SubscriptionsLite\Admin\SubscriptionList::status( $contract, $state ),
 			'billing_total'    => $contract->get_billing_total(),
 			'currency'         => $contract->get_currency(),
 			'billing_period'   => $cadence['period'],
 			'billing_interval' => $cadence['interval'],
+			'max_cycles'       => $cadence['max_cycles'],
 			'next_payment_gmt' => $contract->get_next_payment_gmt(),
 			'payment_method'   => $this->payment_method( $contract ),
 		];
@@ -204,6 +208,7 @@ final class EngineDataProvider {
 		$items = [];
 		foreach ( $contract->get_items() ?? [] as $item ) {
 			$items[] = [
+				'url'      => get_post_status( $item['product_id'] ) === 'publish' ? get_permalink( $item['product_id'] ) : '',
 				'name'     => (string) ( $item['item_name'] ?? '' ),
 				'quantity' => (float) ( $item['quantity'] ?? 1 ),
 				'subtotal' => (string) ( $item['subtotal'] ?? '0' ),
@@ -264,19 +269,28 @@ final class EngineDataProvider {
 	/**
 	 * The contract's payment-method presentation fields (`title`, `expires`).
 	 *
-	 * `title` is the contract's stored payment method title. Card expiry is not modelled on
-	 * the contract row, so `expires` is left blank - a documented seam a payment-method
-	 * detail read can fill when that surface lands. Matches the engine read model.
+	 * A saved card supplies its current display name and an expired-card warning.
+	 * Other payment methods use the contract's stored title.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @return array{title: string, expires: string}
 	 */
 	private function payment_method( ContractView $contract ): array {
 		$title = $contract->get_payment_method_title();
-
+		$token = $contract->get_payment_token_id() ? \WC_Payment_Tokens::get( $contract->get_payment_token_id() ) : null;
+		$expires = '';
+		if ( $token instanceof \WC_Payment_Token_CC && $token->get_user_id() === $contract->get_customer_id() ) {
+			$title = $token->get_display_name();
+			$expiry = $token->get_expiry_month() . '/' . $token->get_expiry_year();
+			$expired = $token->get_expiry_year() . $token->get_expiry_month() < wp_date( 'Ym' );
+			if ( $expired ) {
+				/* translators: %s is the payment card expiration month and year. */
+				$expires = sprintf( __( 'Expired %s. Update your payment method.', 'woocommerce-subscriptions-lite' ), $expiry );
+			}
+		}
 		return [
 			'title'   => null === $title ? '' : $title,
-			'expires' => '',
+			'expires' => $expires,
 		];
 	}
 
@@ -295,12 +309,14 @@ final class EngineDataProvider {
 			return [
 				'period'   => $terms->get_period(),
 				'interval' => $terms->get_interval(),
+				'max_cycles' => $terms->get_max_cycles(),
 			];
 		}
 
 		return [
 			'period'   => '',
 			'interval' => 0,
+			'max_cycles' => null,
 		];
 	}
 

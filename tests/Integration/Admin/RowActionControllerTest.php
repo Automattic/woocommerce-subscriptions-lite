@@ -132,7 +132,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->support_engine_charges( 'cod', 'failed' );
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
 		( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 		$this->support_engine_charges( 'cod', 'paid' );
 
 		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
@@ -159,7 +159,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
 
 		$this->assertSame( RowActionResult::INFO, $result->type() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_renew_now_is_forbidden_without_the_capability(): void {
@@ -197,14 +197,14 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( sprintf( 'Admin subscription renew failed for #%d: gateway lookup failed', $contract_id ), $logs[0], 'The full exception detail is logged.' );
 	}
 
-	public function test_a_draft_offers_cancel_and_the_real_cancel_resolves_it(): void {
+	public function test_an_internal_draft_has_no_merchant_actions_and_the_legacy_handler_can_resolve_it(): void {
 		$draft = $this->create_released_contract( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
 		$id    = $draft->get_id();
 
 		ob_start();
 		Actions::output( $draft );
 		$html = (string) ob_get_clean();
-		$this->assertStringContainsString( PageController::ACTION_CANCEL, $html, 'The detail screen offers Cancel for a draft.' );
+		$this->assertStringNotContainsString( 'manage=cancel', $html, 'Internal drafts have no merchant actions.' );
 		$this->assertStringNotContainsString( PageController::ACTION_RENEW_NOW, $html, 'Renew now stays hidden for a draft.' );
 
 		$result = ( new RowActionController() )->handle_cancel( [ 'contract_id' => $id ] );

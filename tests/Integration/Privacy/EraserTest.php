@@ -32,7 +32,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 	private const EMAIL = 'grace@example.com';
 
-	private const WARNING = 'This erasure may remove the customer\'s saved payment methods, so the subscription\'s automatic renewals may fail.';
+	private const WARNING = 'Cancel this subscription before erasing its personal data. This erasure may remove the customer\'s saved payment methods, so the subscription\'s automatic renewals may fail.';
 
 	private const LOCKED = 'Another change to subscription #%d is in progress (renewal). Its personal data was not removed. Run the erasure again in a few minutes.';
 
@@ -249,7 +249,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 	 *
 	 * @param string $status Running status.
 	 */
-	public function test_a_running_subscription_is_cancelled_then_anonymised( string $status ): void {
+	public function test_a_running_subscription_is_retained_without_cancellation( string $status ): void {
 		$this->set_erasure( true );
 		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => $status ] );
 		$cancelled   = [];
@@ -262,19 +262,15 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 		$response = $this->erase();
 
-		$this->assertSame( [ sprintf( 'Cancelled subscription #%d and removed its personal data.', $contract_id ) ], $response['messages'] );
-		$this->assertTrue( $response['items_removed'] );
-		$this->assertTrue( $response['done'] );
-		$this->assertSame( [ $contract_id ], $cancelled, 'The cancellation action fired once.' );
-		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::CANCELLED, $contract->get_status() );
-		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertNull( HoldAnchor::read( $contract_id ) );
-		$this->assert_erased( $contract_id );
-		$this->assertSame( [ History::TYPE_PERSONAL_DATA_REMOVED ], $this->get_history_types( $contract_id ), 'The cancellation entry goes with the rest of the history.' );
+		$this->assertSame( [ sprintf( 'Personal data within subscription #%d has been retained. %s', $contract_id, self::WARNING ) ], $response['messages'] );
+		$this->assertFalse( $response['items_removed'] );
+		$this->assertTrue( $response['items_retained'] );
+		$this->assertSame( [], $cancelled );
+		$this->assertSame( $status, $this->get_contract( $contract_id )->get_status() );
+		$this->assert_intact( $contract_id );
 	}
 
-	public function test_erasing_a_running_subscription_cancels_its_unpaid_renewal_order(): void {
+	public function test_erasing_a_running_subscription_preserves_its_unpaid_renewal_order(): void {
 		$this->set_erasure( true );
 		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
 		$order       = $this->create_renewal_order(
@@ -288,8 +284,8 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 		$this->erase();
 
-		$this->assertSame( 'cancelled', wc_get_order( $order->get_id() )->get_status() );
-		$this->assert_erased( $contract_id );
+		$this->assertSame( 'failed', wc_get_order( $order->get_id() )->get_status() );
+		$this->assert_intact( $contract_id );
 	}
 
 	public function test_an_ended_subscriptions_history_is_replaced_by_one_entry_crediting_the_store_manager(): void {
@@ -297,6 +293,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		History::add( $this->get_contract( $contract_id ), History::TYPE_NOTE, [ 'payload' => [ 'text' => 'Called Ada.' ] ] );
 		$other = $this->create_contract( $this->create_customer() );
+		$other_history = $this->get_history_types( $other );
 		$count = count( $this->get_history( $contract_id ) );
 		$this->capture_log();
 
@@ -315,7 +312,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 			],
 			$entries[0]->get_payload()
 		);
-		$this->assertSame( [ History::TYPE_CREATED ], $this->get_history_types( $other ), 'Other contracts keep their history.' );
+		$this->assertSame( $other_history, $this->get_history_types( $other ), 'Other contracts keep their history.' );
 		$this->assertTrue( $this->has_logged( sprintf( 'Privacy erasure: deleted %d history entries of contract %d.', $count, $contract_id ) ) );
 		$this->assertSame( [ Package::EXTENSION_SLUG ], array_unique( $this->logged_sources_of( 'Privacy erasure' ) ) );
 		$this->assertFalse( $this->has_logged( 'ada@example.com' ) );
@@ -324,7 +321,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 	public function test_an_erasure_through_admin_ajax_records_the_removal_by_the_merchant(): void {
 		$this->set_erasure( true );
-		$contract_id = $this->create_contract( $this->customer_id );
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		set_current_screen( 'tools_page_remove_personal_data' );
 		add_filter( 'wp_doing_ajax', '__return_true' );
 
@@ -492,7 +489,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $this->has_logged( sprintf( 'History: the personal-data-removed entry of contract %d could not be recorded', $contract_id ) ) );
 	}
 
-	public function test_a_draft_is_cancelled_then_anonymised(): void {
+	public function test_a_draft_is_retained(): void {
 		$this->set_erasure( true );
 		$contract_id = $this->seed_contract(
 			[
@@ -503,10 +500,10 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 		$response = $this->erase();
 
-		$this->assertSame( [ sprintf( 'Cancelled subscription #%d and removed its personal data.', $contract_id ) ], $response['messages'] );
+		$this->assertSame( [ sprintf( 'Personal data within subscription #%d has been retained.', $contract_id ) ], $response['messages'] );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::CANCELLED, $contract->get_status() );
-		$this->assertNull( $contract->get_customer_id() );
+		$this->assertSame( ContractStatus::DRAFT, $contract->get_status() );
+		$this->assertSame( $this->customer_id, $contract->get_customer_id() );
 	}
 
 	public function test_a_status_neither_running_nor_ended_is_retained_and_reported_on_page_one_only(): void {
@@ -585,7 +582,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 	public function test_a_second_full_run_finds_nothing_to_erase(): void {
 		$this->set_erasure( true );
-		$this->create_contract( $this->customer_id );
+		$this->seed_contract( [ 'customer_id' => $this->customer_id, 'status' => 'expired' ] );
 		$this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		$this->erase_all();
 
@@ -649,11 +646,11 @@ final class EraserTest extends LiteIntegrationTestCase {
 
 	public function test_a_guest_subscription_is_found_by_its_address_email_and_erased(): void {
 		$this->set_erasure( true );
-		$guest = $this->seed_contract_with_request_email( null );
+		$guest = $this->seed_contract_with_request_email( null, [ 'status' => 'cancelled' ] );
 
 		$responses = $this->erase_all();
 
-		$this->assertSame( [ sprintf( 'Cancelled subscription #%d and removed its personal data.', $guest ) ], $responses[0]['messages'] );
+		$this->assertSame( [ sprintf( 'Removed personal data from subscription #%d.', $guest ) ], $responses[0]['messages'] );
 		$contract = $this->get_contract( $guest );
 		$this->assertSame( ContractStatus::CANCELLED, $contract->get_status() );
 		$this->assertSame( 'deleted@site.invalid', ( (array) $contract->get_addresses() )['billing']['email'] );
@@ -812,28 +809,19 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$this->assert_erased( $contract_id );
 	}
 
-	public function test_a_lock_lost_mid_erasure_is_reported_as_held(): void {
+	public function test_erasing_a_locked_running_subscription_leaves_its_status_and_data_intact(): void {
 		$this->set_erasure( true );
-		$contract_id = $this->create_contract( $this->customer_id );
-		$this->capture_log();
-		add_action(
-			'woocommerce_subscriptions_lite_contract_cancelled',
-			function () use ( $contract_id ): void {
-				$this->expire_held_locks();
-				$this->hold_lock( $contract_id, 'renewal' );
-			}
-		);
-
-		$response = $this->erase();
-
-		$this->assertSame(
-			[ sprintf( self::LOCKED, $contract_id ) ],
-			$response['messages']
-		);
-		$this->assertTrue( $response['done'] );
-		$this->assertSame( $this->customer_id, $this->get_contract( $contract_id )->get_customer_id() );
-		$this->assertTrue( $this->has_logged( sprintf( 'Privacy erasure: personal data was not removed from contract %d at the history step (held by renewal).', $contract_id ) ) );
-		$this->assertTrue( $this->has_logged( sprintf( 'HeldLocks: a write to contract %d was refused mid-flow; another operation (renewal) holds its lock.', $contract_id ) ) );
+		$id = $this->create_contract( $this->customer_id );
+		$lock = $this->hold_lock( $id, 'renewal' );
+		try {
+			$response = $this->erase();
+			$this->assertTrue( $response['items_retained'] );
+			$this->assertFalse( $response['items_removed'] );
+			$this->assertSame( 'active', $this->get_contract( $id )->get_status() );
+			$this->assert_intact( $id );
+		} finally {
+			$lock->release();
+		}
 	}
 
 	public function test_a_failed_address_write_leaves_the_contract_linked_and_a_rerun_completes_it(): void {
@@ -892,9 +880,9 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$this->assert_erased( $contract_id );
 	}
 
-	public function test_a_failure_after_the_cancel_leaves_it_cancelled_and_linked_and_a_rerun_completes_it(): void {
+	public function test_a_failed_erasure_of_a_merchant_cancelled_contract_keeps_it_linked_for_retry(): void {
 		$this->set_erasure( true );
-		$contract_id = $this->create_contract( $this->customer_id );
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		$this->fail_next_query( '/INSERT INTO \S*wc_subscription_contract_addresses/' );
 
 		$response = $this->erase();
@@ -927,16 +915,17 @@ final class EraserTest extends LiteIntegrationTestCase {
 	 */
 	public function test_an_exception_is_reported_logged_without_personal_data_and_ends_the_request( Throwable $exception ): void {
 		$this->set_erasure( true );
-		$failing = $this->create_contract( $this->customer_id );
+		$failing = $this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		$later   = $this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		$this->capture_log();
-		add_action(
-			'woocommerce_subscriptions_lite_contract_cancelled',
-			static function () use ( $exception ): void {
+		$once = static function ( $query ) use ( &$once, $exception ) {
+			if ( preg_match( '/INSERT INTO \S*wc_subscription_contract_addresses/i', $query ) ) {
+				remove_filter( 'query', $once );
 				throw $exception;
 			}
-		);
-
+			return $query;
+		};
+		add_filter( 'query', $once );
 		$response = $this->erase();
 
 		$this->assertTrue( $response['done'], 'A failure ends the request.' );
@@ -949,7 +938,7 @@ final class EraserTest extends LiteIntegrationTestCase {
 			$response['messages'],
 			'The rest of the batch is still erased.'
 		);
-		$this->assertTrue( $this->has_logged( sprintf( 'Privacy erasure: personal data was not removed from contract %d at the cancel step (%s, code %s).', $failing, get_class( $exception ), (string) $exception->getCode() ) ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'Privacy erasure: personal data was not removed from contract %d at the anonymise step (%s, code %s).', $failing, get_class( $exception ), (string) $exception->getCode() ) ) );
 		$this->assertSame( [ Package::EXTENSION_SLUG ], array_unique( $this->logged_sources_of( 'Privacy erasure' ) ) );
 		$this->assertFalse( $this->has_logged( 'ada@example.com' ) );
 		$this->assertFalse( $this->has_logged( self::EMAIL ) );

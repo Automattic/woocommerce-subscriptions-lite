@@ -32,6 +32,10 @@ final class SettingsPage {
 	 */
 	const TAB_SLUG = 'subscriptions';
 
+	public static function tab_slug(): string {
+		return \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? 'subscriptions-lite' : self::TAB_SLUG;
+	}
+
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-admin-react';
 
 	/**
@@ -46,7 +50,7 @@ final class SettingsPage {
 		$instance = new self();
 
 		add_filter( 'woocommerce_settings_tabs_array', [ $instance, 'add_settings_tab' ], 50 );
-		add_action( 'woocommerce_settings_' . self::TAB_SLUG, [ $instance, 'render' ] );
+		add_action( 'woocommerce_settings_' . self::tab_slug(), [ $instance, 'render' ] );
 		add_action( 'admin_enqueue_scripts', [ $instance, 'enqueue_assets' ] );
 	}
 
@@ -57,7 +61,7 @@ final class SettingsPage {
 	 * @return array<string,string> Tabs including the Subscriptions tab.
 	 */
 	public function add_settings_tab( array $tabs ): array {
-		$tabs[ self::TAB_SLUG ] = __( 'Subscriptions', 'woocommerce-subscriptions-lite' );
+		$tabs[ self::tab_slug() ] = \Automattic\WooCommerce\SubscriptionsLite\Launch::pro_active() ? __( 'Subscriptions Lite', 'woocommerce-subscriptions-lite' ) : __( 'Subscriptions', 'woocommerce-subscriptions-lite' );
 
 		return $tabs;
 	}
@@ -74,7 +78,7 @@ final class SettingsPage {
 
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Reading the tab only to gate asset loading; no state is changed.
 		$tab = isset( $_GET['tab'] ) ? sanitize_key( wp_unslash( $_GET['tab'] ) ) : '';
-		if ( self::TAB_SLUG !== $tab ) {
+		if ( self::tab_slug() !== $tab ) {
 			return;
 		}
 
@@ -114,6 +118,7 @@ final class SettingsPage {
 				'extensionSlug' => 'woocommerce-subscriptions-lite',
 				'defaultStatus' => PlanStatus::ACTIVE,
 				'definitions'   => $this->get_plan_data_definitions(),
+				'preferences'   => Preferences::editor_data(),
 			]
 		);
 
@@ -150,32 +155,11 @@ final class SettingsPage {
 			wp_die( esc_html__( 'You do not have permission to manage subscription plans.', 'woocommerce-subscriptions-lite' ) );
 		}
 
-		// The plans manager is REST-driven, so there are no form settings to
-		// persist. Suppress WooCommerce's default "Save changes" button.
+		// React presents contextual save controls for preferences. Plans save through REST.
 		// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedVariableFound -- WooCommerce-owned global read by the settings template.
 		$GLOBALS['hide_save_button'] = true;
 
-		?>
-		<div class="wc-subscriptions-lite-settings-tab">
-			<table class="form-table">
-				<tbody>
-					<tr valign="top">
-						<th scope="row" class="titledesc">
-							<h2 class="wc-subscriptions-lite-plans-list-label">
-								<?php esc_html_e( 'Storewide subscription plans', 'woocommerce-subscriptions-lite' ); ?>
-							</h2>
-							<p class="wc-subscriptions-lite-plans-list-description">
-								<?php esc_html_e( 'Create a set of subscription plans that can be easily added to simple and variable products.', 'woocommerce-subscriptions-lite' ); ?>
-							</p>
-						</th>
-						<td class="item-description">
-							<div id="wc-subscriptions-lite-plan-manager" class="wc-subscriptions-lite-plan-manager"></div>
-						</td>
-					</tr>
-				</tbody>
-			</table>
-		</div>
-		<?php
+		echo '<div id="wc-subscriptions-lite-settings" class="wc-subscriptions-lite-settings-tab"></div>';
 	}
 
 	/**

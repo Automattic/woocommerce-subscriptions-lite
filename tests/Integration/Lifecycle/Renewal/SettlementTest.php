@@ -399,7 +399,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 		$this->assertNull( HoldAnchor::read( $contract_id ), 'The anchor would sit on the end of an unpaid period.' );
 	}
 
@@ -410,7 +410,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 		$this->assertNull( HoldAnchor::read( $contract_id ), 'The hold is for the failed payment, not a customer hold.' );
 	}
 
@@ -425,7 +425,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( CycleStatus::FAILED, $cycle->get_status() );
 		$this->assertSame( Settlement::REASON_PAYMENT_FAILED, $cycle->get_reason() );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 		$this->assertSame( '2026-02-16 12:00:00', $contract->get_last_attempt_gmt() );
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_failed' => 1 ], $this->fired );
@@ -438,7 +438,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		( new Settlement() )->settle( $order );
 
 		$this->assertSame( CycleStatus::PROCESSING, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'payment-pending', $this->get_contract( $contract_id )->get_status() );
 		$this->assertNull( $this->get_contract( $contract_id )->get_next_payment_gmt() );
 		$this->assertSame( [], $this->fired );
 	}
@@ -728,7 +728,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::FAILED, $cycle->get_status() );
 		$this->assertSame( Settlement::REASON_ORDER_CANCELLED, $cycle->get_reason() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 		$this->assertSame( '', Contracts::get_meta( $contract_id, HoldAnchor::META_KEY, true ), 'The system hold carries no anchor.' );
 		$this->assert_lock_released( $contract_id );
@@ -1146,7 +1146,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		( new Settlement() )->retry( $order->get_id(), false );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_failed' => 1 ], $this->fired );
 	}
 

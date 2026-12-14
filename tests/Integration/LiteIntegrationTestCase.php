@@ -400,6 +400,19 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$order->set_currency( 'USD' );
 		$order->set_payment_method( (string) ( $args['payment_method'] ?? 'dummy' ) );
 		$order->set_payment_method_title( (string) ( $args['payment_method_title'] ?? 'Dummy Payments' ) );
+		// A simulated off-session processor still needs an instrument owned by the buyer.
+		if ( ! empty( $args['with_saved_method'] ) || ! empty( $this->engine_charge_gateways[ $order->get_payment_method() ] ) ) {
+			$token = new \WC_Payment_Token_CC();
+			$token->set_gateway_id( $order->get_payment_method() );
+			$token->set_user_id( $customer_id );
+			$token->set_token( 'fixture_' . wp_generate_uuid4() );
+			$token->set_card_type( 'visa' );
+			$token->set_last4( '4242' );
+			$token->set_expiry_month( '12' );
+			$token->set_expiry_year( '2099' );
+			$token->save();
+			$order->add_payment_token( $token );
+		}
 		$order->calculate_totals();
 		$order->set_date_paid( (string) ( $args['date_paid'] ?? '2026-01-15 00:00:00' ) );
 		$order->save();
@@ -432,6 +445,9 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$contract_id = $contract->get_id();
 
 		switch ( (string) ( $args['status'] ?? 'active' ) ) {
+			case 'past-due':
+				Contracts::update( $contract_id, [ 'extension_slug' => Package::EXTENSION_SLUG, 'status' => 'past-due', 'next_payment_gmt' => null ] );
+				break;
 			case 'on-hold':
 				( new Hold() )->hold( $contract_id );
 				break;
@@ -700,12 +716,13 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 *
 	 * @param string $payment_method Gateway id.
 	 */
-	protected function place_store_api_order( string $payment_method ): WP_REST_Response {
+	protected function place_store_api_order( string $payment_method, string $proof = '' ): WP_REST_Response {
 		$address = self::BILLING_ADDRESS + [
 			'company'   => '',
 			'address_2' => '',
 			'state'     => '',
 		];
+
 
 		return $this->dispatch_store_api(
 			'POST',
@@ -713,6 +730,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 			[
 				'billing_address'  => (object) $address,
 				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
+				'extensions'       => $proof ? [ 'woocommerce-subscriptions-lite' => [ 'proof' => $proof, 'checked' => true ] ] : [],
 				'payment_method'   => $payment_method,
 			]
 		);

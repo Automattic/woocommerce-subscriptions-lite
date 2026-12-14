@@ -20,8 +20,8 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstall
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\CustomerActionRules;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
@@ -317,7 +317,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
 
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 		$orders = $this->renewal_orders();
@@ -384,7 +384,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		$now         = $this->now();
 		$resume      = $this->interrupt_schedule_writes();
 
-		$this->assertSame( 1, $this->run_due_dispatch( $now ) );
+		$this->assertSame( 0, $this->run_due_dispatch( $now ) );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'The contract write was lost.' );
 		$resume();
@@ -393,52 +393,35 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 1, $this->charge_count() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 	}
 
-	public function test_a_customer_hold_survives_a_late_async_payment(): void {
+	public function test_customer_pause_is_unavailable_during_async_settlement(): void {
+		update_option( 'wcsl_pause_enabled', 'yes' );
 		$this->support_engine_charges( 'cod', 'on-hold' );
-		$contract_id = $this->make_contract_paid( self::PAID_A_PERIOD_AGO );
+		$id = $this->make_contract_paid( self::PAID_A_PERIOD_AGO );
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
-		$cycle_end = $this->head( $contract_id )->get_ends_at_gmt();
-
-		( new Hold() )->hold( $contract_id );
+		$end = $this->head( $id )->get_ends_at_gmt();
+		$this->assertWPError( SubscriptionLifecycle::act( $id, 'pause' ) );
+		$this->assertSame( 'payment-pending', $this->get_contract( $id )->get_status() );
 		$this->renewal_orders()[0]->payment_complete();
-
-		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status(), 'The late payment does not undo the customer hold.' );
-		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertSame( $cycle_end, HoldAnchor::read( $contract_id ) );
-
-		( new Reactivation() )->reactivate( $contract_id );
-
-		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( $cycle_end, $this->get_contract( $contract_id )->get_next_payment_gmt(), 'Billing resumes after the paid period.' );
+		$this->assertSame( CycleStatus::BILLED, $this->head( $id )->get_status() );
+		$this->assertSame( $end, $this->get_contract( $id )->get_next_payment_gmt() );
 	}
 
-	public function test_a_customer_hold_whose_async_charge_fails_becomes_lite_s_hold_and_paying_resumes_it(): void {
+	public function test_failed_async_charge_enters_past_due_and_customer_payment_restores_it(): void {
 		$this->support_engine_charges( 'cod', 'on-hold' );
-		$contract_id = $this->make_contract_paid( self::PAID_A_PERIOD_AGO );
+		$id = $this->make_contract_paid( self::PAID_A_PERIOD_AGO );
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
-		$cycle_end = $this->head( $contract_id )->get_ends_at_gmt();
-		( new Hold() )->hold( $contract_id );
-		$this->assertSame( $cycle_end, HoldAnchor::read( $contract_id ) );
 		$order = $this->renewal_orders()[0];
-
 		$order->update_status( 'failed' );
-
-		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		$this->assertNull( HoldAnchor::read( $contract_id ), 'The failed renewal replaces the pause with Lite\'s hold.' );
-
-		wc_get_order( $order->get_id() )->payment_complete();
-
-		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status(), 'Paying the failed order resumes the subscription.' );
-		$this->assertSame( $cycle_end, $contract->get_next_payment_gmt() );
+		$this->assertSame( CycleStatus::FAILED, $this->head( $id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $id )->get_status() );
+		$order->payment_complete();
+		$this->assertSame( CycleStatus::BILLED, $this->head( $id )->get_status() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $id )->get_status() );
+		$this->assertSame( $this->head( $id )->get_ends_at_gmt(), $this->get_contract( $id )->get_next_payment_gmt() );
 	}
 
 	public function test_a_paid_manual_renewal_cut_short_is_completed_by_the_next_paid_signal(): void {
@@ -450,7 +433,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 			]
 		);
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
 		$order  = $this->renewal_orders()[0];
 		$resume = $this->interrupt_schedule_writes();
 		$paid   = 0;
@@ -464,7 +447,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		$order->payment_complete();
 
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status(), 'The contract write was lost.' );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status(), 'The contract write was lost.' );
 		$resume();
 
 		$order->update_status( 'completed' );
@@ -511,7 +494,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'pending', $orders[0]->get_status() );
 		$this->assertSame( 'bacs', $orders[0]->get_payment_method() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( 'past-due', $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 	}
 

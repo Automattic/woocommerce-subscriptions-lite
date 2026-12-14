@@ -7,6 +7,7 @@ import { Button, Flex, FlexItem, Notice } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { plus } from '@wordpress/icons';
 import { config } from '../config';
+import apiFetch from '@wordpress/api-fetch';
 import { normalizeDefinitions } from '../definitions';
 import { buildFieldRegistry } from '../fields';
 import { usePlans } from '../hooks/use-plans';
@@ -56,7 +57,6 @@ export function PlanManager() {
 		setError: setLoadError,
 		reload,
 		savePlan,
-		setStatus,
 		reorder,
 	} = usePlans( view );
 	const { showSuccess, showError } = useNotifications();
@@ -82,9 +82,7 @@ export function PlanManager() {
 
 	const handleSave = useCallback(
 		async ( payload ) => {
-			// An archived plan's edits are not checked; restoring it is.
 			const isDuplicate =
-				editor.plan?.status !== 'archived' &&
 				findDuplicate( payload, plans, editor.plan?.id ).isDuplicate;
 			if ( isDuplicate ) {
 				setEditor( ( current ) => ( {
@@ -132,49 +130,17 @@ export function PlanManager() {
 		[ editor.plan, findDuplicate, plans, reload, savePlan, showSuccess ]
 	);
 
-	const changeStatus = useCallback(
-		async ( plan, status ) => {
-			if ( status !== 'archived' ) {
-				const { isDuplicate } = findDuplicate( plan, plans, plan.id );
-				if ( isDuplicate ) {
-					showError(
-						__(
-							'This plan matches an active plan. Archive or change that plan first.',
-							'woocommerce-subscriptions-lite'
-						)
-					);
-					return;
-				}
-			}
-
-			try {
-				await setStatus( plan, status );
-				showSuccess(
-					status === 'archived'
-						? __(
-								'Plan archived.',
-								'woocommerce-subscriptions-lite'
-						  )
-						: __(
-								'Plan restored.',
-								'woocommerce-subscriptions-lite'
-						  )
-				);
-				await reload();
-			} catch ( statusError ) {
-				showError(
-					getSaveErrorMessages(
-						statusError,
-						__(
-							'Plan status could not be changed.',
-							'woocommerce-subscriptions-lite'
-						)
-					).join( ' ' )
-				);
-			}
-		},
-		[ findDuplicate, plans, reload, setStatus, showError, showSuccess ]
-	);
+	const deletePlan = useCallback( async ( plan ) => {
+		try {
+			const path = config.restBase + '/' + plan.id;
+			const impact = await apiFetch( { path: '/wc/v3/subscriptions-lite/plans/' + plan.id + '/impact' } );
+			const warning = impact.products.length ? ' These subscription-only products will no longer be for sale: ' + impact.products.join( ', ' ) + '.' : '';
+			if ( !window.confirm( 'Permanently delete ' + plan.name + '? Existing subscriptions keep their terms and will continue renewing.' + warning ) ) { return; }
+			await apiFetch( { path, method: 'DELETE', data: { extension_slug: config.extensionSlug } } );
+			await reload();
+			showSuccess( 'Plan deleted.' );
+		} catch ( error ) { showError( error.message ); }
+	}, [ reload, showSuccess, showError ] );
 
 	const handleReorder = useCallback(
 		async ( ids ) => {
@@ -221,8 +187,7 @@ export function PlanManager() {
 					paginationInfo={ paginationInfo }
 					isLoading={ isLoading }
 					onEdit={ openEdit }
-					onArchive={ ( plan ) => changeStatus( plan, 'archived' ) }
-					onRestore={ ( plan ) => changeStatus( plan, 'active' ) }
+					onDelete={ deletePlan }
 					onReorder={ handleReorder }
 				/>
 

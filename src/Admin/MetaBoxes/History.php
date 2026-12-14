@@ -69,13 +69,25 @@ final class History {
 
 		try {
 			// One entry past the page tells whether an older page exists.
-			$entries = Contracts::get_history(
-				$contract_id,
-				[
-					'limit'  => self::PER_PAGE + 1,
-					'offset' => ( $page - 1 ) * self::PER_PAGE,
-				]
-			);
+			$kind = sanitize_key( $_GET['history_kind'] ?? '' );
+			$matches = [];
+			$types = [];
+			for ( $offset = 0; ; $offset += 100 ) {
+				$batch = Contracts::get_history( $contract_id, [ 'limit' => 100, 'offset' => $offset ] );
+				foreach ( $batch as $entry ) {
+					$type = $entry->get_type();
+					if ( 'created' === $type && ! empty( $entry->get_payload()['agreement'] ) ) { $type = 'agreement'; }
+					$types[ $type ] = true;
+					if ( ! $kind || $type === $kind ) { $matches[] = $entry; }
+				}
+				if ( count( $batch ) < 100 ) { break; }
+			}
+			$entries = array_slice( $matches, ( $page - 1 ) * self::PER_PAGE, self::PER_PAGE + 1 );
+			if ( $is_lite ) {
+				echo '<form method="get"><input type="hidden" name="page" value="' . esc_attr( PageController::PAGE_SLUG ) . '"><input type="hidden" name="action" value="view"><input type="hidden" name="id" value="' . absint( $contract_id ) . '"><label>History entries <select name="history_kind"><option value="">All</option>';
+			foreach ( array_keys( $types ) as $type ) { echo '<option value="' . esc_attr( $type ) . '" ' . selected( $kind, $type, false ) . '>' . esc_html( $is_lite ? StatusLabels::history_type_label( $type ) : $type ) . '</option>'; }
+			echo '</select></label> <button class="button">Filter history</button></form>';
+			}
 		} catch ( Throwable $e ) {
 			wc_get_logger()->error(
 				'Admin subscription history entries could not be loaded for #' . $contract_id . ': ' . $e->getMessage(),
@@ -180,8 +192,21 @@ final class History {
 			<td><?php echo esc_html( self::get_date_label( $entry->get_date_created_gmt() ) ); ?></td>
 			<td>
 				<?php echo esc_html( $is_lite ? StatusLabels::history_type_label( $entry->get_type() ) : $entry->get_type() ); ?>
-				<?php if ( null !== $note ) : ?>
+				<?php if ( $is_lite && ! empty( $payload ) && null === $note ) : ?>
+					<details><summary>Details</summary><dl><?php foreach ( $payload as $key => $value ) : if ( 'actor' === $key || 'text' === $key ) { continue; } ?>
+					<dt><?php echo esc_html( ucfirst( str_replace( '_', ' ', $key ) ) ); ?></dt><dd><?php echo esc_html( is_scalar( $value ) ? (string) $value : wp_json_encode( $value, JSON_UNESCAPED_UNICODE ) ); ?></dd>
+					<?php endforeach; ?></dl></details>
+				<?php endif; ?>
+				<?php if ( null !== $note ) : ?><small><?php echo esc_html( ucfirst( $payload['visibility'] ?? 'private' ) ); ?></small>
 					<p class="wc-subs-lite-contract-history-note"><?php echo nl2br( esc_html( $note ) ); ?></p>
+					<?php if ( get_current_user_id() === (int) ( $payload['actor']['user_id'] ?? 0 ) ) : ?>
+						<details><summary>Manage note</summary><form action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" method="post">
+						<input type="hidden" name="action" value="woocommerce_subscriptions_lite_note_edit"><input type="hidden" name="contract_id" value="<?php echo absint( $entry->get_contract_id() ); ?>"><input type="hidden" name="entry" value="<?php echo absint( $entry->get_id() ); ?>">
+						<?php wp_nonce_field( 'wcsl_note_' . $entry->get_contract_id() . '_' . $entry->get_id() ); ?>
+						<label>Note <textarea name="text"><?php echo esc_textarea( $note ); ?></textarea></label>
+						<button name="edit" value="save" class="button">Save note</button> <button name="edit" value="remove" class="button">Delete note</button>
+						</form></details>
+					<?php endif; ?>
 				<?php endif; ?>
 			</td>
 			<td><?php echo esc_html( $is_lite ? self::get_actor_label( $payload['actor'] ?? null ) : Formatter::PLACEHOLDER ); ?></td>
@@ -319,6 +344,7 @@ final class History {
 			<p>
 				<label for="<?php echo esc_attr( self::FIELD_ID ); ?>"><strong><?php esc_html_e( 'Add note', 'woocommerce-subscriptions-lite' ); ?></strong></label>
 			</p>
+			<label>Visibility <select name="visibility"><option value="private">Private (store only)</option><option value="public">Public (shared with subscriber)</option></select></label>
 			<textarea id="<?php echo esc_attr( self::FIELD_ID ); ?>" name="<?php echo esc_attr( NoteController::FIELD_NOTE ); ?>" class="large-text" rows="3" aria-describedby="<?php echo esc_attr( $described_by ); ?>"<?php echo $is_invalid ? ' aria-invalid="true"' : ''; ?>><?php echo esc_textarea( NoteController::consume_draft( $contract_id ) ); ?></textarea>
 			<p class="description" id="<?php echo esc_attr( $description_id ); ?>">
 				<?php

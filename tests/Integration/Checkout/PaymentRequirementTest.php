@@ -304,7 +304,10 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->create_customer() );
 		$this->add_virtual_to_cart( true );
 
-		$response = $this->place_store_api_order( 'cod' );
+		$cart = $this->dispatch_store_api( 'GET', '/cart' )->get_data();
+		$extensions = (array) $cart['extensions'];
+		$terms = (array) $extensions['woocommerce-subscriptions-lite'];
+		$response = $this->place_store_api_order( 'cod', $terms['proof'] );
 
 		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$this->assertSame( 'cod', wc_get_order( $response->get_data()['order_id'] )->get_payment_method() );
@@ -384,12 +387,12 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		return $this->get_offered_gateway_ids();
 	}
 
-	public function test_order_pay_for_a_renewal_order_offers_every_gateway(): void {
+	public function test_order_pay_for_a_renewal_order_requires_a_renewable_gateway(): void {
 		$this->enable_gateways();
 
 		$order = $this->make_order_to_pay( $this->create_customer(), true, true );
 
-		$this->assert_offers( $this->get_order_pay_gateway_ids( $order, true ), true );
+		$this->assert_offers( $this->get_order_pay_gateway_ids( $order, true ), false );
 	}
 
 	public function test_order_pay_for_a_first_subscription_order_offers_only_gateways_that_can_charge_renewals(): void {
@@ -435,14 +438,14 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		);
 	}
 
-	public function test_the_store_api_pays_a_renewal_order_with_any_gateway(): void {
+	public function test_the_store_api_refuses_a_renewal_order_with_a_nonrenewable_gateway(): void {
 		$this->enable_gateways();
 		$order = $this->make_order_to_pay( $this->create_customer(), true, true );
 
 		$response = $this->pay_order_through_store_api( $order, 'bacs', true );
 
-		$this->assertSame( 200, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
-		$this->assertSame( 'bacs', wc_get_order( $order->get_id() )->get_payment_method() );
+		$this->assertSame( 400, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertNotSame( 'bacs', wc_get_order( $order->get_id() )->get_payment_method() );
 	}
 
 	public function test_the_store_api_refuses_a_first_subscription_order_paid_with_a_gateway_that_cannot_charge_renewals(): void {
@@ -468,7 +471,7 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 
 	public function test_a_rest_request_nested_in_the_pay_for_order_route_keeps_the_paid_order(): void {
 		$this->enable_gateways();
-		$order = $this->make_order_to_pay( $this->create_customer(), true, true );
+		$order = $this->make_order_to_pay( $this->create_customer(), false, false );
 		add_action(
 			'woocommerce_store_api_checkout_order_processed',
 			function (): void {
@@ -484,7 +487,7 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 
 	public function test_the_store_api_forgets_the_paid_order_after_the_request(): void {
 		$this->enable_gateways();
-		$order = $this->make_order_to_pay( $this->create_customer(), true, true );
+		$order = $this->make_order_to_pay( $this->create_customer(), false, false );
 
 		$response = $this->pay_order_through_store_api( $order, 'bacs', true );
 
@@ -546,13 +549,13 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Core notice.', $this->get_no_payment_methods_message() );
 	}
 
-	public function test_the_no_payment_methods_notice_is_core_s_on_order_pay_for_a_renewal_order(): void {
+	public function test_the_no_payment_methods_notice_explains_a_renewal_requires_a_renewable_gateway(): void {
 		$customer_id = $this->create_customer();
 		wp_set_current_user( $customer_id );
 		$order = $this->make_order_to_pay( $customer_id, true, true );
 		$this->add_virtual_to_cart( true );
 		$GLOBALS['wp']->query_vars['order-pay'] = (string) $order->get_id();
 
-		$this->assertSame( 'Core notice.', $this->get_no_payment_methods_message() );
+		$this->assertStringContainsString( 'subscriptions', $this->get_no_payment_methods_message() );
 	}
 }

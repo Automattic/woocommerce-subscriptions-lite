@@ -32,7 +32,7 @@ final class CustomerVisibility {
 	 */
 	public static function is_visible( ContractView $contract ): bool {
 		return Package::EXTENSION_SLUG === $contract->get_extension_slug()
-			&& ContractStatus::DRAFT !== $contract->get_status();
+			&& ! in_array( $contract->get_status(), [ ContractStatus::DRAFT, 'trash' ], true );
 	}
 
 	/**
@@ -43,7 +43,7 @@ final class CustomerVisibility {
 	 */
 	public static function get_list_args(): array {
 		return [
-			'status'         => array_values( array_diff( ContractStatus::get_all(), [ ContractStatus::DRAFT ] ) ),
+			'status'         => array_values( array_diff( ContractStatus::get_all(), [ ContractStatus::DRAFT, 'trash' ] ) ),
 			'extension_slug' => Package::EXTENSION_SLUG,
 		];
 	}

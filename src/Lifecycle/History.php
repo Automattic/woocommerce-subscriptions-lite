@@ -230,6 +230,12 @@ final class History {
 	 * @param array<string, mixed>|null $actor       The actor the caller states, or null to derive it from `$contract`.
 	 * @return bool Whether the entry was recorded.
 	 */
+	public static function add_with_actor( ContractView $c, string $type, array $payload ): void {
+		$actor = $payload['actor'];
+		unset( $payload['actor'] );
+		self::write( $c->get_id(), $type, [ 'cycle_id' => $payload['cycle_id'] ?? null, 'payload' => $payload ], $c, $actor );
+	}
+
 	private static function write( int $contract_id, string $type, array $fields, ?ContractView $contract, ?array $actor ): bool {
 		try {
 			$args = [
@@ -257,6 +263,23 @@ final class History {
 			return false;
 		}
 
+		if ( $entry ) {
+			$view = Contracts::get( $contract_id );
+			if ( $view ) {
+				$payload = $entry->get_payload();
+				$payload['user_id'] = $payload['actor']['user_id'] ?? null;
+				$payload['actor'] = $payload['actor']['role'] ?? self::ROLE_SYSTEM;
+				$payload['history_id'] = $entry->get_id();
+				if ( self::TYPE_CREATED === $type && HeldLocks::get( $contract_id ) ) {
+					$cycle = Cycles::get_latest( $contract_id );
+					if ( $cycle ) {
+						RenewalPolicy::set_term_end( $view, HeldLocks::get( $contract_id ), $cycle );
+						$view = Contracts::get( $contract_id );
+					}
+				}
+				do_action( 'woocommerce_subscriptions_lite_event', $type, $view, $payload );
+			}
+		}
 		return null !== $entry;
 	}
 }

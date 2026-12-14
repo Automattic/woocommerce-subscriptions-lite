@@ -188,16 +188,9 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'subscription-detail-block', $html );
 		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
 
-		// Active shows cancel + pause, not reactivate.
-		$this->assertStringContainsString( 'data-wp-on--click="actions.openCancelModal"', $html );
-		$this->assertStringContainsString( 'data-wp-on--click="actions.submitHold"', $html );
-		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
-
-		// The cancel modal and both live-region error fields are present.
-		$this->assertStringContainsString( 'wc-subscriptions-lite-cancel-modal', $html );
-		$this->assertStringContainsString( 'role="alert"', $html );
-		$this->assertStringContainsString( 'data-wp-text="state.actionError"', $html );
-		$this->assertStringContainsString( 'data-wp-text="state.error"', $html );
+		$this->assertStringContainsString( 'manage=cancel', $html );
+		$this->assertStringContainsString( 'manage=payment', $html );
+		$this->assertStringNotContainsString( 'manage=reactivate', $html );
 
 		// Subscription totals: the real line item and the always-on rows; the
 		// conditional rows stay hidden for an order without discount/shipping/tax.
@@ -237,9 +230,9 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertSame( Package::EXTENSION_SLUG, $state['extensionSlug'], 'Actions name Lite as the owner.' );
 	}
 
-	public function test_on_hold_admin_path_shows_reactivate(): void {
-		// The admin-action shape: on hold with no next payment date, seeded explicitly.
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+	public function test_a_suspended_subscription_cannot_be_resumed_by_its_customer(): void {
+		$contract_id = $this->create_contract( $this->customer_id );
+		\Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle::act( $contract_id, 'suspend', [], true );
 		$this->set_next_payment( $contract_id, null );
 
 		$endpoints = new Endpoints();
@@ -249,7 +242,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 			}
 		);
 
-		$this->assertStringContainsString( 'data-wp-on--click="actions.submitReactivate"', $html );
+		$this->assertStringNotContainsString( 'manage=resume', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
 		$this->assertFalse( $this->seeded_state()['atPeriodEnd'], 'On-hold cancels immediately.' );
 	}
@@ -334,8 +327,9 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'actions.submitReactivate', $html, 'Reactivate waits until the charge settles.' );
 	}
 
-	public function test_a_customer_hold_with_a_next_payment_shows_reactivate_and_no_notice(): void {
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+	public function test_a_timed_pause_offers_resume_without_a_debt_notice(): void {
+		$contract_id = $this->create_contract( $this->customer_id );
+		\Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle::act( $contract_id, 'pause', [ 'immediate' => true, 'cycles' => 1 ], true );
 		$this->set_next_payment( $contract_id, '2099-02-01 00:00:00' );
 
 		$endpoints = new Endpoints();
@@ -345,7 +339,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 			}
 		);
 
-		$this->assertStringContainsString( 'data-wp-on--click="actions.submitReactivate"', $html );
+		$this->assertStringContainsString( 'manage=resume', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
 	}
 

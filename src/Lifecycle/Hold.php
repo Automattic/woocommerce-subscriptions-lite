@@ -138,28 +138,7 @@ final class Hold {
 	 * @throws ContractLockedException If the lock was lost.
 	 */
 	public static function system_hold( ContractLock $lock, ContractView $contract, CycleView $cycle, string $reason, array $fields = [] ): void {
-		HoldAnchor::clear( $lock );
-		$held_contract = Contracts::update(
-			$lock->get_contract_id(),
-			[
-				'extension_slug'   => Package::EXTENSION_SLUG,
-				'status'           => ContractStatus::ON_HOLD,
-				'next_payment_gmt' => null,
-			] + $fields,
-			$lock
-		);
-		if ( null === $held_contract || ContractStatus::ON_HOLD === $contract->get_status() ) {
-			return;
-		}
-
-		History::add_system(
-			$held_contract->get_id(),
-			History::TYPE_HELD,
-			[
-				'cycle_id' => $cycle->get_id(),
-				'payload'  => [ 'reason' => $reason ],
-			]
-		);
+		RenewalPolicy::failed( $contract, $lock, $cycle, $reason, $fields );
 	}
 
 	/**

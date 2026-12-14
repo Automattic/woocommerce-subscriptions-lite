@@ -267,27 +267,21 @@ final class HoldTest extends LiteIntegrationTestCase {
 		}
 
 		$stored = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $stored->get_status() );
+		$this->assertSame( 'past-due', $stored->get_status() );
 		$this->assertNull( $stored->get_next_payment_gmt() );
 		$this->assertSame( '2026-02-15 00:00:00', $stored->get_last_attempt_gmt() );
 		$this->assertSame( '', $this->get_stored_anchor( $contract_id ), 'A leftover anchor is dropped.' );
 
-		$held = $this->get_history( $contract_id, History::TYPE_HELD );
-		$this->assertCount( 1, $held );
-		$this->assertSame( $cycle->get_id(), $held[0]->get_cycle_id() );
-		$this->assertSame(
-			[
-				'actor'  => [
-					'role'    => History::ROLE_SYSTEM,
-					'user_id' => null,
-				],
-				'reason' => Hold::REASON_AWAITING_PAYMENT,
-			],
-			$held[0]->get_payload()
-		);
+		$entries = $this->get_history( $contract_id, 'past-due' );
+		$this->assertCount( 1, $entries );
+		$this->assertSame( $cycle->get_order_id(), $entries[0]->get_payload()['order_id'] );
+		$this->assertSame( $cycle->get_id(), $entries[0]->get_payload()['cycle_id'] );
+		$this->assertSame( Hold::REASON_AWAITING_PAYMENT, $entries[0]->get_payload()['reason'] );
+		$this->assertSame( History::ROLE_SYSTEM, $entries[0]->get_payload()['actor']['role'] );
+		$this->assert_lock_released( $contract_id );
 	}
 
-	public function test_system_hold_over_a_contract_already_on_hold_records_nothing(): void {
+	public function test_system_hold_replaces_a_legacy_customer_hold_with_past_due(): void {
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'status' => 'on-hold' ] );
 		$cycle       = Contracts::get_cycles( $contract_id, 1 )[0];
 
@@ -300,7 +294,9 @@ final class HoldTest extends LiteIntegrationTestCase {
 		}
 
 		$this->assertSame( '', $this->get_stored_anchor( $contract_id ), 'Lite\'s hold replaces the customer hold.' );
-		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_HELD ), 'Only the customer hold: the status did not change.' );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_HELD ), 'The original customer hold stays in the history.' );
+		$this->assertSame( 'past-due', $this->get_contract( $contract_id )->get_status() );
+		$this->assertCount( 1, $this->get_history( $contract_id, 'past-due' ) );
 	}
 
 	public function test_a_held_action_listener_writes_with_the_held_lock(): void {

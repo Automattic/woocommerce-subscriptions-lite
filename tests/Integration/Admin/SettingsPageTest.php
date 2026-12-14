@@ -114,17 +114,11 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 		( new SettingsPage() )->render();
 		$output = ob_get_clean();
 
-		$this->assertStringContainsString( 'wc-subscriptions-lite-plan-manager', $output );
-
-		// Two-column form-table layout: description in the left label cell,
-		// React table mount in the right control cell.
-		$this->assertStringContainsString( 'class="form-table"', $output );
+		$this->assertStringContainsString( 'id="wc-subscriptions-lite-settings"', $output );
+		$this->assertStringNotContainsString( 'class="form-table"', $output );
 		$this->assertStringContainsString( 'wc-subscriptions-lite-settings-tab', $output );
-		$this->assertStringContainsString( 'titledesc', $output );
-		$this->assertStringContainsString( 'Storewide subscription plans', $output );
-		$this->assertStringContainsString( 'Create a set of subscription plans', $output );
 
-		// The tab has no form settings, so the default Save button is hidden.
+		// React presents the preference save control and REST-driven plan actions.
 		$this->assertTrue( $GLOBALS['hide_save_button'] );
 	}
 }

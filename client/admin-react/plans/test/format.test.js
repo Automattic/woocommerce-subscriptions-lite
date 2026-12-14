@@ -71,19 +71,19 @@ describe( 'formatDiscount', () => {
 	it( 'renders a percentage discount', () => {
 		expect(
 			formatDiscount( plan( { type: 'percentage', value: 14 } ), USD )
-		).toBe( '14%' );
+		).toBe( '14% off' );
 	} );
 
 	it( 'renders a fixed amount discount as currency', () => {
 		expect(
 			formatDiscount( plan( { type: 'fixed_amount', value: 10 } ), USD )
-		).toBe( '$10.00' );
+		).toBe( '$10.00 off' );
 	} );
 
 	it( 'renders a fixed price as currency', () => {
 		expect(
 			formatDiscount( plan( { type: 'price', value: 5.5 } ), USD )
-		).toBe( '$5.50' );
+		).toBe( '$5.50 fixed price' );
 	} );
 
 	it( 'renders a value-less BOGO discount', () => {
@@ -107,13 +107,13 @@ describe( 'formatDiscount', () => {
 				plan( { type: 'percentage', value: 14, duration_cycles: 1 } ),
 				USD
 			)
-		).toBe( '14% (first cycle)' );
+		).toBe( '14% off (first cycle)' );
 		expect(
 			formatDiscount(
 				plan( { type: 'percentage', value: 14, duration_cycles: 3 } ),
 				USD
 			)
-		).toBe( '14% (3 cycles)' );
+		).toBe( '14% off (3 cycles)' );
 	} );
 
 	it( 'renders the placeholder when there is no policy', () => {
@@ -138,7 +138,7 @@ describe( 'formatDiscount', () => {
 				},
 				USD
 			)
-		).toBe( '14%' );
+		).toBe( '14% off' );
 	} );
 
 	it( 'renders the placeholder when no entry is marked', () => {

@@ -3,8 +3,7 @@
  * Eraser - removes the person's personal data from their subscriptions on an erasure request.
  *
  * Only when the merchant has turned on {@see ErasureSetting}; otherwise every subscription is
- * reported as retained. A running subscription is cancelled through {@see Cancellation} first,
- * then erased like an ended one: its history replaced by one `personal-data-removed` entry by
+ * reported as retained. Only an ended subscription is anonymised. Its history is replaced by one `personal-data-removed` entry by
  * the merchant, addresses anonymised in place, payment references cleared, and the customer
  * link cleared. Each subscription is erased under its contract lock, and every write leaves it
  * findable by the lookup until its personal data is gone, so a rerun completes a failed one.
@@ -26,7 +25,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -145,7 +144,7 @@ final class Eraser {
 				$eligible[] = $contract->get_id();
 			} elseif ( 1 === $page ) {
 				$response['items_retained'] = true;
-				$response['messages'][]     = self::get_retained_message( $contract->get_id(), ! $erasure_enabled && Cancellation::can_cancel( $contract->get_status() ) );
+				$response['messages'][]     = self::get_retained_message( $contract->get_id(), self::is_running( $contract->get_status() ) );
 			}
 		}
 
@@ -172,18 +171,17 @@ final class Eraser {
 		return $response;
 	}
 
-	/**
-	 * Whether the eraser removes personal data from a contract in `$status`: an ended one, or
-	 * a running one it can cancel first. Any other status is retained.
-	 *
-	 * @param string $status Contract status slug.
-	 */
+	private static function is_running( string $status ): bool {
+		return in_array( $status, [ 'active', 'on-hold', 'paused', 'suspended', 'past-due', 'payment-pending', 'pending-cancellation' ], true );
+	}
+
+	/** Only ended contracts qualify for erasure under the store's opt-in. */
 	private static function is_erasable( string $status ): bool {
-		return in_array( $status, self::ENDED_STATUSES, true ) || Cancellation::can_cancel( $status );
+		return in_array( $status, self::ENDED_STATUSES, true );
 	}
 
 	/**
-	 * Cancel a running contract, then replace its history and anonymise it, under its lock.
+	 * Replace an ended contract's history and anonymise it under its lock.
 	 * Exceptions are reported as a failure for the contract, never thrown; each failure is
 	 * logged with the step it hit.
 	 *
@@ -218,25 +216,21 @@ final class Eraser {
 			$status = $contract->get_status();
 			if ( ! self::is_erasable( $status ) ) {
 				return [
-					'message' => self::get_retained_message( $contract_id, false ),
+					'message' => self::get_retained_message( $contract_id, self::is_running( $status ) ),
 					'removed' => false,
 					'failed'  => false,
 				];
 			}
 
-			$was_running = Cancellation::can_cancel( $status );
-			if ( $was_running ) {
-				$step      = 'cancel';
-				$cancelled = ( new Cancellation() )->cancel( $contract_id );
-				if ( ! $cancelled instanceof ContractView ) {
-					self::log_failure( $contract_id, $step, $cancelled instanceof WP_Error ? $cancelled->get_error_code() : 'not found' );
-
-					return self::get_failure( self::get_failed_message( $contract_id ) );
-				}
-			}
-
 			$step = 'history';
 			$this->replace_history( $contract, $lock );
+			// Each sibling contract has its own durable signup entry. Once the order
+			// has produced all its contracts its checkout handoff is no longer needed.
+			$origin = wc_get_order( $contract->get_origin_order_id() ?: 0 );
+			if ( $origin && $origin->get_meta( Agreement::ORDER_META ) ) {
+				$origin->delete_meta_data( Agreement::ORDER_META );
+				$origin->save_meta_data();
+			}
 			// Only the requester's own contracts stay findable through the account read once their
 			// emails are anonymised; any other contract is unlinked in the anonymising write.
 			$owned_by_requester = $account_id > 0 && $contract->get_customer_id() === $account_id;
@@ -248,11 +242,7 @@ final class Eraser {
 			}
 
 			return [
-				'message' => $was_running
-					/* translators: %d: subscription number. */
-					? sprintf( __( 'Cancelled subscription #%d and removed its personal data.', 'woocommerce-subscriptions-lite' ), $contract_id )
-					/* translators: %d: subscription number. */
-					: sprintf( __( 'Removed personal data from subscription #%d.', 'woocommerce-subscriptions-lite' ), $contract_id ),
+				'message' => sprintf( __( 'Removed personal data from subscription #%d.', 'woocommerce-subscriptions-lite' ), $contract_id ),
 				'removed' => true,
 				'failed'  => false,
 			];
@@ -383,7 +373,7 @@ final class Eraser {
 		if ( $warn_payment_methods ) {
 			return sprintf(
 				/* translators: %d: subscription number. */
-				__( 'Personal data within subscription #%d has been retained. This erasure may remove the customer\'s saved payment methods, so the subscription\'s automatic renewals may fail.', 'woocommerce-subscriptions-lite' ),
+				__( 'Personal data within subscription #%d has been retained. Cancel this subscription before erasing its personal data. This erasure may remove the customer\'s saved payment methods, so the subscription\'s automatic renewals may fail.', 'woocommerce-subscriptions-lite' ),
 				$contract_id
 			);
 		}

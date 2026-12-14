@@ -1,3 +1,7 @@
+@use "../../node_modules/@wordpress/dataviews/build-style/style.css" as dataviews;
+@use "./management/style" as management;
+@use "./management/detail";
+@use "./settings/style" as settings;
 @use "@wordpress/base-styles/breakpoints";
 @use "@wordpress/base-styles/colors";
 @use "@wordpress/base-styles/variables";

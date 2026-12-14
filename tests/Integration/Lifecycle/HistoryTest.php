@@ -299,7 +299,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		History::add_system( $contract_id, History::TYPE_RENEWAL_PAID, [ 'creation_key' => 'once' ] );
 		History::add_system( $contract_id, History::TYPE_RENEWAL_PAID, [ 'creation_key' => 'once' ] );
 
-		$this->assertCount( 1, $this->get_history( $contract_id ) );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID ) );
 	}
 
 	public function test_the_entry_is_written_with_the_lock_held_in_this_request(): void {

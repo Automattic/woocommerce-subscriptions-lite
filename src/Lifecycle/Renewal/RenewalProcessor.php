@@ -65,7 +65,7 @@ final class RenewalProcessor {
 	 * @return WC_Order|null The renewal order; null when nothing was renewed (in flight,
 	 *                       awaiting payment, no valid billing terms, or the order could not be built).
 	 */
-	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock ): ?WC_Order {
+	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock, bool $new_period = false ): ?WC_Order {
 		$contract_id = $contract->get_id();
 		$terms       = ContractTerms::get_billing_terms_for( $contract );
 		$head        = Cycles::get_latest( $contract_id );
@@ -82,7 +82,16 @@ final class RenewalProcessor {
 			return null;
 		}
 
-		$cycle = $this->take_cycle( $contract, $head, $anchor, $now, $manual, $terms, $lock );
+		$previous_anchor = $anchor;
+		$anchor = \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\RenewalPolicy::before_renew( $contract, $anchor, $now, $manual, $lock );
+		if ( null === $anchor ) {
+			return null;
+		}
+
+		if ( $anchor !== $previous_anchor ) {
+			$terms = ContractTerms::get_billing_terms_for( $contract );
+		}
+		$cycle = $this->take_cycle( $contract, $head, $anchor, $now, $manual, $terms, $lock, $new_period );
 		if ( null === $cycle ) {
 			return null;
 		}
@@ -154,8 +163,40 @@ final class RenewalProcessor {
 
 		$status = $contract->get_status();
 
-		return ContractStatus::ACTIVE === $status
-			|| ( ContractStatus::ON_HOLD === $status && Cycles::needs_payment( Cycles::get_latest( $contract->get_id() ) ) );
+		return ( ContractStatus::ACTIVE === $status && empty( \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle::state( $contract->get_id() )['expire_at'] ) )
+			|| ( 'past-due' === $status && Cycles::needs_payment( Cycles::get_latest( $contract->get_id() ) ) );
+	}
+
+	/** A cancelled or removed due order may be replaced without collecting payment. */
+	public static function can_reissue( ContractView $contract ): bool {
+		if ( 'past-due' !== $contract->get_status() ) {
+			return false;
+		}
+		$cycle = Cycles::get_latest( $contract->get_id() );
+		if ( ! $cycle || ! $cycle->get_order_id() || ! in_array( $cycle->get_status(), [ CycleStatus::FAILED, CycleStatus::PENDING ], true ) ) {
+			return false;
+		}
+		$order = wc_get_order( $cycle->get_order_id() );
+		return ! $order || Settlement::is_dead( $order );
+	}
+
+	public function reissue( ContractView $contract, ContractLock $lock ): ?WC_Order {
+		if ( ! self::can_reissue( $contract ) ) {
+			return null;
+		}
+		$cycle = Cycles::get_latest( $contract->get_id() );
+		if ( CycleStatus::FAILED === $cycle->get_status() && ! Contracts::transition_cycle(
+			$cycle->get_id(),
+			[ 'extension_slug' => Package::EXTENSION_SLUG, 'from_status' => CycleStatus::FAILED, 'to_status' => CycleStatus::PENDING ],
+			$lock
+		) ) {
+			return null;
+		}
+		$order = $this->ensure_cycle_order( $contract, $cycle, $lock );
+		if ( $order ) {
+			$order->update_status( OrderStatus::PENDING );
+		}
+		return $order;
 	}
 
 	/**
@@ -172,7 +213,7 @@ final class RenewalProcessor {
 	 * @param BillingTerms      $terms    The contract's billing terms.
 	 * @param ContractLock      $lock     The held lock.
 	 */
-	private function take_cycle( ContractView $contract, CycleView $head, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, BillingTerms $terms, ContractLock $lock ): ?CycleView {
+	private function take_cycle( ContractView $contract, CycleView $head, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, BillingTerms $terms, ContractLock $lock, bool $new_period ): ?CycleView {
 		switch ( $head->get_status() ) {
 			case CycleStatus::PENDING:
 				// The lock excludes a concurrent run, so a pending head is one an interrupted run left.
@@ -202,7 +243,7 @@ final class RenewalProcessor {
 		[ $starts_at, $period_end ] = $terms->get_period_to_bill( $anchor, $now );
 		$ends_at                    = $period_end->get_moment();
 
-		if ( CycleStatus::BILLED === $head->get_status() && new DateTimeImmutable( $head->get_ends_at_gmt(), new DateTimeZone( 'UTC' ) ) >= $ends_at ) {
+		if ( ! $new_period && CycleStatus::BILLED === $head->get_status() && new DateTimeImmutable( $head->get_ends_at_gmt(), new DateTimeZone( 'UTC' ) ) >= $ends_at ) {
 			$this->reapply_schedule( $contract, $head, $now, $terms, $lock );
 			return null;
 		}
@@ -361,12 +402,12 @@ final class RenewalProcessor {
 			return;
 		}
 
-		if ( ! RenewalGateways::can_charge_renewals( (string) $contract->get_payment_method() ) ) {
+		if ( ! $contract->get_payment_token_id() || ! RenewalGateways::can_charge_renewals( (string) $contract->get_payment_method() ) ) {
 			$this->leave_for_payment(
 				$contract,
 				$cycle,
 				$order,
-				__( 'Renewal order created for manual payment: the payment method cannot be charged automatically. The subscription is on hold until the customer pays this order.', 'woocommerce-subscriptions-lite' ),
+				__( 'Renewal order created for manual payment: the payment method cannot be charged automatically. The subscription is past due until the customer pays this order.', 'woocommerce-subscriptions-lite' ),
 				$lock
 			);
 			return;
@@ -383,8 +424,8 @@ final class RenewalProcessor {
 				$cycle,
 				$charged,
 				$handed_over
-					? __( 'Renewal payment not completed yet: the payment gateway did not report an outcome. The subscription is on hold until this order is paid.', 'woocommerce-subscriptions-lite' )
-					: __( 'Renewal payment not completed: the payment gateway reported an error. Check the payment gateway logs before taking a payment again. The subscription is on hold until this order is paid.', 'woocommerce-subscriptions-lite' ),
+					? __( 'Renewal payment not completed yet: the payment gateway did not report an outcome. The subscription is past due until this order is paid.', 'woocommerce-subscriptions-lite' )
+					: __( 'Renewal payment not completed: the payment gateway reported an error. Check the payment gateway logs before taking a payment again. The subscription is past due until this order is paid.', 'woocommerce-subscriptions-lite' ),
 				$lock
 			);
 			return;

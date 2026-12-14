@@ -74,6 +74,7 @@ final class NoteControllerTest extends LiteIntegrationTestCase {
 					'user_id' => $this->manager_id,
 				],
 				'text'  => "Called the customer.\nAll good.",
+				'visibility' => 'private',
 			],
 			$entries[0]->get_payload()
 		);

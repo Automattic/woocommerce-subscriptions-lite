@@ -87,9 +87,8 @@ final class VariationPlanData {
 			return $data;
 		}
 
-		$variation_price = (float) $variation->get_price();
-
 		$option_html = [];
+		$display = [];
 		foreach ( $plans as $plan ) {
 			$plan_id = $plan->get_id();
 			if ( null === $plan_id ) {
@@ -97,11 +96,12 @@ final class VariationPlanData {
 			}
 			// The view module injects these strings via innerHTML; KSES here
 			// is defense-in-depth over the formatter's wc_price() markup.
-			$option_html[ (string) $plan_id ] = wp_kses_post( PlanOptionFormatter::format( $plan, $variation_price ) );
+			$display[ $plan_id ] = PlanOptionFormatter::display_data( $plan, $variation );
+			$option_html[ (string) $plan_id ] = wp_kses_post( PlanOptionFormatter::plan_label( $plan ) );
 		}
 
 		$data['subscriptions_lite'] = [
-			'option_html' => $option_html,
+			'option_html' => $option_html, 'display' => $display, 'one_time' => wp_kses_post( wc_price( wc_get_price_to_display( $variation ) ) ),
 		];
 
 		return $data;

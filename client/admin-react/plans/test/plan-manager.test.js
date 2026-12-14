@@ -24,7 +24,7 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 jest.mock( '@wordpress/api-fetch', () => jest.fn() );
 
 jest.mock( '../components/plans-table', () => ( {
-	PlansTable: ( { plans, onEdit, onArchive, onRestore } ) =>
+	PlansTable: ( { plans, onEdit, onDelete } ) =>
 		plans.map( ( plan ) => (
 			<div key={ plan.id }>
 				<button
@@ -37,16 +37,9 @@ jest.mock( '../components/plans-table', () => ( {
 				<button
 					type="button"
 					data-plan-id={ plan.id }
-					onClick={ () => onArchive( plan ) }
+					onClick={ () => onDelete( plan ) }
 				>
-					Archive
-				</button>
-				<button
-					type="button"
-					data-plan-id={ plan.id }
-					onClick={ () => onRestore( plan ) }
-				>
-					Restore
+					Delete
 				</button>
 			</div>
 		) ),
@@ -141,6 +134,7 @@ const REFUSAL = {
  * @return {Promise} The mocked response.
  */
 const respond = ( options ) => {
+	if ( options.path.endsWith( '/impact' ) ) { return Promise.resolve( { products: [ 'Coffee' ] } ); }
 	if ( options.method === 'PATCH' ) {
 		return Promise.reject( REFUSAL );
 	}
@@ -206,66 +200,24 @@ describe( 'PlanManager status changes', () => {
 		} );
 	};
 
-	it.each( [ 'Archive', 'Restore' ] )(
-		'shows every reason when %s is refused',
-		async ( label ) => {
-			await render( [ PLAN ] );
-			await click( label );
-
-			expect( apiFetch ).toHaveBeenCalledWith(
-				expect.objectContaining( {
-					method: 'PATCH',
-					data: expect.objectContaining( {
-						status: label === 'Archive' ? 'archived' : 'active',
-					} ),
-				} )
-			);
-			expect( getErrorNotices() ).toEqual( [
-				'billing_policy.period: Must be one of day, week, month, and year. billing_policy.interval: Must be 1 or greater.',
-			] );
-		}
-	);
-
-	it( 'refuses to restore a plan whose active twin is loaded', async () => {
-		await render( [ ARCHIVED_TWIN, ACTIVE_TWIN ] );
-		await click( 'Restore', ARCHIVED_TWIN.id );
-
-		expect( getPatches() ).toEqual( [] );
-		expect( getErrorNotices() ).toEqual( [ RESTORE_REFUSAL ] );
+	it( 'warns about affected products and keeps the plan when cancelled', async () => {
+		window.confirm = jest.fn( () => false );
+		await render( [ ACTIVE_TWIN ] );
+		await click( 'Delete' );
+		expect( window.confirm ).toHaveBeenCalledWith( expect.stringContaining( 'Coffee' ) );
+		expect( apiFetch.mock.calls.some( ( [ r ] ) => r.method === 'DELETE' ) ).toBe( false );
 	} );
-
-	it( 'sends the restore when no active plan matches', async () => {
-		await render( [ ARCHIVED_TWIN, ACTIVE_OTHER ] );
-		await click( 'Restore', ARCHIVED_TWIN.id );
-
-		expect( getPatches() ).toEqual( [
-			expect.objectContaining( {
-				path: expect.stringMatching( /\/7$/ ),
-				data: expect.objectContaining( { status: 'active' } ),
-			} ),
-		] );
-		expect( getErrorNotices() ).not.toContain( RESTORE_REFUSAL );
+	it( 'permanently deletes only after confirmation', async () => {
+		window.confirm = jest.fn( () => true );
+		await render( [ ACTIVE_TWIN ] );
+		await click( 'Delete' );
+		expect( apiFetch ).toHaveBeenCalledWith( expect.objectContaining( { method: 'DELETE', path: expect.stringContaining( '/8' ) } ) );
 	} );
-
-	it( 'saves an edit to an archived plan whose active twin is loaded', async () => {
-		await render( [ ARCHIVED_TWIN, ACTIVE_TWIN ] );
-		await click( 'Edit', ARCHIVED_TWIN.id );
+	it( 'refuses edits duplicating an existing plan', async () => {
+		await render( [ ACTIVE_TWIN, { ...ACTIVE_TWIN, id: 12 } ] );
+		await click( 'Edit', 8 );
 		await click( 'Save' );
-
-		expect( getPatches() ).toEqual( [
-			expect.objectContaining( {
-				path: expect.stringMatching( /\/7$/ ),
-				data: expect.objectContaining( { name: 'Renamed' } ),
-			} ),
-		] );
-	} );
-
-	it( 'does not save an edit to an active plan that matches another', async () => {
-		await render( [ { ...ARCHIVED_TWIN, status: 'active' }, ACTIVE_TWIN ] );
-		await click( 'Edit', ARCHIVED_TWIN.id );
-		await click( 'Save' );
-
-		expect( getPatches() ).toEqual( [] );
-		expect( document.body.textContent ).toContain( 'Duplicate warning' );
+		expect( container.textContent ).toContain( 'Duplicate warning' );
+		expect( getPatches() ).toHaveLength( 0 );
 	} );
 } );

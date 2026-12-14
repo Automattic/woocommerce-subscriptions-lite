@@ -107,7 +107,8 @@ final class StoreApiExtension {
 		}
 
 		$product = $cart_item['data'] ?? null;
-		$base    = $product instanceof WC_Product ? (float) $product->get_regular_price() : 0.0;
+		$original = $product instanceof WC_Product && $product->get_id() ? wc_get_product( $product->get_id() ) : null;
+		$base = $original ? (float) $original->get_price() : ( $product instanceof WC_Product ? (float) $product->get_regular_price() : 0.0 );
 
 		return [
 			'plan_id'          => (int) $plan->get_id(),
@@ -190,7 +191,15 @@ final class StoreApiExtension {
 				break;
 			}
 		}
-		return [ 'has_subscriptions' => $has ];
+		$data = $has ? \Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement::data() : [];
+		$wallet = [];
+		if ( ! empty( $data['quote'] ) && \Automattic\WooCommerce\SubscriptionsLite\Checkout\ExpressWallet::gateway_id() ) {
+			foreach ( [ 'product-express', 'cart-express', 'checkout-express' ] as $surface ) {
+				$terms = \Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement::data( null, $surface, $data['quote'] );
+				$wallet[ $surface ] = [ 'disclosure' => $terms['record']['disclosure'], 'summary' => $terms['summary'], 'proof' => $terms['proof'] ];
+			}
+		}
+		return [ 'wallet' => $wallet, 'has_subscriptions' => $has, 'agreement_html' => $data['html'] ?? '', 'summary_html' => $data['summary'] ?? '', 'proof' => $data['proof'] ?? '', 'button_label' => $has ? (string) get_option( 'wcsl_order_button', '' ) : '' ];
 	}
 
 	/**
@@ -200,6 +209,11 @@ final class StoreApiExtension {
 	 */
 	public function get_cart_schema(): array {
 		return [
+			'wallet' => [ 'type' => 'object', 'readonly' => true ],
+				'agreement_html' => [ 'type' => 'string', 'readonly' => true ],
+			'summary_html' => [ 'type' => 'string', 'readonly' => true ],
+			'proof' => [ 'type' => 'string', 'readonly' => true ],
+			'button_label' => [ 'type' => 'string', 'readonly' => true ],
 			'has_subscriptions' => [
 				'description' => __( 'Whether the cart contains at least one subscription line.', 'woocommerce-subscriptions-lite' ),
 				'type'        => 'boolean',
