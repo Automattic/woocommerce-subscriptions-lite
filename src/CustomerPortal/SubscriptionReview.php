@@ -109,6 +109,9 @@ final class SubscriptionReview {
 
 	private static function arguments( ContractView $c, string $action, array $data, bool $merchant ): array {
 		$args = [];
+		if ( 'renew' === $action ) {
+			$args['payment'] = RenewalProcessor::payment_for_review( $c );
+		}
 		if ( in_array( $action, [ 'address','edit' ], true ) ) {
 			$args['quote'] = SubscriptionEdits::quote( $c, $action, $data );
 		}
@@ -135,7 +138,7 @@ final class SubscriptionReview {
 	}
 
 	private static function fingerprint( ContractView $c, array $args ): string {
-		return hash( 'sha256', wp_json_encode( [ $c->get_status(), $c->get_payment_token_id(), $c->get_billing_total(), $c->get_next_payment_gmt(), $c->get_end_gmt(), $c->get_items(), $c->get_addresses(), $c->get_plan_snapshot() ? $c->get_plan_snapshot()->get_id() : null, SubscriptionLifecycle::state( $c->get_id() ), $args ] ) );
+		return hash( 'sha256', wp_json_encode( [ $c->get_customer_id(), $c->get_status(), $c->get_currency(), $c->get_payment_method(), $c->get_payment_token_id(), $c->get_billing_total(), $c->get_next_payment_gmt(), $c->get_end_gmt(), $c->get_items(), $c->get_addresses(), $c->get_plan_snapshot() ? $c->get_plan_snapshot()->get_id() : null, SubscriptionLifecycle::state( $c->get_id() ), $args ] ) );
 	}
 
 	public static function describe( ContractView $c, string $action, array $args ): string {
@@ -183,7 +186,13 @@ final class SubscriptionReview {
 				return sprintf( 'Pause on %s and resume on %s. No payments are taken while paused. Recurring charges restart on the resume date.', Formatting::date( $pause ), Formatting::date( $resume ) );
 			case 'suspend': return 'Access and renewals stop immediately. A payment already being processed may still complete.';
 			case 'reissue': return 'Create a replacement for the cancelled renewal using current subscription terms. Send the invoice from the order if needed.';
-			case 'renew': return 'Create and charge a renewal today for ' . $price . '. Continuing while stock is insufficient can oversell the product.';
+			case 'renew':
+				$payment = $args['payment'];
+				$amount = html_entity_decode( wp_strip_all_tags( wc_price( $payment['total'], [ 'currency' => $payment['currency'] ] ) ), ENT_QUOTES, 'UTF-8' );
+				$charge = $payment['order_id']
+					? sprintf( __( 'Charge %1$s %2$s today for unpaid renewal order #%3$d.', 'woocommerce-subscriptions-lite' ), $amount, $payment['currency'], $payment['order_id'] )
+					: sprintf( __( 'Create and charge a renewal today for %1$s %2$s.', 'woocommerce-subscriptions-lite' ), $amount, $payment['currency'] );
+				return $charge . ' ' . __( 'Continuing while stock is insufficient can oversell the product.', 'woocommerce-subscriptions-lite' );
 			case 'trash': return 'Move this ended subscription to Trash? Its orders and history are kept.';
 			case 'delete': return 'Permanently delete this subscription, its history and all recorded customer agreements? Local rules may require you to keep these records. WooCommerce orders remain. This cannot be undone.';
 			case 'restore': return 'Return this subscription to the list with its previous status.';
@@ -222,7 +231,7 @@ final class SubscriptionReview {
 					self::edit( $target, $action, $args, $draft, $checked );
 					if ( in_array( $action, [ 'delete','trash' ], true ) ) { $url = \Automattic\WooCommerce\SubscriptionsLite\Admin\PageController::page_url(); }
 				} elseif ( 'renew' === $action ) {
-					$order = ( new RenewalProcessor() )->renew_now( $id );
+					$order = ( new RenewalProcessor() )->renew_now( $id, $args['payment'] ?? [] );
 					if ( is_wp_error( $order ) || ! $order ) { throw new \DomainException( is_wp_error( $order ) ? $order->get_error_message() : 'Renewal could not be started.' ); }
 					$message[] = sprintf( 'Renewal order #%d is %s.', $order->get_id(), wc_get_order_status_name( $order->get_status() ) );
 				} else {

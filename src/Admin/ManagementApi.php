@@ -425,8 +425,8 @@ final class ManagementApi {
 				$notice_required = $notice_required || 'edit' === $action;
 				$reviews[] = [ 'id' => $id, 'summary' => $draft['summary'], 'quote' => $args['quote'] ?? null, 'choose_rate' => ! empty( $args['choose_rate'] ) ];
 				if ( in_array( $action, [ 'reactivate', 'renew' ], true ) || ( 'resume' === $action && empty( $args['resume_gmt'] ) ) ) {
-					$currency = $contract->get_currency();
-					$totals[ $currency ] = ( $totals[ $currency ] ?? 0 ) + (float) $contract->get_billing_total();
+					$currency = $args['payment']['currency'] ?? $contract->get_currency();
+					$totals[ $currency ] = ( $totals[ $currency ] ?? 0 ) + (float) ( $args['payment']['total'] ?? $contract->get_billing_total() );
 				}
 			} catch ( \DomainException $error ) {
 				$skipped[] = [ 'id' => $id, 'message' => $error->getMessage() ];

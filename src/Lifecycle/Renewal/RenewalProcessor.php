@@ -53,6 +53,42 @@ final class RenewalProcessor {
 	 */
 	public const REASON_ORDER_BUILD_FAILED = 'order-build-failed';
 
+	/** A retry collects the outstanding order, even if future renewals have been repriced. */
+	public static function payment_for_review( ContractView $contract ): array {
+		$head = Cycles::get_latest( $contract->get_id() );
+		if ( ! $head || CycleStatus::PROCESSING === $head->get_status() ) {
+			throw new \DomainException( __( 'There is no renewal available to charge.', 'woocommerce-subscriptions-lite' ) );
+		}
+
+		$retry = in_array( $head->get_status(), [ CycleStatus::PENDING, CycleStatus::FAILED ], true );
+		$order = $retry && $head->get_order_id() ? wc_get_order( $head->get_order_id() ) : false;
+		if ( $order instanceof WC_Order && ! Settlement::is_dead( $order ) ) {
+			if ( ! $order->has_status( [ OrderStatus::PENDING, OrderStatus::FAILED, OrderStatus::CHECKOUT_DRAFT ] ) ) {
+				throw new \DomainException( __( 'The renewal order is no longer awaiting payment.', 'woocommerce-subscriptions-lite' ) );
+			}
+			return [ 'cycle_id' => $head->get_id() ] + self::order_payment( $order );
+		}
+
+		return [
+			'cycle_id' => $head->get_id(),
+			'order_id' => null,
+			'currency' => $retry ? $head->get_currency() : $contract->get_currency(),
+			'total'    => wc_format_decimal( $contract->get_billing_total(), wc_get_price_decimals() ),
+			'gateway'  => (string) $contract->get_payment_method(),
+			'tokens'   => $contract->get_payment_token_id() ? [ (int) $contract->get_payment_token_id() ] : [],
+		];
+	}
+
+	private static function order_payment( WC_Order $order ): array {
+		return [
+			'order_id' => $order->get_id(),
+			'currency' => $order->get_currency(),
+			'total'    => wc_format_decimal( $order->get_total(), wc_get_price_decimals() ),
+			'gateway'  => $order->get_payment_method(),
+			'tokens'   => array_map( 'intval', $order->get_payment_tokens() ),
+		];
+	}
+
 	/**
 	 * Renew `$contract` for the period due at `$anchor` under `$lock` (the dispatcher's or
 	 * Renew now's), registered as held in this request; every engine write passes it.
@@ -62,10 +98,12 @@ final class RenewalProcessor {
 	 * @param DateTimeImmutable $now      The current moment.
 	 * @param bool              $manual   Whether a person asked for the renewal (retries a failed cycle).
 	 * @param ContractLock      $lock     The held lock on the contract.
+	 * @param bool              $new_period Whether this is the first period after resuming.
+	 * @param array|null        $reviewed_payment Payment approved by the manager, if applicable.
 	 * @return WC_Order|null The renewal order; null when nothing was renewed (in flight,
 	 *                       awaiting payment, no valid billing terms, or the order could not be built).
 	 */
-	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock, bool $new_period = false ): ?WC_Order {
+	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock, bool $new_period = false, ?array $reviewed_payment = null ): ?WC_Order {
 		$contract_id = $contract->get_id();
 		$terms       = ContractTerms::get_billing_terms_for( $contract );
 		$head        = Cycles::get_latest( $contract_id );
@@ -106,6 +144,14 @@ final class RenewalProcessor {
 			$order->save();
 		}
 
+		if ( null !== $reviewed_payment ) {
+			// Order hooks can run after the locked check. Verify the actual handoff too.
+			$reviewed_payment['order_id'] = $reviewed_payment['order_id'] ?? $order->get_id();
+			unset( $reviewed_payment['cycle_id'] );
+			if ( self::order_payment( $order ) !== $reviewed_payment ) {
+				throw new \DomainException( __( 'The renewal payment changed. Review it again.', 'woocommerce-subscriptions-lite' ) );
+			}
+		}
 		$this->collect_payment( $contract, $cycle, $order, $now, $lock );
 
 		return $order;
@@ -117,10 +163,11 @@ final class RenewalProcessor {
 	 * renewal. The contract and its head are read after acquiring.
 	 *
 	 * @param int $contract_id Contract id.
+	 * @param array|null $reviewed_payment Payment approved by the manager, if applicable.
 	 * @return WC_Order|WP_Error|null The renewal order; a lock conflict when another operation holds
 	 *                                the lock; null when the contract is not renewable now.
 	 */
-	public function renew_now( int $contract_id ) {
+	public function renew_now( int $contract_id, ?array $reviewed_payment = null ) {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
@@ -136,13 +183,16 @@ final class RenewalProcessor {
 			if ( null === $contract || ! self::can_renew_now( $contract ) ) {
 				return null;
 			}
+			if ( null !== $reviewed_payment && self::payment_for_review( $contract ) !== $reviewed_payment ) {
+				throw new \DomainException( __( 'The renewal payment changed. Review it again.', 'woocommerce-subscriptions-lite' ) );
+			}
 
 			$utc    = new DateTimeZone( 'UTC' );
 			$now    = new DateTimeImmutable( 'now', $utc );
 			$head   = Cycles::get_latest( $contract_id );
 			$anchor = $contract->get_next_payment_gmt() ?? ( null === $head ? null : $head->get_ends_at_gmt() );
 
-			return $this->renew( $contract, null === $anchor ? $now : new DateTimeImmutable( $anchor, $utc ), $now, true, $lock );
+			return $this->renew( $contract, null === $anchor ? $now : new DateTimeImmutable( $anchor, $utc ), $now, true, $lock, false, $reviewed_payment );
 		} finally {
 			if ( $acquired ) {
 				HeldLocks::release( $lock );

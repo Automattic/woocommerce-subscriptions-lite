@@ -6,6 +6,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\ManagementApi;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\SubscriptionList;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WP_REST_Request;
@@ -204,6 +205,85 @@ final class ManagementApiTest extends LiteIntegrationTestCase {
 		$this->assertNull( $this->get_contract( $id )->get_lock_state() );
 		$this->assertSame( 409, $this->request( 'POST', '/confirm', [ 'token' => $review['token'] ] )->get_status() );
 		$this->assertSame( 1, $this->charge_count() );
+	}
+
+	private function failed_renewal(): int {
+		$this->support_engine_charges( 'cod', 'failed' );
+		$id = $this->create_contract(
+			$this->create_customer(),
+			[
+				'date_paid'      => gmdate( 'Y-m-d H:i:s', time() - 33 * DAY_IN_SECONDS ),
+				'payment_method' => 'cod',
+				'price'          => '100',
+			]
+		);
+		( new RenewalProcessor() )->renew_now( $id );
+		$this->assertSame( 'past-due', $this->get_contract( $id )->get_status() );
+		$this->assertSame( 1, $this->charge_count() );
+		$this->support_engine_charges( 'cod' );
+		return $id;
+	}
+
+	public function test_renew_now_reviews_the_existing_debt_after_a_future_price_edit(): void {
+		$id      = $this->failed_renewal();
+		$product = wc_get_product( $this->get_contract( $id )->get_items()[0]['product_id'] );
+		$product->set_virtual( true );
+		$product->save();
+		$edit = $this->review( [ $id ], 'edit', [ 'qty' => [ 1 ], 'price' => [ 80 ] ] );
+		$this->request( 'POST', '/confirm', [ 'token' => $edit['token'] ] );
+		$this->assertEquals( 80, $this->get_contract( $id )->get_billing_total() );
+		$order_id = Contracts::get_cycles( $id, 1 )[0]->get_order_id();
+		$review   = $this->review( [ $id ], 'renew', [] );
+		$this->assertStringContainsString( '$100.00', $review['reviews'][0]['summary'] );
+		$this->assertEquals( 100, $review['totals']->USD );
+		$sent = [];
+		add_action(
+			'woocommerce_subscriptions_engine_scheduled_payment_cod',
+			static function ( $order ) use ( &$sent ) {
+				$sent[] = [ $order->get_id(), $order->get_currency(), (float) $order->get_total() ];
+			},
+			5
+		);
+		$result = $this->request( 'POST', '/confirm', [ 'token' => $review['token'] ] );
+		$this->assertSame( [ $id ], $result->get_data()['changed'] );
+		$this->assertSame( [ [ $order_id, 'USD', 100.0 ] ], $sent );
+	}
+
+	public function test_renew_now_refuses_a_changed_unpaid_order(): void {
+		$id    = $this->failed_renewal();
+		$order = wc_get_order( Contracts::get_cycles( $id, 1 )[0]->get_order_id() );
+		foreach ( [ 'total', 'currency' ] as $field ) {
+			$review = $this->review( [ $id ], 'renew', [] );
+			if ( 'total' === $field ) {
+				$order->set_total( '110' );
+			} else {
+				$order->set_currency( 'EUR' );
+			}
+			$order->save();
+			$result = $this->request( 'POST', '/confirm', [ 'token' => $review['token'] ] );
+			$this->assertSame( [], $result->get_data()['changed'] );
+			$this->assertSame( 1, $this->charge_count() );
+			$this->assertSame( 'failed', Contracts::get_cycles( $id, 1 )[0]->get_status() );
+			$this->assert_lock_released( $id );
+		}
+		$review = $this->review( [ $id ], 'renew', [] );
+		$this->assertEquals( 110, $review['totals']->EUR );
+	}
+
+	public function test_renew_now_checks_the_new_order_after_gateway_preparation(): void {
+		$this->support_engine_charges( 'cod' );
+		$id     = $this->fixture();
+		$review = $this->review( [ $id ], 'renew', [] );
+		add_action(
+			'woocommerce_subscriptions_lite_prepare_renewal_payment',
+			static function ( $order ) {
+				$order->set_currency( 'EUR' );
+			}
+		);
+		$result = $this->request( 'POST', '/confirm', [ 'token' => $review['token'] ] );
+		$this->assertSame( [], $result->get_data()['changed'] );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assert_lock_released( $id );
 	}
 
 	public function test_item_price_edit_is_previewed_then_applied_without_a_notification_gate(): void {
