@@ -719,29 +719,22 @@ final class ContractCreationHandler {
 	}
 
 	/**
-	 * Decide the outcome from the terms saved on the product lines, never the live plan. Returns
-	 * the single plan's terms when they cover every product line; a `reason` when a subscription
-	 * was intended but the order cannot be one contract (terms unreadable, not billable, or of
-	 * several plans; a line without a plan); or neither when no line has a plan.
+	 * Decide the outcome from the terms saved on the product lines, never the live plan; terms
+	 * from any writer (REST line meta, imports) are trusted when they can be billed. Returns the
+	 * single plan's terms when they cover every product line; a `reason` when the order cannot be
+	 * one contract (terms unreadable, not billable, or of several plans; a line without a plan);
+	 * or neither when no line has a plan.
 	 *
 	 * @param WC_Order $order The paid order.
 	 * @return array{plan_snapshot: PlanSnapshot|null, reason: string|null}
 	 */
 	private function classify_order( WC_Order $order ): array {
+		$plan_items     = OrderUtil::get_items_with_plan( $order );
+		$has_plain      = count( $order->get_items() ) > count( $plan_items ); // A product line with no plan.
 		$plan_snapshots = [];
-		$has_plain      = false; // A product line with no plan.
 		$unavailable    = false; // A line whose saved terms cannot be used.
 
-		foreach ( $order->get_items() as $item ) {
-			if ( ! $item instanceof WC_Order_Item_Product ) {
-				continue;
-			}
-
-			if ( ! $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) ) {
-				$has_plain = true;
-				continue;
-			}
-
+		foreach ( $plan_items as $item ) {
 			$plan_snapshot = PlanSnapshot::from_order_item( $item );
 			if ( null === $plan_snapshot || ! $plan_snapshot->can_be_billed() ) {
 				$unavailable = true;

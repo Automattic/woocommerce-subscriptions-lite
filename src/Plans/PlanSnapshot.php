@@ -169,13 +169,17 @@ final class PlanSnapshot {
 	}
 
 	/**
-	 * The terms as stored: the saved payload, including fields this version does not read, with
-	 * the fields it reads written over it.
+	 * The terms as stored: the saved payload, with the fields this version reads written over it.
+	 * A newer version's payload is returned unchanged, since this version cannot know its shape.
 	 *
 	 * @return array<array-key, mixed>
 	 */
 	public function to_payload(): array {
-		return array_merge(
+		if ( $this->is_newer_version() ) {
+			return $this->payload;
+		}
+
+		return array_replace(
 			$this->payload,
 			[
 				'selling_plan_id' => $this->selling_plan_id,

@@ -1278,7 +1278,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * Regex for the engine's history entry insert (`Contracts::add_history_entry()`), for {@see self::fail_next_query()}.
 	 */
 	protected static function history_insert(): string {
-		return '/^INSERT INTO ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACT_HISTORY ), '/' ) . ' /';
+		return self::insert_into( SchemaInstaller::TABLE_CONTRACT_HISTORY );
 	}
 
 	/**

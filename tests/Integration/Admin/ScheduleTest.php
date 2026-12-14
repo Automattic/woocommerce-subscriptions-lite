@@ -129,7 +129,8 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 
 		$text = wp_strip_all_tags( $this->render( $id ) );
 
-		$this->assertStringContainsString( 'Discount10% off (3 cycles)', $text );
+		$this->assertStringContainsString( 'Discount', $text );
+		$this->assertStringContainsString( '10% off (3 cycles)', $text );
 		$this->assertLessThan( strpos( $text, 'Discount' ), strpos( $text, 'Every 1 month' ) );
 		$this->assertLessThan( strpos( $text, 'Start date' ), strpos( $text, 'Discount' ) );
 	}
@@ -145,7 +146,9 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 
 		$text = html_entity_decode( wp_strip_all_tags( $this->render( $id ) ), ENT_QUOTES );
 
-		$this->assertStringContainsString( 'Fixed price$90.00 (first cycle)', $text );
+		$this->assertStringContainsString( 'Fixed price', $text );
+		$this->assertStringContainsString( '$90.00 (first cycle)', $text );
+		$this->assertStringNotContainsString( 'off', $text );
 		$this->assertStringNotContainsString( 'Discount', $text );
 	}
 

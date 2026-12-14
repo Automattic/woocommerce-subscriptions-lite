@@ -127,6 +127,19 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $this->logged_messages );
 	}
 
+	public function test_a_newer_version_is_copied_unchanged_even_where_this_version_cannot_read_it(): void {
+		$payload = [
+			'selling_plan_id' => 'plan-7',
+			'billing_policy'  => [ 'interval' => 1 ],
+			'pricing_policy'  => 'ref:42',
+		];
+
+		$snapshot = PlanSnapshot::from_view( $this->store_snapshot( $payload, PlanSnapshot::SCHEMA_VERSION + 1 ) );
+
+		$this->assertSame( 0, $snapshot->get_selling_plan_id() );
+		$this->assertSame( $payload, $snapshot->to_payload() );
+	}
+
 	public function test_the_current_version_is_not_newer(): void {
 		$this->assertFalse( PlanSnapshot::from_plan( $this->make_plan() )->is_newer_version() );
 	}
