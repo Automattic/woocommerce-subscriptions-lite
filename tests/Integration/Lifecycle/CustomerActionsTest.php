@@ -18,6 +18,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -174,11 +175,61 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	public function test_the_owner_resumes_and_pays_a_paused_subscription(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract( 'paused', null );
+		$total = $this->get_contract( $contract_id )->get_billing_total();
+		$locked = false;
+		add_action(
+			'woocommerce_subscriptions_lite_event',
+			static function ( $type, $contract ) use ( $contract_id, &$locked ) {
+				if ( 'agreement' === $type && $contract_id === $contract->get_id() ) {
+					$locked = null !== HeldLocks::get( $contract_id );
+				}
+			},
+			10,
+			2
+		);
 		$response = $this->post_action( $contract_id, 'resume', [ 'confirmed' => true, 'checked' => true ] );
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_response_data( $response )['status'] );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( 1, $this->charge_count() );
+		$this->assertTrue( $locked );
+		$entries = $this->get_history( $contract_id, 'agreement' );
+		$this->assertCount( 1, $entries );
+		$terms = $entries[0]->get_payload()['agreement'];
+		$this->assertSame( 'rest', $terms['surface'] );
+		$this->assertSame( $total, $terms['after'] );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_customer_resume_requires_consent_when_the_checkbox_is_enabled(): void {
+		wp_set_current_user( $this->owner_id );
+		$id = $this->seed_owned_contract( 'paused', null );
+		update_option( 'wcsl_agreement_checkbox', 'yes' );
+		$response = $this->post_action( $id, 'resume', [ 'confirmed' => true, 'checked' => false ] );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'paused', $this->get_contract( $id )->get_status() );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( [], $this->get_history( $id, 'agreement' ) );
+		$this->assert_lock_released( $id );
+	}
+
+	public function test_customer_resume_rejects_a_price_change_after_preparing_the_agreement(): void {
+		wp_set_current_user( $this->owner_id );
+		$id = $this->seed_owned_contract( 'paused', null );
+		// Simulate another request saving a new price between quoting and applying the action.
+		$edit = static function ( $value ) use ( $id, &$edit ) {
+			remove_filter( 'pre_option_wcsl_agreement_checkbox', $edit );
+			Contracts::update( $id, [ 'extension_slug' => Package::EXTENSION_SLUG, 'billing_total' => '42.00' ] );
+			return $value;
+		};
+		add_filter( 'pre_option_wcsl_agreement_checkbox', $edit );
+		$response = $this->post_action( $id, 'resume', [ 'confirmed' => true, 'checked' => true ] );
+		$this->assertEquals( 42, $this->get_contract( $id )->get_billing_total() );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( 'paused', $this->get_contract( $id )->get_status() );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( [], $this->get_history( $id, 'agreement' ) );
+		$this->assert_lock_released( $id );
 	}
 
 	public function test_a_merchant_resuming_must_choose_a_date_or_an_immediate_charge(): void {

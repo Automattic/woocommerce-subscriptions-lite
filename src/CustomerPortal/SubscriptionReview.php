@@ -141,6 +141,13 @@ final class SubscriptionReview {
 		return hash( 'sha256', wp_json_encode( [ $c->get_customer_id(), $c->get_status(), $c->get_currency(), $c->get_payment_method(), $c->get_payment_token_id(), $c->get_billing_total(), $c->get_next_payment_gmt(), $c->get_end_gmt(), $c->get_items(), $c->get_addresses(), $c->get_plan_snapshot() ? $c->get_plan_snapshot()->get_id() : null, SubscriptionLifecycle::state( $c->get_id() ), $args ] ) );
 	}
 
+	/** Check the terms in a server-prepared review against the current contract. */
+	public static function matches( ContractView $contract, array $draft ): bool {
+		$id = $contract->get_id();
+		return isset( $draft['data'][ $id ], $draft['hashes'][ $id ] )
+			&& self::fingerprint( $contract, $draft['data'][ $id ] ) === $draft['hashes'][ $id ];
+	}
+
 	public static function describe( ContractView $c, string $action, array $args ): string {
 		$format = static function( $n ) use ( $c ) { return html_entity_decode( wp_strip_all_tags( wc_price( $n, [ 'currency' => $c->get_currency() ] ) ), ENT_QUOTES, 'UTF-8' ); };
 		$price = $format( $c->get_billing_total() );
@@ -208,7 +215,7 @@ final class SubscriptionReview {
 		$url = null;
 		foreach ( $draft['data'] as $id => $args ) {
 			$target = $merchant ? Contracts::get( $id ) : Contracts::get_for_customer( $id, get_current_user_id() );
-			if ( ! $target || ! self::eligible( $target, $action, $merchant, $id !== $draft['id'] ) || self::fingerprint( $target, $args ) !== $draft['hashes'][ $id ] ) {
+			if ( ! $target || ! self::eligible( $target, $action, $merchant, $id !== $draft['id'] ) || ! self::matches( $target, $draft ) ) {
 				$message[] = "#$id changed since the review. Review it again.";
 				continue;
 			}
@@ -220,7 +227,7 @@ final class SubscriptionReview {
 						throw new \DomainException( __( 'Another change is in progress. Try again.', 'woocommerce-subscriptions-lite' ) );
 					}
 					$target = $merchant ? Contracts::get( $id ) : Contracts::get_for_customer( $id, get_current_user_id() );
-					if ( ! $target || ! self::eligible( $target, $action, $merchant, $id !== $draft['id'] ) || self::fingerprint( $target, $args ) !== $draft['hashes'][ $id ] ) {
+					if ( ! $target || ! self::eligible( $target, $action, $merchant, $id !== $draft['id'] ) || ! self::matches( $target, $draft ) ) {
 						throw new \DomainException( __( 'This subscription changed. Review it again.', 'woocommerce-subscriptions-lite' ) );
 					}
 				}
@@ -276,7 +283,7 @@ final class SubscriptionReview {
 		if ( ! $lock ) { throw new \DomainException( 'Another change is in progress. Try again.' ); }
 		try {
 			$c = Contracts::get( $id );
-			if ( ! $c || self::fingerprint( $c, $args ) !== $draft['hashes'][ $id ] || ! self::eligible( $c, $action, $draft['merchant'], $id !== $draft['id'] ) ) { throw new \DomainException( 'This subscription changed. Review it again.' ); }
+			if ( ! $c || ! self::matches( $c, $draft ) || ! self::eligible( $c, $action, $draft['merchant'], $id !== $draft['id'] ) ) { throw new \DomainException( 'This subscription changed. Review it again.' ); }
 			switch ( $action ) {
 				case 'trash':
 					Contracts::update_meta( $id, Package::EXTENSION_SLUG, '_wcsl_trash', $c->get_status(), null, $lock );

@@ -15,6 +15,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractActions;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionControls;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionReview;
@@ -38,6 +39,43 @@ final class CustomerActions {
 	 * The engine capability for reading one contract.
 	 */
 	private const READ_CAPABILITY = 'read_subscription_contract';
+
+	/** Keep the reviewed terms, payment and agreement under one contract lock. */
+	private static function apply_customer_payment( ContractView $contract, string $action, array $input ) {
+		$id   = $contract->get_id();
+		$lock = null;
+		try {
+			$token  = $input['payment_token_id'] ?? $contract->get_payment_token_id();
+			$review = SubscriptionReview::prepare( $contract, $action, [ 'token' => $token ], false );
+			$lock   = HeldLocks::acquire( $id, 'lifecycle-action' );
+			if ( ! $lock ) {
+				return HeldLocks::get_conflict( $id ) ?? SubscriptionLifecycle::error();
+			}
+
+			$current = Contracts::get_for_customer( $id, get_current_user_id() );
+			if ( ! $current || ! SubscriptionReview::matches( $current, $review ) ) {
+				return SubscriptionLifecycle::error( __( 'This subscription changed. Review it again.', 'woocommerce-subscriptions-lite' ) );
+			}
+
+			$total = $current->get_billing_total();
+			$terms = Agreement::change_record( $action, $review['summary'], SubscriptionControls::LABELS[ $action ], ! empty( $input['checked'] ), $total, $total );
+			$terms['surface'] = 'rest';
+			$args = $review['data'][ $id ];
+			$args['consent_record'] = $terms;
+			$args['agreement'] = $review['summary'];
+			$result = SubscriptionLifecycle::act( $id, $action, $args, false );
+			if ( ! is_wp_error( $result ) && 'resume' === $action ) {
+				History::add( $result, 'agreement', [ 'payload' => [ 'agreement' => $terms ] ] );
+			}
+			return $result;
+		} catch ( \DomainException $error ) {
+			return SubscriptionLifecycle::error( $error->getMessage() );
+		} finally {
+			if ( $lock ) {
+				HeldLocks::release( $lock );
+			}
+		}
+	}
 
 	/**
 	 * Register the actions on `init` and the draft rule. Called once from the bootstrap.
@@ -78,23 +116,12 @@ final class CustomerActions {
 							return SubscriptionLifecycle::error( __( 'Choose whether to resume now or on a date.', 'woocommerce-subscriptions-lite' ) );
 						}
 						if ( ! $merchant && in_array( $action, [ 'resume', 'reactivate' ], true ) ) {
-							try {
-								$review = SubscriptionReview::prepare( $c, $action, [ 'token' => $args['payment_token_id'] ?? $c->get_payment_token_id() ], false );
-								$terms = Agreement::change_record( $action, $review['summary'], SubscriptionControls::LABELS[ $action ], ! empty( $args['checked'] ), $c->get_billing_total(), $c->get_billing_total() );
-							} catch ( \DomainException $error ) {
-								return SubscriptionLifecycle::error( $error->getMessage() );
-							}
-							$args += $review['data'][ $c->get_id() ];
-							$terms['surface'] = 'rest';
-							$args['consent_record'] = $terms;
-							$args['agreement'] = $review['summary'];
+							$result = self::apply_customer_payment( $c, $action, $args );
+						} else {
+							$result = SubscriptionLifecycle::act( $c->get_id(), $action, $args, $merchant );
 						}
-						$result = SubscriptionLifecycle::act( $c->get_id(), $action, $args, $merchant );
 						if ( is_wp_error( $result ) ) {
 							return new \WP_Error( $result->get_error_code(), $result->get_error_message(), [ 'status' => 409 ] );
-						}
-						if ( 'resume' === $action && isset( $terms ) ) {
-							History::add( $result, 'agreement', [ 'payload' => [ 'agreement' => $terms ] ] );
 						}
 						return $result;
 					},
