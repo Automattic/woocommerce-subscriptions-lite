@@ -1,4 +1,10 @@
-import { useEffect, useRef, useState } from '@wordpress/element';
+import {
+	lazy,
+	Suspense,
+	useEffect,
+	useRef,
+	useState,
+} from '@wordpress/element';
 import {
 	Button,
 	Card,
@@ -6,6 +12,7 @@ import {
 	CardHeader,
 	Notice,
 	SelectControl,
+	Spinner,
 	TabPanel,
 	TextareaControl,
 	TextControl,
@@ -13,7 +20,11 @@ import {
 } from '@wordpress/components';
 import { DataForm } from '@wordpress/dataviews/wp';
 import { __ } from '@wordpress/i18n';
-import { PlansApp } from '../plans/app';
+import ScreenBoundary from '../screen-boundary';
+
+const PlansApp = lazy( () =>
+	import( /* webpackChunkName: "subscription-plans" */ '../plans/app' )
+);
 
 const config = window.wcSubscriptionsLitePlans?.preferences || {
 	fields: [],
@@ -501,7 +512,11 @@ export function SettingsApp() {
 										'woocommerce-subscriptions-lite'
 									) }
 								</p>
-								<PlansApp />
+								<ScreenBoundary>
+									<Suspense fallback={ <Spinner /> }>
+										<PlansApp />
+									</Suspense>
+								</ScreenBoundary>
 							</>
 						) : (
 							<div className="wcsl-settings__form">

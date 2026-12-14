@@ -20,28 +20,13 @@ import {
 import { arrowLeft, moreVertical } from '@wordpress/icons';
 import { __, sprintf } from '@wordpress/i18n';
 import {
-	ActionModal,
+	displayDate,
 	ACTION_LABELS,
 	API,
 	DESTRUCTIVE_ACTIONS,
 	money,
-} from './action-modal';
-
-export function displayDate( value, timezone = 'UTC' ) {
-	if ( ! value ) {
-		return __( 'Not scheduled', 'woocommerce-subscriptions-lite' );
-	}
-	const date = new Date(
-		value.includes( 'T' ) ? value : `${ value.replace( ' ', 'T' ) }Z`
-	);
-	return Number.isNaN( date.getTime() )
-		? value
-		: new Intl.DateTimeFormat( undefined, {
-				dateStyle: 'medium',
-				timeStyle: 'short',
-				timeZone: timezone,
-		  } ).format( date );
-}
+} from './shared';
+import { ActionModal } from './dialog';
 
 function Fact( { label, children } ) {
 	return (
@@ -543,7 +528,7 @@ function Orders( { orders, timezone } ) {
 	);
 }
 
-export function SubscriptionDetail( { id, onBack } ) {
+export default function SubscriptionDetail( { id, onBack } ) {
 	const headingRef = useRef( null );
 	const [ detail, setDetail ] = useState( null );
 	const [ loading, setLoading ] = useState( true );

@@ -3,11 +3,11 @@
  *
  * The create/edit experience lives in ./components/plan-manager and its
  * registry-driven form/table. This component exists only as the mount target
- * referenced by ../index.js.
+ * loaded by the Plans tab.
  */
 
 import { PlanManager } from './components/plan-manager';
 
-export function PlansApp() {
+export default function PlansApp() {
 	return <PlanManager />;
 }

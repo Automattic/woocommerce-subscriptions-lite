@@ -35,9 +35,29 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 	}
 
 	public function tear_down(): void {
+		wp_dequeue_script( 'wc-subscriptions-lite-management' );
+		wp_dequeue_style( 'wc-subscriptions-lite-management' );
 		$_GET     = [];
 		$_REQUEST = [];
 		parent::tear_down();
+	}
+
+	public function test_management_loads_shared_runtime_without_settings_or_product_scripts(): void {
+		PageController::enqueue_assets();
+
+		$handle = 'wc-subscriptions-lite-management';
+		$shared = 'wc-subscriptions-lite-dataviews';
+		$this->assertTrue( wp_script_is( $handle, 'enqueued' ) );
+		$this->assertStringEndsWith( '/admin-management.js', wp_scripts()->registered[ $handle ]->src );
+		$this->assertStringEndsWith( '/style-admin-management.css', wp_styles()->registered[ $handle ]->src );
+		$this->assertContains( $shared, wp_styles()->registered[ $handle ]->deps );
+		$this->assertContains( $shared, wp_scripts()->registered[ $handle ]->deps );
+		$this->assertContains( 'wc-subscriptions-lite-runtime', wp_scripts()->registered[ $shared ]->deps );
+		$this->assertContains( 'react', wp_scripts()->registered[ $shared ]->deps );
+		$this->assertNotContains( 'wp-notices', wp_scripts()->registered[ $handle ]->deps );
+		$this->assertFalse( wp_script_is( 'wc-subscriptions-lite-admin-react', 'enqueued' ) );
+		$this->assertFalse( wp_script_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) );
+		$this->assertFalse( wp_style_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) );
 	}
 
 	public function test_real_pagination_reports_the_true_total(): void {

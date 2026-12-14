@@ -10,17 +10,11 @@ import {
 	Tooltip,
 } from '@wordpress/components';
 import { DataViews } from '@wordpress/dataviews/wp';
-import {
-	useCallback,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-} from '@wordpress/element';
+import { useEffect, useMemo, useRef, useState } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { download, settings, chevronDown, chevronUp } from '@wordpress/icons';
-import { SubscriptionDetail, displayDate } from './detail';
-import { ActionModal } from './action-modal';
+import { displayDate } from './shared';
+import { ActionModal } from './dialog';
 
 const config = window.wcSubscriptionsLiteManagement || {};
 const api = config.restBase || '/wc/v3/subscriptions-lite/manage';
@@ -59,10 +53,11 @@ const bulkActions = [
 
 function initialView() {
 	const query = new URLSearchParams( window.location.search );
+	const display = window.history.state?.wcslDisplay;
 	return {
 		type: 'table',
 		titleField: 'id',
-		fields: defaultFields,
+		fields: display?.fields ?? defaultFields,
 		search: query.get( 's' ) || '',
 		filters: filterKeys
 			.filter( ( key ) => query.get( key ) )
@@ -77,7 +72,7 @@ function initialView() {
 		},
 		page: Number( query.get( 'paged' ) ) || 1,
 		perPage: Number( query.get( 'per_page' ) ) || 20,
-		layout: { density: 'comfortable' },
+		layout: display?.layout ?? { density: 'comfortable' },
 	};
 }
 
@@ -348,22 +343,14 @@ function Metrics( { data, onFilter, days, onDays } ) {
 	);
 }
 
-export function ManagementApp() {
+export default function SubscriptionList( { openDetail, restoreFocus } ) {
 	const [ view, setView ] = useState( initialView );
-	const [ detailId, setDetailId ] = useState( () => {
-		const params = new URLSearchParams( window.location.search );
-		return params.get( 'action' ) === 'view'
-			? Number( params.get( 'id' ) )
-			: 0;
-	} );
 	const titleRef = useRef( null );
-	const previousDetail = useRef( detailId );
 	useEffect( () => {
-		if ( previousDetail.current && ! detailId ) {
+		if ( restoreFocus ) {
 			titleRef.current?.focus();
 		}
-		previousDetail.current = detailId;
-	}, [ detailId ] );
+	}, [ restoreFocus ] );
 	const [ days, setDays ] = useState(
 		() =>
 			Number(
@@ -400,9 +387,6 @@ export function ManagementApp() {
 	}, [ view, days, metric ] );
 
 	useEffect( () => {
-		if ( detailId ) {
-			return undefined;
-		}
 		let current = true;
 		const timer = setTimeout( () => {
 			setLoading( true );
@@ -434,7 +418,7 @@ export function ManagementApp() {
 			current = false;
 			clearTimeout( timer );
 		};
-	}, [ request, revision, detailId ] );
+	}, [ request, revision ] );
 
 	useEffect( () => {
 		const params = new URLSearchParams( request );
@@ -443,52 +427,16 @@ export function ManagementApp() {
 		params.set( 's', view.search || '' );
 		params.delete( 'search' );
 
-		if ( detailId ) {
-			params.set( 'action', 'view' );
-			params.set( 'id', String( detailId ) );
-			const manage = new URLSearchParams( window.location.search ).get(
-				'manage'
-			);
-			if ( manage ) {
-				params.set( 'manage', manage );
-			}
-		}
+		// Keep display preferences when the list unmounts during navigation.
 		window.history.replaceState(
-			{},
+			{
+				...window.history.state,
+				wcslDisplay: { fields: view.fields, layout: view.layout },
+			},
 			'',
 			window.location.pathname + '?' + params
 		);
-	}, [ request, detailId, view.page, view.search ] );
-
-	const openDetail = useCallback( ( id ) => {
-		const url = new URL( window.location.href );
-		url.searchParams.delete( 'manage' );
-		if ( id ) {
-			url.searchParams.set( 'action', 'view' );
-			url.searchParams.set( 'id', String( id ) );
-		} else {
-			url.searchParams.delete( 'action' );
-			url.searchParams.delete( 'id' );
-		}
-		window.history.pushState( {}, '', url );
-		setDetailId( id );
-	}, [] );
-
-	useEffect( () => {
-		const restoreLocation = () => {
-			const query = new URLSearchParams( window.location.search );
-			setDetailId(
-				query.get( 'action' ) === 'view'
-					? Number( query.get( 'id' ) )
-					: 0
-			);
-			setView( initialView() );
-			setDays( Number( query.get( 'period' ) ) || 30 );
-			setMetric( query.get( 'metric' ) || '' );
-		};
-		window.addEventListener( 'popstate', restoreLocation );
-		return () => window.removeEventListener( 'popstate', restoreLocation );
-	}, [] );
+	}, [ request, view.page, view.search, view.fields, view.layout ] );
 
 	const changeView = ( next ) => {
 		const changed =
@@ -748,18 +696,6 @@ export function ManagementApp() {
 		[ 'cancelled', __( 'Cancelled', 'woocommerce-subscriptions-lite' ) ],
 		[ 'trash', __( 'Trash', 'woocommerce-subscriptions-lite' ) ],
 	];
-
-	if ( detailId ) {
-		return (
-			<SubscriptionDetail
-				id={ detailId }
-				onBack={ () => {
-					openDetail( 0 );
-					setRevision( revision + 1 );
-				} }
-			/>
-		);
-	}
 
 	return (
 		<>

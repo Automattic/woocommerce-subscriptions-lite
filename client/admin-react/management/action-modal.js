@@ -14,34 +14,7 @@ import {
 import { DataForm } from '@wordpress/dataviews/wp';
 import { __, _n, sprintf } from '@wordpress/i18n';
 
-export const API = '/wc/v3/subscriptions-lite/manage';
-export const ACTION_LABELS = {
-	edit: __( 'Edit subscription', 'woocommerce-subscriptions-lite' ),
-	pause: __( 'Pause', 'woocommerce-subscriptions-lite' ),
-	'undo-pause': __( 'Undo pause', 'woocommerce-subscriptions-lite' ),
-	skip: __( 'Skip next renewal', 'woocommerce-subscriptions-lite' ),
-	suspend: __( 'Suspend', 'woocommerce-subscriptions-lite' ),
-	resume: __( 'Resume', 'woocommerce-subscriptions-lite' ),
-	cancel: __( 'Cancel subscription', 'woocommerce-subscriptions-lite' ),
-	'undo-cancel': __( 'Undo cancellation', 'woocommerce-subscriptions-lite' ),
-	reactivate: __( 'Reactivate', 'woocommerce-subscriptions-lite' ),
-	renew: __( 'Renew now', 'woocommerce-subscriptions-lite' ),
-	reissue: __(
-		'Create pending renewal order',
-		'woocommerce-subscriptions-lite'
-	),
-	trash: __( 'Move to Trash', 'woocommerce-subscriptions-lite' ),
-	restore: __( 'Restore', 'woocommerce-subscriptions-lite' ),
-	delete: __( 'Delete permanently', 'woocommerce-subscriptions-lite' ),
-};
-export const DESTRUCTIVE_ACTIONS = [ 'cancel', 'trash', 'delete' ];
-
-export function money( amount, currency = 'USD' ) {
-	return new Intl.NumberFormat( undefined, {
-		style: 'currency',
-		currency,
-	} ).format( Number( amount || 0 ) );
-}
+import { API, ACTION_LABELS, DESTRUCTIVE_ACTIONS, money } from './shared';
 
 const dateField = ( id, label ) => ( {
 	id,
@@ -764,7 +737,7 @@ function EditPreview( { quote, detail } ) {
  * @param {Function} props.onSuccess      Refresh after a completed change.
  * @param {string}   props.initialSection Initial editor section.
  */
-export function ActionModal( {
+export default function ActionModal( {
 	items,
 	action,
 	onClose,

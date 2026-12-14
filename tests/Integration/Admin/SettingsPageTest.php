@@ -30,6 +30,8 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function tear_down(): void {
+		wp_dequeue_script( self::SCRIPT_HANDLE );
+		wp_dequeue_style( self::SCRIPT_HANDLE );
 		unset( $_GET['tab'], $GLOBALS['hide_save_button'] );
 		parent::tear_down();
 	}
@@ -69,6 +71,11 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 
 		$this->assertTrue( wp_script_is( self::SCRIPT_HANDLE, 'enqueued' ) );
 		$this->assertTrue( wp_style_is( 'wp-components', 'enqueued' ) );
+		$this->assertStringEndsWith( '/admin-settings.js', wp_scripts()->registered[ self::SCRIPT_HANDLE ]->src );
+		$this->assertStringEndsWith( '/style-admin-settings.css', wp_styles()->registered[ self::SCRIPT_HANDLE ]->src );
+		$this->assertContains( 'wc-subscriptions-lite-dataviews', wp_scripts()->registered[ self::SCRIPT_HANDLE ]->deps );
+		$this->assertFalse( wp_script_is( 'wc-subscriptions-lite-management', 'enqueued' ) );
+		$this->assertFalse( wp_style_is( 'wc-subscriptions-lite-management', 'enqueued' ) );
 
 		// The inline config seeds the React app with the engine REST base, the
 		// extension slug, and the Lite plan order with its route.

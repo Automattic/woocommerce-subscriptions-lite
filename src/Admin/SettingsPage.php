@@ -10,7 +10,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrderController;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
@@ -82,34 +81,9 @@ final class SettingsPage {
 			return;
 		}
 
-		$asset_path = Package::get_path() . '/build/scripts/admin-react.asset.php';
-		$asset      = is_readable( $asset_path ) ? require $asset_path : [
-			'dependencies' => [],
-			'version'      => Package::get_version(),
-		];
+		// The plans editor reads currency formatting from window.wcSettings.
+		AdminAssets::enqueue( 'admin-settings', self::SCRIPT_HANDLE, [ 'wc-settings' ] );
 
-		// Depend on `wc-settings` so WooCommerce prints window.wcSettings (store
-		// currency, locale, etc.); the client reads currency from there instead
-		// of a duplicated payload. If the handle is unavailable the client falls
-		// back to sane defaults.
-		wp_enqueue_script(
-			self::SCRIPT_HANDLE,
-			Package::get_url() . '/build/scripts/admin-react.js',
-			array_merge( $asset['dependencies'] ?? [], [ 'wc-settings' ] ),
-			$asset['version'] ?? Package::get_version(),
-			true
-		);
-
-		wp_set_script_translations(
-			self::SCRIPT_HANDLE,
-			'woocommerce-subscriptions-lite',
-			Package::get_path() . '/languages'
-		);
-
-		// Currency formatting reads WooCommerce's own client-side currency
-		// settings (window.wcSettings) instead of duplicating them here; the
-		// bundle depends on the `wc-settings` script (added by the WooCommerce
-		// dependency-extraction plugin at build time), so the global is present.
 		$config_json = wp_json_encode(
 			[
 				'restBase'      => '/wc/v3/subscriptions-engine/plans',
@@ -131,20 +105,6 @@ final class SettingsPage {
 			'window.wcSubscriptionsLitePlans = ' . $config_json . ';',
 			'before'
 		);
-
-		wp_enqueue_style( 'wp-components' );
-		wp_enqueue_style( 'wp-dataviews' );
-
-		$style_path = Package::get_path() . '/build/scripts/style-admin-react.css';
-		if ( is_readable( $style_path ) ) {
-			wp_enqueue_style(
-				self::SCRIPT_HANDLE,
-				Package::get_url() . '/build/scripts/style-admin-react.css',
-				[ 'wp-components', 'woocommerce_admin_styles' ],
-				$asset['version'] ?? Package::get_version()
-			);
-			wp_style_add_data( self::SCRIPT_HANDLE, 'rtl', 'replace' );
-		}
 	}
 
 	/**

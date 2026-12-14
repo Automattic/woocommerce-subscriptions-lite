@@ -1,7 +1,7 @@
 === WooCommerce Subscriptions Lite ===
 Contributors: automattic
 Tags: subscriptions, recurring payments, woocommerce
-Requires at least: 6.9
+Requires at least: 7.1
 Requires PHP: 7.4
 Stable tag: 0.0.1-dev
 License: GPLv3 or later

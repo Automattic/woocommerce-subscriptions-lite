@@ -1,9 +1,8 @@
 /**
  * Classic-scripts build (admin bundles).
  *
- * Builds the classic admin script bundles - `admin-react.*` and `admin-php.*`
- * plus their extracted `style-admin-*.css` (and RTL variants) - into
- * `build/scripts/`.
+ * Settings and management share one DataViews runtime and stylesheet.
+ * Management loads its list, detail and action dialog on demand.
  *
  * This config owns `build/scripts/` outright: Interactivity API view modules
  * (ESM script modules) are NOT built here - ALL of them live in
@@ -26,12 +25,22 @@ const sharedPlugins = defaultConfig.plugins.filter(
 module.exports = {
 	...defaultConfig,
 	entry: {
-		'admin-react': path.resolve(
-			process.cwd(),
-			'client',
-			'admin-react',
-			'index.js'
-		),
+		'admin-dataviews': {
+			import: [
+				'@wordpress/dataviews/wp',
+				'./client/admin-react/dataviews/style.scss',
+			],
+			// Changing a page chunk should only invalidate its small URL map.
+			runtime: 'admin-runtime',
+		},
+		'admin-settings': {
+			import: './client/admin-react/index.js',
+			dependOn: 'admin-dataviews',
+		},
+		'admin-management': {
+			import: './client/admin-react/management/index.js',
+			dependOn: 'admin-dataviews',
+		},
 		'admin-php': path.resolve(
 			process.cwd(),
 			'client',
@@ -48,6 +57,7 @@ module.exports = {
 	},
 	output: {
 		...defaultConfig.output,
+		uniqueName: 'woocommerce-subscriptions-lite',
 		path: path.resolve( process.cwd(), 'build', 'scripts' ),
 	},
 	plugins: [

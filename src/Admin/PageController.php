@@ -2,7 +2,7 @@
 /**
  * PageController - the WooCommerce > Subscriptions admin page.
  *
- * Registers the submenu under WooCommerce, enqueues the page's one stylesheet,
+ * Registers the submenu under WooCommerce, enqueues the management application,
  * and dispatches between the list view and the contract detail view. It also
  * owns the per-user flash-notice plumbing the row-action handlers post their
  * outcomes through, and the URL/action-name constants those handlers and the
@@ -19,7 +19,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
-use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\SubscriptionControls;
 
@@ -118,33 +117,9 @@ final class PageController {
 		DetailRenderer::setup( $id );
 	}
 
-	/**
-	 * Enqueue the admin stylesheet. Fires only on this page's screen.
-	 *
-	 * Loads the compiled stylesheet from `build/` (authored as SCSS, built by
-	 * wp-scripts) and versions it from the generated asset manifest. The
-	 * `woocommerce_admin_styles` dependency pulls in WooCommerce's order-status
-	 * badge chrome - WooCommerce registers that handle on every admin page but
-	 * only enqueues it on its own screens, so naming it here loads it on this
-	 * screen too, with our overrides layered on top.
-	 */
+	/** Load the management application only on the subscriptions screen. */
 	public static function enqueue_assets(): void {
 		ManagementPage::enqueue();
-		$asset_path = Package::get_path() . '/build/scripts/admin-php.asset.php';
-		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
-		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
-
-		// @wordpress/scripts extracts the SCSS imported from the admin entry to
-		// `style-admin-php.css` (the `style-` prefix is its convention for an entry's
-		// stylesheet); the matching `style-admin-php-rtl.css` is picked up via the
-		// `rtl` style data below.
-		wp_enqueue_style(
-			'wc-subscriptions-lite-admin-php',
-			Package::get_url() . '/build/scripts/style-admin-php.css',
-			[ 'woocommerce_admin_styles' ],
-			$version
-		);
-		wp_style_add_data( 'wc-subscriptions-lite-admin-php', 'rtl', 'replace' );
 	}
 
 	/**
