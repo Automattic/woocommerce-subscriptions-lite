@@ -10,7 +10,7 @@
  * `one_time_fees`; other keys are ignored) are validated. Billing is checked on
  * every create, on every write that leaves the plan active, and on any write that
  * changes the stored billing payload, whatever the status (an archived plan still
- * prices the carts and orders that carry it). Only a write to a plan that is not
+ * prices the carts that carry it). Only a write to a plan that is not
  * active and keeps its stored billing skips it, so a plan with unusable stored
  * billing can still be archived; restoring it checks billing again. Each problem is
  * added to the collector with an engine error code, a translated field-free message

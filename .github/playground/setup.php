@@ -15,9 +15,9 @@
 declare( strict_types=1 );
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 
@@ -92,7 +92,7 @@ try {
 	$woocommerce_subscriptions_lite_customer->save();
 
 	// One subscription for the logged-in admin, created the way checkout creates it: an
-	// order whose line carries the chosen plan becomes a subscription when it is paid.
+	// order whose line carries the chosen plan's terms becomes a subscription when it is paid.
 	// The line is priced as the cart prices it: the product's price under the plan.
 	$woocommerce_subscriptions_lite_price = PriceCalculator::for_plan( $woocommerce_subscriptions_lite_monthly )
 		->unit_price( (float) $woocommerce_subscriptions_lite_product->get_price() );
@@ -108,8 +108,8 @@ try {
 	);
 	foreach ( $woocommerce_subscriptions_lite_order->get_items() as $woocommerce_subscriptions_lite_item ) {
 		$woocommerce_subscriptions_lite_item->update_meta_data(
-			CartPlanHooks::SELLING_PLAN_ID_KEY,
-			(string) $woocommerce_subscriptions_lite_monthly->get_id()
+			PlanSnapshot::ORDER_ITEM_META_KEY,
+			PlanSnapshot::from_plan( $woocommerce_subscriptions_lite_monthly )->to_array()
 		);
 		$woocommerce_subscriptions_lite_item->save();
 	}

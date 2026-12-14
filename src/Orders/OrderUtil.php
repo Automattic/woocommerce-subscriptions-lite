@@ -9,7 +9,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Orders;
 
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use WC_Order;
 use WC_Order_Item_Product;
@@ -22,18 +22,29 @@ defined( 'ABSPATH' ) || exit;
 final class OrderUtil {
 
 	/**
-	 * Whether the order has a line carrying a Lite plan.
+	 * Whether the order has a line carrying a Lite plan's terms.
 	 *
 	 * @param WC_Order $order The order.
 	 */
 	public static function has_item_with_plan( WC_Order $order ): bool {
+		return [] !== self::get_items_with_plan( $order );
+	}
+
+	/**
+	 * The order's lines carrying a Lite plan's terms: the lines a subscription bills.
+	 *
+	 * @param WC_Order $order The order.
+	 * @return array<int, WC_Order_Item_Product>
+	 */
+	public static function get_items_with_plan( WC_Order $order ): array {
+		$items = [];
 		foreach ( $order->get_items() as $item ) {
-			if ( $item instanceof WC_Order_Item_Product && (int) $item->get_meta( CartPlanHooks::SELLING_PLAN_ID_KEY ) > 0 ) {
-				return true;
+			if ( $item instanceof WC_Order_Item_Product && $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) ) {
+				$items[] = $item;
 			}
 		}
 
-		return false;
+		return $items;
 	}
 
 	/**

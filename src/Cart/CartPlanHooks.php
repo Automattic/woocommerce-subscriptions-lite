@@ -20,9 +20,9 @@
  *     the Blocks cart automatically). Frequency lives on the price, not here.
  *  5. `woocommerce_cart_item_price` / `_subtotal` - append the cadence to the
  *     classic price/subtotal ("$21.60 / month").
- *  6. `woocommerce_checkout_create_order_line_item` - copy `_wcsl_selling_plan_id`
- *     onto the order line item; `Checkout\ContractCreationHandler`
- *     reads it. Fires for both classic and Blocks checkout.
+ *  6. `woocommerce_checkout_create_order_line_item` - save the plan's terms on the
+ *     order line item ({@see PlanSnapshot}); `Checkout\ContractCreationHandler`
+ *     reads them. Fires for both classic and Blocks checkout.
  *  7. `woocommerce_check_cart_items` / `woocommerce_store_api_validate_cart_item` -
  *     refuse checkout while a line's plan could not be read, is no longer
  *     available, or is missing on a subscription-only product.
@@ -52,6 +52,7 @@ use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
@@ -65,8 +66,8 @@ defined( 'ABSPATH' ) || exit;
 final class CartPlanHooks {
 
 	/**
-	 * The one carrier key: `_wcsl_selling_plan_id` on cart item data AND on the order
-	 * line item, so the symbol is greppable end-to-end.
+	 * The plan id's key in the add-to-cart request and on cart item data. The order
+	 * line item carries the plan's terms instead ({@see PlanSnapshot::ORDER_ITEM_META_KEY}).
 	 */
 	public const SELLING_PLAN_ID_KEY = '_wcsl_selling_plan_id';
 
@@ -287,8 +288,8 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Copy `_wcsl_selling_plan_id` onto the order line item. Same key as the cart
-	 * item; consumed by `ContractCreationHandler`.
+	 * Save the plan's terms on the order line item, so a later plan change does not reach
+	 * the order; consumed by `ContractCreationHandler`.
 	 *
 	 * Gated on the same {@see self::resolve_line_plan()} resolution the pricing and
 	 * display use: a line whose plan no longer resolves is priced as one-time,
@@ -313,7 +314,7 @@ final class CartPlanHooks {
 		if ( ! $plan instanceof PlanView ) {
 			return;
 		}
-		$order_item->add_meta_data( self::SELLING_PLAN_ID_KEY, (int) $plan->get_id(), true );
+		$order_item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array(), true );
 	}
 
 	/**

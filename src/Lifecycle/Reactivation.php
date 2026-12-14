@@ -19,7 +19,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractPlans;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDate;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
@@ -119,7 +119,7 @@ final class Reactivation {
 	/**
 	 * The next payment after a hold.
 	 *
-	 * A future anchor is kept; a past-due one is rolled forward by whole plan cadences until
+	 * A future anchor is kept; a past-due one is rolled forward by whole cadences until
 	 * it is in the future ({@see BillingTerms::get_next_due_after()}), or floored at `$now`
 	 * when there is no cadence; no anchor leaves the contract unscheduled. A rolled anchor off
 	 * the billing-day schedule carries the billing day it re-anchored to.
@@ -139,7 +139,7 @@ final class Reactivation {
 			return new BillingDate( $next_payment, null );
 		}
 
-		$terms = ContractPlans::get_billing_terms_for( $contract );
+		$terms = ContractTerms::get_billing_terms_for( $contract );
 		if ( null === $terms ) {
 			return new BillingDate( $now, null );
 		}

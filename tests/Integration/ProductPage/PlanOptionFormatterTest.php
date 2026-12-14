@@ -16,6 +16,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -262,5 +263,86 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', PlanOptionFormatter::cadence_suffix( $plan ) );
 		$this->assertSame( '', PlanOptionFormatter::plan_label( $plan ) );
 		$this->assertSame( '', PlanOptionFormatter::format_frequency( $plan ) );
+	}
+
+	/**
+	 * @dataProvider provide_saved_discounts
+	 *
+	 * @param array<int, array<string, mixed>> $policies Pricing entries.
+	 * @param string                           $expected Discount text.
+	 */
+	public function test_format_terms_discount( array $policies, string $expected ): void {
+		$terms = PricingTerms::from_array( [ 'policies' => $policies ] );
+
+		$this->assertSame( $expected, self::as_text( PlanOptionFormatter::format_terms_discount( $terms, 'USD' ) ) );
+	}
+
+	/**
+	 * @return array<string, array{0: array<int, array<string, mixed>>, 1: string}>
+	 */
+	public function provide_saved_discounts(): array {
+		$percentage = [
+			'type'  => 'percentage',
+			'value' => 10,
+		];
+		$amount     = [
+			'type'  => 'fixed_amount',
+			'value' => 5,
+		];
+
+		return [
+			'percentage'                  => [ [ $percentage ], '10% off' ],
+			'amount'                      => [ [ $amount ], '$5.00 off' ],
+			'fixed price'                 => [
+				[
+					[
+						'type'  => 'price',
+						'value' => 8,
+					],
+				],
+				'$8.00',
+			],
+			'first cycle'                 => [ [ $percentage + [ 'duration_cycles' => 1 ] ], '10% off (first cycle)' ],
+			'several cycles'              => [ [ $amount + [ 'duration_cycles' => 3 ] ], '$5.00 off (3 cycles)' ],
+			'a later start'               => [ [ $percentage + [ 'starting_cycle' => 2 ] ], '10% off (from cycle 2)' ],
+			'limit and start'             => [
+				[
+					$percentage + [
+						'duration_cycles' => 3,
+						'starting_cycle'  => 2,
+					],
+				],
+				'10% off (3 cycles) (from cycle 2)',
+			],
+			'one cycle with a late start' => [
+				[
+					$percentage + [
+						'duration_cycles' => 1,
+						'starting_cycle'  => 2,
+					],
+				],
+				'10% off (1 cycle) (from cycle 2)',
+			],
+			'the first entry only'        => [ [ $amount, $percentage ], '$5.00 off' ],
+			'no discount'                 => [ [], '' ],
+			'a zero discount'             => [ [ [ 'value' => 0 ] + $percentage ], '' ],
+			'BOGO'                        => [ [ [ 'type' => 'bogo' ] ], '' ],
+		];
+	}
+
+	public function test_format_terms_discount_uses_the_given_currency(): void {
+		$terms = PricingTerms::from_array(
+			[
+				'policies' => [
+					[
+						'type'  => 'fixed_amount',
+						'value' => 5,
+					],
+				],
+			]
+		);
+
+		$this->assertSame( 'USD', get_woocommerce_currency() );
+		$this->assertSame( "\u{20AC}5.00 off", self::as_text( PlanOptionFormatter::format_terms_discount( $terms, 'EUR' ) ) );
 	}
 }

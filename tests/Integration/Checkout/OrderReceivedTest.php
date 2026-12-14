@@ -15,7 +15,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderReceived;
@@ -50,43 +49,45 @@ final class OrderReceivedTest extends LiteIntegrationTestCase {
 
 		$this->assertStringContainsString( 'Related subscriptions', $html, 'The related-subscriptions section renders.' );
 		$this->assertStringContainsString( 'woocommerce-orders-table', $html, 'It reuses the WooCommerce orders-table markup so the theme styles it.' );
-		$this->assertStringContainsString( '/ month', $html, 'The amount carries the plan cadence, read from the shared Formatter.' );
+		$this->assertStringContainsString( '/ month', $html, 'The amount carries the saved cadence, read from the shared Formatter.' );
 		$this->assertStringContainsString( 'wc-subscriptions-lite-manage-subscription', $html, 'The View link renders.' );
 		$this->assertStringContainsString( '#' . $contract_id, $html, 'The row shows the contract number.' );
 		$this->assertStringContainsString( (string) $contract_id, $html, 'The View link targets the contract.' );
 	}
 
-	public function test_shows_the_cadence_of_an_archived_plan(): void {
-		$contract = Contracts::get( $this->create_contract( $this->create_customer(), [ 'period' => 'week' ] ) );
-		$this->set_plan_status( (int) $contract->get_selling_plan_id(), PlanStatus::ARCHIVED );
+	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan.
+	 */
+	public function test_shows_the_saved_cadence_after_the_plan_changes( string $change ): void {
+		$contract = $this->get_contract( $this->create_contract( $this->create_customer(), [ 'period' => 'week' ] ) );
+		$this->change_plan( (int) $contract->get_selling_plan_id(), $change );
+		$this->fail_every_query( self::plan_read() );
 
 		$this->assertStringContainsString( '/ week', $this->render( (int) $contract->get_origin_order_id() ) );
 	}
 
-	public function test_shows_no_cadence_for_a_plan_owned_by_another_extension(): void {
+	public function test_shows_no_cadence_without_saved_terms(): void {
 		$contract_id = $this->create_contract( $this->create_customer() );
-		$foreign     = $this->make_plan( 'week', 1, null, [ 'extension_slug' => 'other-extension' ] );
-		$updated     = Contracts::update(
-			$contract_id,
-			[
-				'extension_slug'  => Package::EXTENSION_SLUG,
-				'selling_plan_id' => $foreign->get_id(),
-			]
-		);
-		$this->assertNotNull( $updated );
+		$this->remove_terms( $contract_id );
 
-		$html = $this->render( (int) Contracts::get( $contract_id )->get_origin_order_id() );
+		$html = $this->render( (int) $this->get_contract( $contract_id )->get_origin_order_id() );
 
 		$this->assertStringContainsString( 'Related subscriptions', $html, 'The summary still renders.' );
-		$this->assertStringNotContainsString( '/ week', $html, 'Another extension\'s plan is not read as the contract\'s terms.' );
+		$this->assertStringNotContainsString( '/ month', $html );
 	}
 
-	public function test_shows_no_cadence_when_the_plan_billing_is_unusable(): void {
-		$contract = Contracts::get( $this->create_contract( $this->create_customer() ) );
+	public function test_shows_no_cadence_when_the_saved_billing_is_unusable(): void {
+		$contract_id = $this->create_contract( $this->create_customer() );
 		// A known period with a digit-string interval: a tolerant read would render "/ week",
 		// only the strict read contract creation uses refuses it.
-		$this->update_plan_unvalidated(
-			(int) $contract->get_selling_plan_id(),
+		$plan = $this->make_unvalidated_plan(
+			'week',
+			1,
+			null,
 			[
 				'billing_policy' => [
 					'period'   => 'week',
@@ -94,8 +95,9 @@ final class OrderReceivedTest extends LiteIntegrationTestCase {
 				],
 			]
 		);
+		$this->store_terms( $contract_id, $plan );
 
-		$html = $this->render( (int) $contract->get_origin_order_id() );
+		$html = $this->render( (int) $this->get_contract( $contract_id )->get_origin_order_id() );
 
 		$this->assertStringContainsString( 'Related subscriptions', $html, 'The summary still renders.' );
 		$this->assertStringNotContainsString( '/ week', $html, 'No cadence is shown for unusable billing.' );
@@ -194,12 +196,12 @@ final class OrderReceivedTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
 
-	public function test_renders_nothing_and_logs_when_the_plan_cannot_be_read(): void {
+	public function test_renders_nothing_and_logs_when_the_saved_terms_cannot_be_read(): void {
 		$contract_id = $this->create_contract( $this->create_customer() );
 		$order_id    = (int) Contracts::get( $contract_id )->get_origin_order_id();
 		$this->capture_log();
 
-		$this->fail_next_query( self::plan_read() );
+		$this->fail_next_query( self::snapshot_read() );
 
 		$this->assertSame( '', $this->render( $order_id ), 'No partial summary.' );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );

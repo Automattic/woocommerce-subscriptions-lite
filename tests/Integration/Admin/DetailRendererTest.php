@@ -15,6 +15,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
+use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
 /**
@@ -87,6 +89,59 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 
 		$this->assertStringContainsString( 'Subscription #' . $id, $html );
 		$this->assertStringNotContainsString( 'wc-subs-lite-lock-notice', $html );
+	}
+
+	/**
+	 * @testWith [1, true]
+	 *           [0, false]
+	 *
+	 * @param int  $newer_by How much newer than this plugin's the version of the saved terms is.
+	 * @param bool $warns    Whether the screen warns.
+	 */
+	public function test_terms_saved_by_a_newer_version_show_a_warning( int $newer_by, bool $warns ): void {
+		$id = $this->create_contract( $this->create_customer() );
+		$this->link_terms( $id, Package::EXTENSION_SLUG, PlanSnapshot::SCHEMA_VERSION + $newer_by );
+
+		$html        = $this->render_detail( $id );
+		$has_warning = false !== strpos( $html, 'saved by a newer version of the plugin' );
+
+		$this->assertStringContainsString( 'Subscription #' . $id, $html );
+		$this->assertSame( $warns, $has_warning );
+	}
+
+	public function test_no_terms_show_no_newer_version_warning(): void {
+		$id = $this->create_contract( $this->create_customer() );
+		$this->remove_terms( $id );
+
+		$this->assertStringNotContainsString( 'newer version', $this->render_detail( $id ) );
+	}
+
+	public function test_another_extensions_terms_show_no_newer_version_warning(): void {
+		$id = $this->seed_foreign_contract( $this->create_customer() );
+		$this->link_terms( $id, self::FOREIGN_EXTENSION_SLUG, PlanSnapshot::SCHEMA_VERSION + 1 );
+
+		$html = $this->render_detail( $id );
+
+		$this->assertStringContainsString( 'Subscription #' . $id, $html );
+		$this->assertStringNotContainsString( 'newer version', $html );
+	}
+
+	/**
+	 * Link terms saved in `$schema_version` to a contract.
+	 *
+	 * @param int    $id             Contract id.
+	 * @param string $extension_slug The contract's owner.
+	 * @param int    $schema_version Payload version.
+	 */
+	private function link_terms( int $id, string $extension_slug, int $schema_version ): void {
+		$this->link_plan_snapshot_with_lock(
+			$id,
+			[
+				'extension_slug' => $extension_slug,
+				'schema_version' => $schema_version,
+				'payload'        => PlanSnapshot::from_plan( $this->make_plan() )->to_payload(),
+			]
+		);
 	}
 
 	public function test_a_collapsed_history_box_opens_while_a_note_outcome_waits(): void {

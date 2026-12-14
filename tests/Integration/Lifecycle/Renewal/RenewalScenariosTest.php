@@ -26,6 +26,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedExcept
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
@@ -163,11 +164,11 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A weekly contract started 1 Jan whose plan becomes monthly at its 29 Jan due date renews
+	 * A weekly contract started 1 Jan whose terms become monthly at its 29 Jan due date renews
 	 * for a full month, to 28 Feb, and moves its billing day to the 29th: the due date was off
 	 * the stored day's schedule, so the renewal re-anchors on it.
 	 */
-	public function test_a_plan_switched_from_weekly_to_monthly_renews_a_full_month_and_reanchors(): void {
+	public function test_terms_switched_from_weekly_to_monthly_renew_a_full_month_and_reanchor(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->create_contract(
 			$this->create_customer(),
@@ -183,17 +184,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		}
 		$this->assertSame( '2099-01-29 10:00:00', $this->get_contract( $contract_id )->get_next_payment_gmt() );
 
-		$plan = Plans::update(
-			(int) $this->get_contract( $contract_id )->get_selling_plan_id(),
-			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'billing_policy' => [
-					'period'   => 'month',
-					'interval' => 1,
-				],
-			]
-		);
-		$this->assertNotNull( $plan );
+		$this->store_terms( $contract_id, $this->make_plan( 'month' ) );
 
 		$this->assertSame( 1, $this->run_due_dispatch( new DateTimeImmutable( '2099-01-29 11:00:00', new DateTimeZone( 'UTC' ) ) ) );
 
@@ -551,7 +542,7 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 			]
 		);
 		$this->stamp_plan( $order, $plan );
-		$this->assertNotNull( ( new ContractCreationHandler() )->create_contract( $order, $plan ) );
+		$this->assertNotNull( ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) ) );
 
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
 

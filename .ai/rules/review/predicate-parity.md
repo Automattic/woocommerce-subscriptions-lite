@@ -61,9 +61,9 @@ list whenever a diff introduces a predicate a view consults.
 - `Plans\ProductPlanResolver::get_plans_for_product()` - which plans a product offers.
   Views: `ProductPage\PlanPicker` and `ProductPage\VariationPlanData`. Sinks:
   `is_plan_applicable_to_product()` in `Cart\CartPlanHooks` (add-to-cart validation and
-  cart item data); `Cart\Blocks\StoreApiExtension` and `Checkout\ContractCreationHandler`
-  resolve a line's plan later through `get_line_plan()`, which trusts the plan id the cart
-  item already carries.
+  cart item data); `Cart\Blocks\StoreApiExtension` resolves a cart line's plan later through
+  `get_line_plan()`, which trusts the plan id the cart item already carries. Checkout saves
+  the plan's terms on the order line, and `Checkout\ContractCreationHandler` reads only those.
 - `Lifecycle\Renewal\RenewalProcessor::can_renew_now()` and
   `Lifecycle\Cancellation::can_cancel()` - merchant row actions. Views:
   `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`. Sinks: `renew_now()` and

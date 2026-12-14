@@ -146,31 +146,38 @@ final class ContractDueHandlerTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * The renewal's reads: the plan list (billing terms) and the cycle chain.
-	 *
-	 * @return array<string, array{0: string}>
+	 * A failed read must never read as "no terms", which would clear the schedule: the contract's
+	 * terms are read before the handler runs, so a later tick renews.
 	 */
-	public function provide_renewal_reads(): array {
-		return [
-			'the plan read'  => [ SchemaInstaller::TABLE_PLANS ],
-			'the cycle read' => [ SchemaInstaller::TABLE_CYCLES ],
-		];
+	public function test_a_failed_read_of_the_saved_terms_keeps_the_schedule(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$now         = new DateTimeImmutable( '2026-02-16 00:00:00', new DateTimeZone( 'UTC' ) );
+
+		$this->fail_next_query( self::snapshot_read() );
+		$this->assertSame( 0, $this->run_due_dispatch( $now ) );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( '2026-02-15 00:00:00', $contract->get_next_payment_gmt(), 'The schedule is kept.' );
+		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
+		$this->assertSame( 0, $this->charge_count() );
+
+		$this->run_due_dispatch_after_locks_expire( $now );
+
+		$this->assertSame( 1, $this->charge_count(), 'A later tick renews.' );
 	}
 
 	/**
-	 * A failed read must never read as "no terms" or "no chain", which would clear the schedule:
-	 * the failure reaches the dispatcher, which keeps its lock, so a later tick renews.
-	 *
-	 * @dataProvider provide_renewal_reads
-	 * @param string $table Engine table whose read fails.
+	 * A failed read must never read as "no chain", which would clear the schedule: the failure
+	 * reaches the dispatcher, which keeps its lock, so a later tick renews.
 	 */
-	public function test_a_failed_read_in_the_renewal_keeps_the_schedule_and_the_dispatchers_lock( string $table ): void {
+	public function test_a_failed_cycle_read_in_the_renewal_keeps_the_schedule_and_the_dispatchers_lock(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
 		$now         = new DateTimeImmutable( '2026-02-16 00:00:00', new DateTimeZone( 'UTC' ) );
 		$this->capture_log();
 
-		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( $table ), '/' ) . ' WHERE /' );
+		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE /' );
 		$this->run_due_dispatch( $now );
 
 		$contract = $this->get_contract( $contract_id );

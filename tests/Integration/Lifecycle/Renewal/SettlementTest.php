@@ -211,6 +211,49 @@ final class SettlementTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * @testWith ["edited"]
+	 *           ["archived"]
+	 *           ["deleted"]
+	 *
+	 * @param string $change What happened to the plan.
+	 */
+	public function test_a_payment_arms_the_next_period_on_the_saved_cadence_after_the_plan_changes( string $change ): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->change_plan( (int) $this->get_contract( $contract_id )->get_selling_plan_id(), $change );
+		$this->pay( $order );
+
+		( new Settlement() )->settle( $order, $this->utc( '2026-04-01 00:00:00' ) );
+
+		$this->assertSame( '2026-04-15 00:00:00', $this->get_contract( $contract_id )->get_next_payment_gmt() );
+	}
+
+	/**
+	 * @testWith [false]
+	 *           [true]
+	 *
+	 * @param bool $has_terms Whether the contract has saved terms, which cannot be billed.
+	 */
+	public function test_a_payment_without_valid_saved_terms_clears_the_next_payment_and_logs_once( bool $has_terms ): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		if ( $has_terms ) {
+			$this->store_terms( $contract_id, $this->make_unvalidated_plan( 'fortnight' ) );
+		} else {
+			$this->remove_terms( $contract_id );
+		}
+		$this->pay( $order );
+		$this->capture_log();
+
+		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
+		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( 'no valid saved billing terms' ) );
+	}
+
+	/**
 	 * A contract paid on 31 Dec (billing day 31) whose failed renewal for 31 Jan - 28 Feb is
 	 * paid late: the contract is on hold with no next payment until the payment.
 	 *

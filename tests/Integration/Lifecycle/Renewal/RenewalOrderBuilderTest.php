@@ -76,7 +76,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 		);
 		$cycle       = $this->add_cycle_two( $contract_id, '42.50' );
 
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $cycle );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $cycle );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$reloaded = wc_get_order( $order->get_id() );
@@ -87,7 +87,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'USD', $reloaded->get_currency() );
 		$this->assertSame( 'cod', $reloaded->get_payment_method() );
 		$this->assertSame( 'Cash on delivery', $reloaded->get_payment_method_title() );
-		$this->assertSame( '42.50', $reloaded->get_total() );
+		$this->assertSame( '39.98', $reloaded->get_total(), 'The contract\'s total, not the cycle\'s.' );
 		$this->assertSame( self::BILLING_ADDRESS['address_1'], $reloaded->get_billing_address_1() );
 		$this->assertSame( self::BILLING_ADDRESS['email'], $reloaded->get_billing_email() );
 		$this->assertSame( self::SHIPPING_ADDRESS['address_1'], $reloaded->get_shipping_address_1() );
@@ -126,7 +126,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$reloaded = wc_get_order( $order->get_id() );
@@ -154,7 +154,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( [ $token->get_id() ], array_map( 'intval', $order->get_payment_tokens() ) );
@@ -173,7 +173,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$order = ( new RenewalOrderBuilder() )->build( $contract, $this->add_cycle_two( $contract_id ) );
+		$order = $this->build_renewal_order( $contract, $this->add_cycle_two( $contract_id ) );
 
 		$this->assertNull( $order );
 		$this->assertSame(

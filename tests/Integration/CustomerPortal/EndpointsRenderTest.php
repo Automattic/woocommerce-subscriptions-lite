@@ -485,12 +485,12 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
 
-	public function test_a_failed_plan_read_on_the_detail_page_renders_the_error_notice(): void {
+	public function test_a_failed_read_of_the_saved_terms_on_the_detail_page_renders_the_error_notice(): void {
 		$contract_id = $this->create_contract( $this->customer_id );
 		$endpoints   = new Endpoints();
 		$this->capture_log();
 
-		$this->fail_next_query( self::plan_read() );
+		$this->fail_next_query( self::snapshot_read() );
 		$html = $this->capture(
 			static function () use ( $endpoints, $contract_id ): void {
 				$endpoints->render_detail( $contract_id );

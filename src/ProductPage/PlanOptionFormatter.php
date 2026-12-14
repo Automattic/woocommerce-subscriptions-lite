@@ -4,7 +4,8 @@
  *
  * The single source of truth for how a selling plan reads on the product
  * surfaces: the PDP picker option text (`$21.60 / month (10% off)`) and the
- * admin product-panel table's Frequency and Discount columns. Price math lives
+ * admin product-panel table's Frequency and Discount columns, and how a
+ * subscription's saved discount reads in its schedule box. Price math lives
  * in {@see PriceCalculator}; this class owns formatting and i18n.
  *
  * Two cadence phrasings, both keyed off the billing interval:
@@ -14,9 +15,9 @@
  *    at interval 1, else `Every N months`. The admin `format_frequency()`
  *    column stays explicit (`Every 1 month`) so merchants read the exact config.
  *
- * format() and format_discount() carry wc_price()'s inline HTML (the wrapping
- * price span), so callers rendering to HTML escape with wp_kses_post(), never
- * esc_html(). format_frequency() is plain text; escape it with esc_html().
+ * format(), format_discount() and format_terms_discount() carry wc_price()'s
+ * inline HTML (the wrapping price span), so callers rendering to HTML escape with
+ * wp_kses_post(), never esc_html(). format_frequency() is plain text; escape it with esc_html().
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
  */
@@ -119,6 +120,35 @@ final class PlanOptionFormatter {
 	}
 
 	/**
+	 * Format the discount of saved terms for the admin subscription screen: `10% off`,
+	 * `$5.00 off`, or a fixed price as the amount alone, then its limit (`(first cycle)`,
+	 * `(3 cycles)`) and a later start (`(from cycle 2)`). '' when there is no discount, or for
+	 * BOGO. Carries wc_price() HTML for amounts.
+	 *
+	 * @param PricingTerms $terms    Saved pricing terms.
+	 * @param string       $currency Currency code of the subscription.
+	 * @return string Discount text; escape with wp_kses_post() when rendering.
+	 */
+	public static function format_terms_discount( PricingTerms $terms, string $currency ): string {
+		$first = $terms->get_policies()[0] ?? null;
+		if ( null === $first ) {
+			return '';
+		}
+
+		$discount = self::format_adjustment( $first, null, $currency );
+		if ( '' === $discount ) {
+			return '';
+		}
+
+		$starting_cycle = $first['starting_cycle'] ?? 1;
+		if ( isset( $first['duration_cycles'] ) ) {
+			$discount = self::add_limit( $discount, $first['duration_cycles'], $starting_cycle );
+		}
+
+		return self::add_start( $discount, $starting_cycle );
+	}
+
+	/**
 	 * The frequency read as a customer-facing label: the adjective `Monthly` at
 	 * interval 1, else `Every N months`. Unknown periods at interval 1 fall back
 	 * to the explicit `Every 1 {period}` form.
@@ -165,40 +195,74 @@ final class PlanOptionFormatter {
 			return '';
 		}
 
-		$first          = $policies[0];
-		$value          = $first['value'];
-		$starting_cycle = $first['starting_cycle'] ?? 1;
+		$first  = $policies[0];
+		$suffix = self::format_adjustment( $first, $base_price );
 
-		switch ( $first['type'] ) {
+		return '' === $suffix ? '' : self::add_start( $suffix, $first['starting_cycle'] ?? 1 );
+	}
+
+	/**
+	 * One price adjustment: `10% off`, `$5.00 off`, or a fixed price. With a base price, a fixed
+	 * price reads as what it takes off the base (nothing for an increase); without one, as the
+	 * amount itself. '' for BOGO or an adjustment of nothing.
+	 *
+	 * @param array{type: string, value: float} $policy     The adjustment.
+	 * @param float|null                        $base_price Base price it applies to, if known.
+	 * @param string                            $currency   Currency code; '' for the store's.
+	 */
+	private static function format_adjustment( array $policy, ?float $base_price, string $currency = '' ): string {
+		switch ( $policy['type'] ) {
 			case PricingTerms::TYPE_PERCENTAGE:
-				$suffix = self::percentage_off( $value );
-				break;
+				return self::percentage_off( $policy['value'] );
 			case PricingTerms::TYPE_FIXED_AMOUNT:
-				$suffix = self::amount_off( $value );
-				break;
+				return self::amount_off( $policy['value'], $currency );
 			case PricingTerms::TYPE_PRICE:
-				// A replacement price only reads as a discount when it undercuts
-				// the base; an increase gets no suffix.
-				$suffix = self::amount_off( $base_price - $value );
-				break;
+				return null === $base_price
+					? wc_price( $policy['value'], [ 'currency' => $currency ] )
+					: self::amount_off( $base_price - $policy['value'], $currency );
 			default:
-				$suffix = '';
+				return '';
+		}
+	}
+
+	/**
+	 * Add how many cycles a discount covers: `(first cycle)`, or `(3 cycles)`.
+	 *
+	 * @param string $discount        Discount text.
+	 * @param int    $duration_cycles Cycles it covers.
+	 * @param int    $starting_cycle  Cycle it starts at.
+	 */
+	private static function add_limit( string $discount, int $duration_cycles, int $starting_cycle ): string {
+		if ( 1 === $duration_cycles && 1 === $starting_cycle ) {
+			/* translators: %s: discount (e.g. "10% off"). */
+			return sprintf( __( '%s (first cycle)', 'woocommerce-subscriptions-lite' ), $discount );
 		}
 
-		if ( '' === $suffix ) {
-			return '';
+		return sprintf(
+			/* translators: 1: discount (e.g. "10% off"), 2: number of billing cycles it covers. */
+			_n( '%1$s (%2$d cycle)', '%1$s (%2$d cycles)', $duration_cycles, 'woocommerce-subscriptions-lite' ),
+			$discount,
+			$duration_cycles
+		);
+	}
+
+	/**
+	 * Add the cycle a discount starts at, when that is not the first: `(from cycle 2)`.
+	 *
+	 * @param string $discount       Discount text.
+	 * @param int    $starting_cycle Cycle it starts at.
+	 */
+	private static function add_start( string $discount, int $starting_cycle ): string {
+		if ( $starting_cycle <= 1 ) {
+			return $discount;
 		}
 
-		if ( $starting_cycle > 1 ) {
-			return sprintf(
-				/* translators: 1: discount (e.g. "10% off"), 2: cycle number the discount starts at. */
-				__( '%1$s (from cycle %2$d)', 'woocommerce-subscriptions-lite' ),
-				$suffix,
-				$starting_cycle
-			);
-		}
-
-		return $suffix;
+		return sprintf(
+			/* translators: 1: discount (e.g. "10% off"), 2: cycle number the discount starts at. */
+			__( '%1$s (from cycle %2$d)', 'woocommerce-subscriptions-lite' ),
+			$discount,
+			$starting_cycle
+		);
 	}
 
 	/**
@@ -226,9 +290,10 @@ final class PlanOptionFormatter {
 	/**
 	 * `{wc_price(amount)} off`, or '' when the amount is not a discount.
 	 *
-	 * @param float $amount Discount amount.
+	 * @param float  $amount   Discount amount.
+	 * @param string $currency Currency code; the store's when empty.
 	 */
-	private static function amount_off( float $amount ): string {
+	private static function amount_off( float $amount, string $currency = '' ): string {
 		if ( $amount <= 0.0 ) {
 			return '';
 		}
@@ -236,7 +301,7 @@ final class PlanOptionFormatter {
 		return sprintf(
 			/* translators: %s: wc_price()-formatted discount amount. */
 			__( '%s off', 'woocommerce-subscriptions-lite' ),
-			wc_price( $amount )
+			wc_price( $amount, [ 'currency' => $currency ] )
 		);
 	}
 }

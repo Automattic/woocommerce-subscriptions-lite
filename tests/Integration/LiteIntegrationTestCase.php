@@ -11,8 +11,8 @@
  * flows, so the data under test is shaped exactly like production data.
  * Plans are created through the engine's plan write facade and read back as
  * views, as production code reads them. The engine's `Integration\` classes
- * used here (the schema installer for raw rows, and the due dispatcher that tests
- * drive with a fixed clock) are a documented test-only exemption from the
+ * used here (the schema installer for raw rows, the plan repository for deleted plans,
+ * and the due dispatcher that tests drive with a fixed clock) are a documented test-only exemption from the
  * "consume the engine via the `Api\` facade only" rule.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
@@ -30,13 +30,16 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\HistoryEntryView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
+use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
@@ -45,6 +48,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -340,6 +345,40 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Change a plan after a subscription was sold on it.
+	 *
+	 * @param int    $id     Plan id.
+	 * @param string $change `edited` (it bills every year, without a discount), `archived` or `deleted`.
+	 */
+	protected function change_plan( int $id, string $change ): void {
+		switch ( $change ) {
+			case 'edited':
+				$edited = Plans::update(
+					$id,
+					[
+						'extension_slug' => Package::EXTENSION_SLUG,
+						'billing_policy' => [
+							'period'   => 'year',
+							'interval' => 1,
+						],
+						'pricing_policy' => null,
+					]
+				);
+				$this->assertInstanceOf( PlanView::class, $edited );
+				break;
+			case 'archived':
+				$this->set_plan_status( $id, PlanStatus::ARCHIVED );
+				break;
+			case 'deleted':
+				( new PlanRepository() )->delete( $id, Package::EXTENSION_SLUG );
+				$this->assertNull( Plans::get( $id ) );
+				break;
+			default:
+				$this->fail( 'Unknown plan change: ' . $change );
+		}
+	}
+
+	/**
 	 * Create a paid subscription order for a customer.
 	 *
 	 * Real product, real line item, real addresses - the item and address data
@@ -388,7 +427,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 
 		$this->stamp_plan( $order, $plan );
 
-		$contract = ( new ContractCreationHandler() )->create_contract( $order, $plan );
+		$contract = ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) );
 		$this->assertInstanceOf( ContractView::class, $contract );
 		$contract_id = $contract->get_id();
 
@@ -535,16 +574,49 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Stamp every order line with `$plan`, as the cart writer does at checkout.
+	 * Save the terms of `$plan` on every order line, as the cart writer does at checkout.
 	 *
 	 * @param WC_Order $order The order.
 	 * @param PlanView $plan  The selling plan.
 	 */
 	protected function stamp_plan( WC_Order $order, PlanView $plan ): void {
 		foreach ( $order->get_items() as $item ) {
-			$item->update_meta_data( CartPlanHooks::SELLING_PLAN_ID_KEY, (string) $plan->get_id() );
+			$item->update_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array() );
 			$item->save();
 		}
+	}
+
+	/**
+	 * Store the current terms of `$plan` as the contract's terms, under a test lock.
+	 *
+	 * @param int      $contract_id Contract id.
+	 * @param PlanView $plan        The selling plan.
+	 */
+	protected function store_terms( int $contract_id, PlanView $plan ): void {
+		$lock = $this->hold_lock( $contract_id );
+		try {
+			$contract = ContractTerms::store( $lock, PlanSnapshot::from_plan( $plan ) );
+		} finally {
+			$lock->release();
+		}
+		$this->assertInstanceOf( ContractView::class, $contract );
+	}
+
+	/**
+	 * Unlink the contract's terms, as on a contract that never got any.
+	 *
+	 * @param int $contract_id Contract id.
+	 */
+	protected function remove_terms( int $contract_id ): void {
+		$contract = Contracts::update(
+			$contract_id,
+			[
+				'extension_slug'   => Package::EXTENSION_SLUG,
+				'plan_snapshot_id' => null,
+			]
+		);
+		$this->assertInstanceOf( ContractView::class, $contract );
+		$this->assertNull( $contract->get_plan_snapshot() );
 	}
 
 	/**
@@ -854,6 +926,56 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Store a snapshot under a test lock on the contract, released right after. Defaults to a
+	 * version 1 plan snapshot of Lite.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param array<string, mixed> $args        `Contracts::add_snapshot()` args to add or replace; `payload` is required.
+	 */
+	protected function add_snapshot_with_lock( int $contract_id, array $args ): SnapshotView {
+		$args = array_merge(
+			[
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'type'           => SnapshotType::PLAN,
+				'schema_version' => 1,
+			],
+			$args
+		);
+		$lock = $this->hold_lock( $contract_id, 'test', $args['extension_slug'] );
+		try {
+			return Contracts::add_snapshot( $contract_id, $args, $lock );
+		} finally {
+			$lock->release();
+		}
+	}
+
+	/**
+	 * Store a plan snapshot as {@see self::add_snapshot_with_lock()} does and link it as the
+	 * contract's terms.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param array<string, mixed> $args        `Contracts::add_snapshot()` args to add or replace; `payload` is required.
+	 */
+	protected function link_plan_snapshot_with_lock( int $contract_id, array $args ): void {
+		$snapshot       = $this->add_snapshot_with_lock( $contract_id, $args );
+		$extension_slug = $args['extension_slug'] ?? Package::EXTENSION_SLUG;
+		$lock           = $this->hold_lock( $contract_id, 'test', $extension_slug );
+		try {
+			$linked = Contracts::update(
+				$contract_id,
+				[
+					'extension_slug'   => $extension_slug,
+					'plan_snapshot_id' => $snapshot->get_id(),
+				],
+				$lock
+			);
+		} finally {
+			$lock->release();
+		}
+		$this->assertInstanceOf( ContractView::class, $linked );
+	}
+
+	/**
 	 * Append a cycle under a test lock on the contract, released right after.
 	 *
 	 * @param int                  $contract_id    Contract id.
@@ -1130,9 +1252,44 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Regex for the engine's snapshot reads, for {@see self::fail_next_query()}.
+	 */
+	protected static function snapshot_read(): string {
+		return '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_SNAPSHOTS ), '/' ) . ' WHERE /';
+	}
+
+	/**
+	 * Regex for the engine's snapshot insert (`Contracts::add_snapshot()`), for {@see self::fail_next_query()}.
+	 */
+	protected static function snapshot_insert(): string {
+		return self::insert_into( SchemaInstaller::TABLE_SNAPSHOTS );
+	}
+
+	/**
+	 * Regex for an insert into one of the engine's tables, for {@see self::fail_next_query()}.
+	 *
+	 * @param string $table Engine table, one of the `SchemaInstaller::TABLE_*` constants.
+	 */
+	protected static function insert_into( string $table ): string {
+		return '/^INSERT INTO `?' . preg_quote( SchemaInstaller::get_table_name( $table ), '/' ) . '`? /';
+	}
+
+	/**
 	 * Regex for the engine's history entry insert (`Contracts::add_history_entry()`), for {@see self::fail_next_query()}.
 	 */
 	protected static function history_insert(): string {
-		return '/^INSERT INTO ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACT_HISTORY ), '/' ) . ' /';
+		return self::insert_into( SchemaInstaller::TABLE_CONTRACT_HISTORY );
+	}
+
+	/**
+	 * Build a cycle's renewal order from the items it bills, as the renewal does.
+	 *
+	 * @param ContractView $contract The contract (read with its items and addresses).
+	 * @param CycleView    $cycle    The cycle the order bills.
+	 */
+	protected function build_renewal_order( ContractView $contract, CycleView $cycle ): ?WC_Order {
+		$builder = new RenewalOrderBuilder();
+
+		return $builder->build( $contract, $cycle, $builder->get_billed_items( $contract, $cycle ) );
 	}
 }
