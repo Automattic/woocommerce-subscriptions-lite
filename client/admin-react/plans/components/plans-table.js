@@ -8,6 +8,7 @@
  */
 
 import { DataViews } from '@wordpress/dataviews/wp';
+import { useViewportMatch } from '@wordpress/compose';
 import { VisuallyHidden } from '@wordpress/components';
 import {
 	useCallback,
@@ -25,6 +26,7 @@ import {
 	pencil,
 	trash,
 } from '@wordpress/icons';
+import { EMPTY_VALUE } from '../format';
 
 /**
  * Build DataViews fields from the registry's list columns plus status,
@@ -38,6 +40,7 @@ import {
  * @return {{ fields: Array, columnIds: Array }} Field config.
  */
 function useTableFields( registry, definitions ) {
+	const compact = useViewportMatch( 'medium', '<' );
 	return useMemo( () => {
 		const gripLabel = __( 'Reorder', 'woocommerce-subscriptions-lite' );
 		const fields = [
@@ -91,10 +94,39 @@ function useTableFields( registry, definitions ) {
 			filterBy: false,
 		} );
 
+		// Keep the actions menu in view on small screens. Use the same
+		// field formatters as the desktop columns, including the plan status.
+		if ( compact ) {
+			const details = fields.slice( 1 );
+			const summary = {
+				id: 'plan',
+				label: __( 'Plan', 'woocommerce-subscriptions-lite' ),
+				enableSorting: false,
+				render: ( { item } ) => (
+					<div className="wc-subscriptions-lite-plans__summary">
+						{ details.map( ( field ) => {
+							const value = field.getValue( { item } );
+							return value === EMPTY_VALUE ? null : (
+								<div key={ field.id }>
+									<VisuallyHidden>
+										{ field.label }{ ' ' }
+									</VisuallyHidden>
+									{ value }
+								</div>
+							);
+						} ) }
+					</div>
+				),
+			};
+			return {
+				fields: [ fields[ 0 ], summary ],
+				columnIds: [ 'grip', 'plan' ],
+			};
+		}
 		const columnIds = fields.map( ( field ) => field.id );
 
 		return { fields, columnIds };
-	}, [ registry, definitions ] );
+	}, [ compact, registry, definitions ] );
 }
 
 /**
@@ -107,8 +139,7 @@ function useTableFields( registry, definitions ) {
  * @param {Object}        props.paginationInfo Pagination info.
  * @param {boolean}       props.isLoading      Whether the list is loading.
  * @param {Function}      props.onEdit         Edit callback.
- * @param {Function}      props.onArchive      Archive callback.
- * @param {Function}      props.onRestore      Restore callback.
+ * @param {Function}      props.onDelete       Delete callback.
  * @param {Function}      props.onReorder      Reorder callback, receives id array.
  * @return {Object} PlansTable component.
  */
@@ -177,7 +208,10 @@ export function PlansTable( {
 			},
 			{
 				id: 'delete',
-				label: __( 'Delete permanently', 'woocommerce-subscriptions-lite' ),
+				label: __(
+					'Delete permanently',
+					'woocommerce-subscriptions-lite'
+				),
 				icon: <Icon icon={ trash } />,
 				callback: ( items ) => onDelete( items[ 0 ] ),
 			},

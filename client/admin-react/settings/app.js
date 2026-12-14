@@ -1,26 +1,26 @@
 import {
+	createContext,
 	lazy,
 	Suspense,
+	useContext,
 	useEffect,
 	useRef,
 	useState,
 } from '@wordpress/element';
 import {
 	Button,
-	Card,
-	CardBody,
-	CardHeader,
+	CheckboxControl,
 	Notice,
 	SelectControl,
 	Spinner,
-	TabPanel,
 	TextareaControl,
 	TextControl,
-	ToggleControl,
 } from '@wordpress/components';
 import { DataForm } from '@wordpress/dataviews/wp';
 import { __ } from '@wordpress/i18n';
 import ScreenBoundary from '../screen-boundary';
+
+const InvalidField = createContext( null );
 
 const PlansApp = lazy( () =>
 	import( /* webpackChunkName: "subscription-plans" */ '../plans/app' )
@@ -30,62 +30,65 @@ const config = window.wcSubscriptionsLitePlans?.preferences || {
 	fields: [],
 	values: {},
 };
-const tabs = [
-	{ name: 'plans', title: __( 'Plans', 'woocommerce-subscriptions-lite' ) },
+
+const cards = [
 	{
-		name: 'subscribers',
+		id: 'plans',
+		title: __(
+			'Storewide subscription plans',
+			'woocommerce-subscriptions-lite'
+		),
+		description: __(
+			'Apply these plans in a product’s Subscription options. Existing subscriptions keep their agreed terms when a plan changes.',
+			'woocommerce-subscriptions-lite'
+		),
+	},
+	{
+		id: 'checkout',
+		group: 'Checkout',
+		title: __( 'Checkout options', 'woocommerce-subscriptions-lite' ),
+		description: __(
+			'Set the purchase options and agreement shown before payment.',
+			'woocommerce-subscriptions-lite'
+		),
+	},
+	{
+		id: 'payments',
+		group: 'Renewal payments',
+		title: __( 'Renewal payments', 'woocommerce-subscriptions-lite' ),
+		description: __(
+			'Manage failed renewals and payment disputes.',
+			'woocommerce-subscriptions-lite'
+		),
+	},
+	{
+		id: 'subscribers',
+		group: 'Subscriber controls',
 		title: __( 'Subscriber controls', 'woocommerce-subscriptions-lite' ),
+		description: __(
+			'Choose how subscribers can manage deliveries from their account.',
+			'woocommerce-subscriptions-lite'
+		),
 	},
 	{
-		name: 'payments',
-		title: __( 'Payments', 'woocommerce-subscriptions-lite' ),
+		id: 'reminders',
+		group: 'Renewal reminders',
+		title: __( 'Renewal reminders', 'woocommerce-subscriptions-lite' ),
+		description: __(
+			'Choose when subscribers hear about upcoming payments and price changes.',
+			'woocommerce-subscriptions-lite'
+		),
 	},
 	{
-		name: 'reminders',
-		title: __( 'Reminders', 'woocommerce-subscriptions-lite' ),
-	},
-	{
-		name: 'checkout',
-		title: __( 'Checkout', 'woocommerce-subscriptions-lite' ),
-	},
-	{
-		name: 'wording',
+		id: 'wording',
+		group: 'Checkout wording',
 		title: __( 'Customer wording', 'woocommerce-subscriptions-lite' ),
+		description: __(
+			'Personalize the subscription information your customers see.',
+			'woocommerce-subscriptions-lite'
+		),
 	},
 ];
-const groups = {
-	subscribers: 'Subscriber controls',
-	payments: 'Renewal payments',
-	reminders: 'Renewal reminders',
-	checkout: 'Checkout',
-	wording: 'Checkout wording',
-};
-const descriptions = {
-	plans: __(
-		'Set the payment schedule and price offered on your products.',
-		'woocommerce-subscriptions-lite'
-	),
-	subscribers: __(
-		'Choose how subscribers can manage deliveries from their account.',
-		'woocommerce-subscriptions-lite'
-	),
-	payments: __(
-		'Manage failed renewals and payment disputes.',
-		'woocommerce-subscriptions-lite'
-	),
-	reminders: __(
-		'Choose when subscribers hear about upcoming payments and price changes.',
-		'woocommerce-subscriptions-lite'
-	),
-	checkout: __(
-		'Set the purchase options and agreement shown before payment.',
-		'woocommerce-subscriptions-lite'
-	),
-	wording: __(
-		'Personalize the subscription information your customers see.',
-		'woocommerce-subscriptions-lite'
-	),
-};
 const help = {
 	pause_enabled: __(
 		'Pausing postpones payments and access until the scheduled resume.',
@@ -162,6 +165,7 @@ const wordingLabels = {
 		'woocommerce-subscriptions-lite'
 	),
 };
+
 function visible( field, values ) {
 	if ( ! field.parent ) {
 		return true;
@@ -172,9 +176,11 @@ function visible( field, values ) {
 		( ! parent || visible( parent, values ) )
 	);
 }
+
 function PreferenceControl( { data, field, onChange } ) {
 	const definition = config.fields.find( ( entry ) => entry.id === field.id );
 	const { control, id } = definition;
+	const hasError = useContext( InvalidField ) === id;
 	const props = {
 		label: wordingLabels[ id ] || field.label,
 		help: help[ id ],
@@ -182,7 +188,9 @@ function PreferenceControl( { data, field, onChange } ) {
 		__nextHasNoMarginBottom: true,
 	};
 	if ( control === 'checkbox' ) {
-		return <ToggleControl { ...props } checked={ Boolean( data[ id ] ) } />;
+		return (
+			<CheckboxControl { ...props } checked={ Boolean( data[ id ] ) } />
+		);
 	}
 	if ( typeof control === 'object' ) {
 		return (
@@ -191,7 +199,10 @@ function PreferenceControl( { data, field, onChange } ) {
 				__next40pxDefaultSize
 				value={ data[ id ] }
 				options={ Object.entries( control ).map(
-					( [ value, label ] ) => ( { value, label } )
+					( [ value, label ] ) => ( {
+						value,
+						label,
+					} )
 				) }
 			/>
 		);
@@ -220,6 +231,10 @@ function PreferenceControl( { data, field, onChange } ) {
 			__next40pxDefaultSize
 			value={ data[ id ] }
 			type={ control }
+			id={ 'wcsl-setting-' + id }
+			aria-invalid={ hasError || undefined }
+			aria-errormessage={ hasError ? 'wcsl-settings-error' : undefined }
+			required={ control === 'number' }
 			min={ control === 'number' ? 1 : undefined }
 			max={ id === 'retry_attempts' ? 5 : undefined }
 			step={ control === 'number' ? 1 : undefined }
@@ -283,15 +298,7 @@ const sections = {
 			prefixes: [ 'promo_' ],
 		},
 	],
-	checkout: [
-		{
-			title: __(
-				'Purchase and consent',
-				'woocommerce-subscriptions-lite'
-			),
-			prefixes: [ '' ],
-		},
-	],
+	checkout: [ { prefixes: [ '' ] } ],
 	wording: [
 		{
 			title: __( 'Cancellation', 'woocommerce-subscriptions-lite' ),
@@ -311,11 +318,11 @@ const sections = {
 		},
 	],
 };
-function SectionForms( { tab, values, fields, onChange } ) {
-	return sections[ tab ].map( ( section ) => {
+function SectionForms( { card, values, fields, onChange, error } ) {
+	return sections[ card.id ].map( ( section ) => {
 		const selected = config.fields.filter(
 			( field ) =>
-				field.group === groups[ tab ] &&
+				field.group === card.group &&
 				section.prefixes.some( ( prefix ) =>
 					field.id.startsWith( prefix )
 				) &&
@@ -325,11 +332,9 @@ function SectionForms( { tab, values, fields, onChange } ) {
 			return null;
 		}
 		return (
-			<Card key={ section.title }>
-				<CardHeader>
-					<h3>{ section.title }</h3>
-				</CardHeader>
-				<CardBody>
+			<div key={ section.prefixes[ 0 ] } className="wcsl-settings__group">
+				{ section.title && <h3>{ section.title }</h3> }
+				<InvalidField.Provider value={ error?.field }>
 					<DataForm
 						data={ values }
 						fields={ fields }
@@ -339,31 +344,45 @@ function SectionForms( { tab, values, fields, onChange } ) {
 						} }
 						onChange={ onChange }
 					/>
-				</CardBody>
-			</Card>
+				</InvalidField.Provider>
+				{ error &&
+					selected.some( ( field ) => field.id === error.field ) && (
+						<Notice status="error" isDismissible={ false }>
+							<span id="wcsl-settings-error">
+								{ error.message }
+							</span>
+						</Notice>
+					) }
+			</div>
 		);
 	} );
 }
+
+function validNumber( id, value ) {
+	return (
+		/^\d+$/.test( String( value ) ) &&
+		Number( value ) >= 1 &&
+		( id !== 'retry_attempts' || Number( value ) <= 5 )
+	);
+}
+
 function validate( values ) {
 	const invalid = config.fields.find(
 		( field ) =>
 			field.control === 'number' &&
-			( ! /^\d+$/.test( String( values[ field.id ] ) ) ||
-				Number( values[ field.id ] ) < 1 ||
-				( field.id === 'retry_attempts' &&
-					Number( values[ field.id ] ) > 5 ) )
+			visible( field, values ) &&
+			! validNumber( field.id, values[ field.id ] )
 	);
 	if ( invalid ) {
 		return {
-			tab: Object.keys( groups ).find(
-				( key ) => groups[ key ] === invalid.group
-			),
+			field: invalid.id,
 			message: __(
-				'Enter a positive whole number in each numeric field. Retry attempts must be between 1 and 5.',
+				'Enter a positive whole number. Retry attempts must be between 1 and 5.',
 				'woocommerce-subscriptions-lite'
 			),
 		};
 	}
+
 	for ( const prefix of [
 		'reminder_annual',
 		'reminder_intermediate',
@@ -378,7 +397,7 @@ function validate( values ) {
 				Number( values[ first ] )
 		) {
 			return {
-				tab: 'reminders',
+				field: prefix + '_second_days',
 				message: __(
 					'The second reminder must be closer to the payment date than the first.',
 					'woocommerce-subscriptions-lite'
@@ -388,6 +407,7 @@ function validate( values ) {
 	}
 	return null;
 }
+
 export function SettingsApp() {
 	const [ values, setValues ] = useState( config.values );
 	const [ error, setError ] = useState( null );
@@ -401,11 +421,22 @@ export function SettingsApp() {
 		type: field.control === 'number' ? 'integer' : 'text',
 		Edit: PreferenceControl,
 	} ) );
-	const initialTab = tabs.some(
-		( tab ) => '#' + tab.name === window.location.hash
-	)
-		? window.location.hash.slice( 1 )
-		: 'plans';
+	// Keep links to the former tabs working after React mounts the cards.
+	useEffect( () => {
+		const id = window.location.hash.slice( 1 );
+		if ( cards.some( ( card ) => card.id === id ) ) {
+			document.getElementById( id )?.scrollIntoView();
+		}
+	}, [] );
+	useEffect( () => {
+		if ( error ) {
+			const input = document.getElementById(
+				'wcsl-setting-' + error.field
+			);
+			input?.focus( { preventScroll: true } );
+			input?.scrollIntoView( { block: 'center' } );
+		}
+	}, [ error ] );
 	useEffect( () => {
 		const form = wrapper.current?.closest( 'form' );
 		const submit = ( event ) => {
@@ -421,16 +452,26 @@ export function SettingsApp() {
 		return () => form?.removeEventListener( 'submit', submit );
 	}, [ values ] );
 	const change = ( patch ) => {
-		setValues( ( current ) => ( { ...current, ...patch } ) );
+		setValues( ( current ) => {
+			const next = { ...current, ...patch };
+			// The server validates hidden numbers too. Discard incomplete edits
+			// when their parent is turned off, keeping valid limits for later.
+			for ( const field of config.fields ) {
+				if (
+					field.control === 'number' &&
+					! visible( field, next ) &&
+					! validNumber( field.id, next[ field.id ] )
+				) {
+					next[ field.id ] = config.values[ field.id ];
+				}
+			}
+			return next;
+		} );
 		setError( null );
 	};
-	const saveStatus = saving
+	const status = saving
 		? __( 'Saving…', 'woocommerce-subscriptions-lite' )
-		: __( 'All changes saved', 'woocommerce-subscriptions-lite' );
-	const status =
-		dirty && ! saving
-			? __( 'Unsaved changes', 'woocommerce-subscriptions-lite' )
-			: saveStatus;
+		: __( 'Unsaved changes', 'woocommerce-subscriptions-lite' );
 	function persistedValue( field ) {
 		if ( field.control === 'checkbox' ) {
 			return values[ field.id ] ? 'yes' : 'no';
@@ -449,147 +490,96 @@ export function SettingsApp() {
 					value={ persistedValue( field ) }
 				/>
 			) ) }
-			<TabPanel
-				className="wcsl-settings__tabs"
-				tabs={ tabs }
-				initialTabName={ initialTab }
-				onSelect={ ( name ) =>
-					window.history.replaceState( null, '', '#' + name )
-				}
-			>
-				{ ( tab ) => (
-					<section
-						aria-label={ tab.title }
-						className="wcsl-settings__section"
-					>
-						<div className="wcsl-settings__heading">
-							<div>
-								<h2>{ tab.title }</h2>
-								<p>{ descriptions[ tab.name ] }</p>
-							</div>
-							{ ( tab.name !== 'plans' || dirty ) && (
-								<div className="wcsl-settings__save">
-									<span role="status">{ status }</span>
+			{ cards.map( ( card ) => (
+				<section
+					className="wcsl-settings__card"
+					id={ card.id }
+					key={ card.id }
+					aria-labelledby={ 'wcsl-heading-' + card.id }
+				>
+					<h2 id={ 'wcsl-heading-' + card.id }>{ card.title }</h2>
+					<p className="wcsl-settings__description">
+						{ card.description }
+					</p>
+					{ card.id === 'plans' ? (
+						<ScreenBoundary>
+							<Suspense fallback={ <Spinner /> }>
+								<PlansApp />
+							</Suspense>
+						</ScreenBoundary>
+					) : (
+						<>
+							{ card.id === 'reminders' && (
+								<div className="wcsl-settings__guidance">
+									<p>
+										{ __(
+											'Lead times also apply before a scheduled resume. A reminder is sent after the previous payment when the lead time exceeds the billing period. Plans billing every one or two days receive no reminder.',
+											'woocommerce-subscriptions-lite'
+										) }
+									</p>
 									<Button
-										variant="primary"
-										type="submit"
-										isBusy={ saving }
-										disabled={ saving || ! dirty }
+										variant="link"
+										href={ config.emailUrl }
 									>
 										{ __(
-											'Save changes',
+											'Configure reminder email',
 											'woocommerce-subscriptions-lite'
 										) }
 									</Button>
-								</div>
-							) }
-						</div>
-						{ error && (
-							<Notice status="error" isDismissible={ false }>
-								<p>{ error.message }</p>
-								{ error.tab !== tab.name && (
-									<p>
-										{ __(
-											'Review the settings in',
-											'woocommerce-subscriptions-lite'
-										) }{ ' ' }
-										{
-											tabs.find(
-												( entry ) =>
-													entry.name === error.tab
-											)?.title
-										}
-										.
-									</p>
-								) }
-							</Notice>
-						) }
-						{ tab.name === 'plans' ? (
-							<>
-								<p>
-									{ __(
-										'Apply these plans in a product’s Subscription options. Existing subscriptions keep their agreed terms when a plan changes.',
-										'woocommerce-subscriptions-lite'
-									) }
-								</p>
-								<ScreenBoundary>
-									<Suspense fallback={ <Spinner /> }>
-										<PlansApp />
-									</Suspense>
-								</ScreenBoundary>
-							</>
-						) : (
-							<div className="wcsl-settings__form">
-								{ tab.name === 'reminders' && (
-									<div className="wcsl-settings__guidance">
-										<p>
-											{ __(
-												'Lead times also apply before a scheduled resume. A reminder is sent after the previous payment when the lead time exceeds the billing period. Plans billing every one or two days receive no reminder.',
-												'woocommerce-subscriptions-lite'
-											) }
-										</p>
-										<Button
-											variant="link"
-											href={ config.emailUrl }
+									{ ! config.remindersEnabled && (
+										<Notice
+											status="warning"
+											isDismissible={ false }
 										>
 											{ __(
-												'Configure reminder email',
+												'Reminders are turned off in WooCommerce email settings.',
 												'woocommerce-subscriptions-lite'
 											) }
-										</Button>
-										{ ! config.remindersEnabled && (
-											<Notice
-												status="warning"
-												isDismissible={ false }
-											>
-												{ __(
-													'Reminders are turned off in WooCommerce email settings.',
-													'woocommerce-subscriptions-lite'
-												) }
-											</Notice>
+										</Notice>
+									) }
+								</div>
+							) }
+							{ card.id === 'wording' && (
+								<details className="wcsl-settings__guidance">
+									<summary>
+										{ __(
+											'Available placeholders',
+											'woocommerce-subscriptions-lite'
 										) }
-									</div>
-								) }
-								{ tab.name === 'wording' && (
-									<details className="wcsl-settings__guidance">
-										<summary>
-											{ __(
-												'Available placeholders',
-												'woocommerce-subscriptions-lite'
-											) }
-										</summary>
-										<p>
-											{ __(
-												'Use these in the wording below. Links can use simple HTML anchor tags.',
-												'woocommerce-subscriptions-lite'
-											) }
-										</p>
-										<code>
-											[order_button],
-											[cancellation_instructions],
-											[my_account], [store_email],
-											[reminder_lead_time], [terms],
-											[privacy_policy]
-										</code>
-										<p>
-											{ __(
-												'Cancellation instructions also appear in subscription emails.',
-												'woocommerce-subscriptions-lite'
-											) }
-										</p>
-									</details>
-								) }
-								<SectionForms
-									tab={ tab.name }
-									values={ values }
-									fields={ fields }
-									onChange={ change }
-								/>
-							</div>
-						) }
-					</section>
-				) }
-			</TabPanel>
+									</summary>
+									<p>
+										{ __(
+											'Use these in the wording below. Links can use simple HTML anchor tags.',
+											'woocommerce-subscriptions-lite'
+										) }
+									</p>
+									<code>
+										[order_button],
+										[cancellation_instructions],
+										[my_account], [store_email],
+										[reminder_lead_time], [terms],
+										[privacy_policy]
+									</code>
+									<p>
+										{ __(
+											'Cancellation instructions also appear in subscription emails.',
+											'woocommerce-subscriptions-lite'
+										) }
+									</p>
+								</details>
+							) }
+
+							<SectionForms
+								card={ card }
+								values={ values }
+								fields={ fields }
+								onChange={ change }
+								error={ error }
+							/>
+						</>
+					) }
+				</section>
+			) ) }
 			<details
 				className="wcsl-settings__comparison"
 				onToggle={ ( event ) => {
@@ -622,6 +612,23 @@ export function SettingsApp() {
 					) }
 				</p>
 			</details>
+			<div
+				className={
+					dirty
+						? 'wcsl-settings__save is-dirty'
+						: 'wcsl-settings__save'
+				}
+			>
+				<Button
+					variant="primary"
+					type="submit"
+					isBusy={ saving }
+					disabled={ saving || ! dirty }
+				>
+					{ __( 'Save changes', 'woocommerce-subscriptions-lite' ) }
+				</Button>
+				<span role="status">{ dirty ? status : '' }</span>
+			</div>
 		</div>
 	);
 }

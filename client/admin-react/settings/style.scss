@@ -1,61 +1,102 @@
 @use "@wordpress/base-styles/variables" as *;
 @use "@wordpress/base-styles/colors" as *;
+@use "@wordpress/base-styles/breakpoints" as *;
 
 .wcsl-settings {
-	margin-top: $grid-unit-30;
+	max-width: $grid-unit-30 * 30;
+	margin: $grid-unit-15 auto 0;
+	font-family: $font-family-body;
 
-	&__tabs > .components-tab-panel__tabs {
-		border-bottom: $border-width solid $gray-200;
-		flex-wrap: wrap;
-	}
-
-	&__heading {
-		display: flex;
-		flex-wrap: wrap;
-		gap: $grid-unit-30;
-		align-items: center;
-		justify-content: space-between;
-		margin: $grid-unit-30 0;
+	&__card {
+		scroll-margin-top: $admin-bar-height + $grid-unit-80;
+		margin-bottom: $grid-unit-40;
+		padding: $grid-unit-20 $grid-unit-30 $grid-unit-30;
+		background: $white;
+		border: $border-width solid $gray-200;
+		border-radius: $radius-large + $radius-small;
+		box-shadow: $elevation-x-small;
 
 		h2 {
-			margin: 0 0 $grid-unit-10;
-		}
-
-		p {
+			display: flex;
+			align-items: center;
+			min-height: $grid-unit-50;
 			margin: 0;
-			color: $gray-700;
+			padding: 0;
+			color: $gray-900;
+			font-size: $font-size-large;
+			font-weight: $font-weight-medium;
+			line-height: $font-line-height-small;
+		}
+
+		@media (max-width: $break-small) {
+			padding: $grid-unit-15 $grid-unit-20 $grid-unit-20;
+			margin-bottom: $grid-unit-20;
 		}
 	}
 
-	&__save {
-		display: flex;
-		align-items: center;
-		gap: $grid-unit-20;
-		white-space: nowrap;
-
-		span {
-			color: $gray-700;
-		}
-	}
-
-	&__form {
-		max-width: $grid-unit-80 * 12;
-		display: grid;
-		gap: $grid-unit-30;
-	}
-
-	&__form h3 {
+	&__description,
+	&__guidance {
 		margin: 0;
+		color: $gray-700;
+		font-size: $font-size-medium;
+		line-height: $font-line-height-small;
+	}
+
+	&__group,
+	.wc-subscriptions-lite-plans {
+		margin-top: $grid-unit-30;
+	}
+
+	&__group {
+
+		h3 {
+			margin: 0 0 $grid-unit-15;
+			font-size: $font-size-medium;
+			font-weight: $font-weight-medium;
+			color: $gray-900;
+		}
+
+		.dataforms-layouts-regular {
+			gap: $grid-unit-20;
+		}
+
+		.components-base-control__help {
+			margin-bottom: 0;
+		}
+
+		input,
+		textarea,
+		select {
+			scroll-margin-block: $grid-unit-80 * 2;
+		}
+	}
+
+	.wc-subscriptions-lite-plans__add-plan-button {
+		padding: $grid-unit-20 0 0;
+	}
+
+	.wc-subscriptions-lite-plans__summary {
+		white-space: normal;
+		overflow-wrap: anywhere;
+
+		> :first-child {
+			font-weight: $font-weight-medium;
+			color: $gray-900;
+		}
 	}
 
 	&__guidance {
-		margin-bottom: $grid-unit-30;
-		max-width: $grid-unit-80 * 11;
-	}
+		margin-top: $grid-unit-10;
 
-	&__guidance code {
-		line-height: 2;
-		white-space: normal;
+		p {
+			margin: 0 0 $grid-unit-10;
+		}
+
+		code {
+			line-height: 2;
+			white-space: normal;
+			overflow-wrap: anywhere;
+		}
 	}
 
 	&__guidance summary,
@@ -63,29 +104,27 @@
 		cursor: pointer;
 	}
 
-	&__comparison {
-		margin-top: $grid-unit-40;
-		border-top: $border-width solid $gray-200;
-		padding-top: $grid-unit-20;
-	}
-
 	&__wording .components-button {
 		margin-top: $grid-unit-10;
 	}
 
-	&__section .dataforms-layouts-regular {
-		gap: $grid-unit-30;
-	}
+	&__save {
+		display: flex;
+		align-items: center;
+		gap: $grid-unit-20;
+		margin-top: $grid-unit-20;
+		padding: $grid-unit-15 0;
+		color: $gray-700;
 
-	&__section input[type="number"] {
-		max-width: $grid-unit-80 * 3;
+		&.is-dirty {
+			position: sticky;
+			bottom: 0;
+			z-index: 2;
+			padding-inline: $grid-unit-20;
+			background: $white;
+			border: $border-width solid $gray-200;
+			border-radius: $radius-large $radius-large 0 0;
+			box-shadow: $elevation-small;
+		}
 	}
-
-	&__section .components-base-control__help {
-		margin-bottom: 0;
-	}
-}
-
-.wcsl-settings .wc-subscriptions-lite-plans {
-	max-width: none;
 }

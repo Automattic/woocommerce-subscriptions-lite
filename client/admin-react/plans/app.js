@@ -3,7 +3,7 @@
  *
  * The create/edit experience lives in ./components/plan-manager and its
  * registry-driven form/table. This component exists only as the mount target
- * loaded by the Plans tab.
+ * loaded by the settings page.
  */
 
 import { PlanManager } from './components/plan-manager';
