@@ -27,6 +27,8 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstall
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\SubscriptionLifecycle;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
@@ -94,6 +96,48 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$order->calculate_totals();
 		$order->save();
+	}
+
+	public function test_single_payment_expiry_does_not_depend_on_creation_history(): void {
+		$this->support_engine_charges( 'cod' );
+		$this->fail_next_query( self::history_insert() );
+		$id = $this->create_contract(
+			$this->create_customer(),
+			[ 'max_cycles' => 1, 'payment_method' => 'cod', 'date_paid' => '2099-01-15 00:00:00' ]
+		);
+		$this->assertSame( [], $this->get_history( $id, 'created' ) );
+		$this->assertSame( '2099-02-15 00:00:00', SubscriptionLifecycle::state( $id )['expire_at'] ?? null );
+		$this->assertSame( '2099-02-15 00:00:00', $this->get_contract( $id )->get_end_gmt() );
+		$this->assertNull( $this->get_contract( $id )->get_next_payment_gmt() );
+		$this->assertNull( ( new RenewalProcessor() )->renew_now( $id ) );
+		$this->assertSame( 0, $this->charge_count() );
+	}
+
+	public function test_missing_expiry_does_not_allow_billing_beyond_the_term(): void {
+		$this->support_engine_charges( 'cod' );
+		$id = $this->create_contract( $this->create_customer(), [ 'max_cycles' => 1, 'payment_method' => 'cod' ] );
+		Contracts::delete_meta( $id, Package::EXTENSION_SLUG, SubscriptionLifecycle::META );
+		Contracts::update( $id, [ 'extension_slug' => Package::EXTENSION_SLUG, 'next_payment_gmt' => '2026-02-15 00:00:00', 'end_gmt' => null ] );
+		$this->assertNull( ( new RenewalProcessor() )->renew_now( $id ) );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertCount( 1, Contracts::get_cycles( $id ) );
+		$this->assertNull( $this->get_contract( $id )->get_next_payment_gmt() );
+	}
+
+	public function test_final_renewal_is_collected_once_even_if_the_expiry_marker_is_lost(): void {
+		$this->support_engine_charges( 'cod' );
+		$id = $this->create_contract( $this->create_customer(), [ 'max_cycles' => 2, 'payment_method' => 'cod' ] );
+		$processor = new RenewalProcessor();
+		$this->assertNotNull( $processor->renew_now( $id ) );
+		$this->assertSame( 1, $this->charge_count() );
+		$end = $this->get_contract( $id )->get_end_gmt();
+		$this->assertNotEmpty( $end );
+		$this->assertNull( $this->get_contract( $id )->get_next_payment_gmt() );
+		Contracts::delete_meta( $id, Package::EXTENSION_SLUG, SubscriptionLifecycle::META );
+		$this->assertNull( $processor->renew_now( $id ) );
+		$this->assertSame( $end, SubscriptionLifecycle::state( $id )['expire_at'] );
+		$this->assertCount( 2, Contracts::get_cycles( $id ) );
+		$this->assertSame( 1, $this->charge_count() );
 	}
 
 	public function test_creates_one_active_contract_when_the_order_reaches_a_paid_status(): void {

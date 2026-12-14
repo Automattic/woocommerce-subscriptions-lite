@@ -31,6 +31,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\RenewalPolicy;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
@@ -656,16 +657,22 @@ final class ContractCreationHandler {
 
 		BillingDay::store( $lock, $terms->get_billing_day_from( $start ) );
 
+		// Never publish a collectible next payment for a term already paid in full.
+		$single_payment = 1 === $terms->get_max_cycles();
 		$activated = Contracts::update(
 			$contract_id,
 			[
 				'extension_slug'   => Package::EXTENSION_SLUG,
 				'status'           => ContractStatus::ACTIVE,
-				'next_payment_gmt' => $next,
+				'next_payment_gmt' => $single_payment ? null : $next,
+				'end_gmt'          => $single_payment ? $next : null,
 			],
 			$lock
 		);
 		if ( null !== $activated ) {
+			if ( $single_payment ) {
+				RenewalPolicy::schedule_expiry( $activated, $lock, $activated->get_end_gmt() );
+			}
 			$saved_agreement = $order->get_meta( Agreement::ORDER_META );
 			$record = is_array( $saved_agreement ) ? $saved_agreement : [];
 			if ( $record ) {

@@ -85,10 +85,15 @@ final class RenewalPolicy {
 	}
 
 	/** Return the period to bill, or null when the renewal must wait. */
-	public static function before_renew( ContractView $c, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock ): ?DateTimeImmutable {
+	public static function before_renew( ContractView $c, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock, CycleView $head, ?int $length ): ?DateTimeImmutable {
 		$s = SubscriptionLifecycle::state( $c->get_id() );
 		if ( ! empty( $s['expire_at'] ) ) {
 			SubscriptionLifecycle::run_timer( $c, $lock, 'expire_at', $s['expire_at'] );
+			return null;
+		}
+		// A missing expiry marker is not permission to collect another payment.
+		if ( self::term_paid( $c, $head, $length ) ) {
+			self::schedule_expiry( $c, $lock, $c->get_end_gmt() ?? $head->get_ends_at_gmt() );
 			return null;
 		}
 		if ( ! empty( $s['pause_at'] ) && $s['pause_at'] <= $now->format( 'Y-m-d H:i:s' ) ) {
@@ -244,17 +249,26 @@ final class RenewalPolicy {
 		}
 	}
 
-	public static function set_term_end( ContractView $c, ContractLock $lock, CycleView $cycle ): void {
+	private static function term_paid( ContractView $c, CycleView $cycle, ?int $length ): bool {
+		return $length && $cycle->get_count() >= $length && SubscriptionLifecycle::payments_in_current_term( $c->get_id() ) >= $length;
+	}
+
+	private static function set_term_end( ContractView $c, ContractLock $lock, CycleView $cycle ): void {
 		$terms = ContractTerms::get_billing_terms_for( $c );
 		$length = $terms ? $terms->get_max_cycles() : null;
-		$s = SubscriptionLifecycle::state( $c->get_id() );
-		if ( ! $length || $cycle->get_count() - ( $s['term_offset'] ?? 0 ) < $length || ! $c->get_next_payment_gmt() ) {
-			return;
+		if ( $c->get_next_payment_gmt() && self::term_paid( $c, $cycle, $length ) ) {
+			self::schedule_expiry( $c, $lock, $c->get_next_payment_gmt() );
 		}
-		$s['expire_at'] = $c->get_next_payment_gmt();
+	}
+
+	public static function schedule_expiry( ContractView $c, ContractLock $lock, string $end ): void {
+		if ( null !== $c->get_next_payment_gmt() || $c->get_end_gmt() !== $end ) {
+			SubscriptionLifecycle::change( $lock, [ 'next_payment_gmt' => null, 'end_gmt' => $end ] );
+		}
+		$s = SubscriptionLifecycle::state( $c->get_id() );
+		$s['expire_at'] = $end;
 		SubscriptionLifecycle::save( $lock, $s );
-		SubscriptionLifecycle::schedule( $c->get_id(), 'expire_at', $s['expire_at'] );
-		SubscriptionLifecycle::change( $lock, [ 'next_payment_gmt' => null, 'end_gmt' => $s['expire_at'] ] );
+		SubscriptionLifecycle::schedule( $c->get_id(), 'expire_at', $end );
 	}
 
 	public static function reactivate( ContractView $c, ContractLock $lock, string $actor, array $args ) {

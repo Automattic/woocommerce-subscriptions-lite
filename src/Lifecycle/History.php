@@ -270,13 +270,6 @@ final class History {
 				$payload['user_id'] = $payload['actor']['user_id'] ?? null;
 				$payload['actor'] = $payload['actor']['role'] ?? self::ROLE_SYSTEM;
 				$payload['history_id'] = $entry->get_id();
-				if ( self::TYPE_CREATED === $type && HeldLocks::get( $contract_id ) ) {
-					$cycle = Cycles::get_latest( $contract_id );
-					if ( $cycle ) {
-						RenewalPolicy::set_term_end( $view, HeldLocks::get( $contract_id ), $cycle );
-						$view = Contracts::get( $contract_id );
-					}
-				}
 				do_action( 'woocommerce_subscriptions_lite_event', $type, $view, $payload );
 			}
 		}

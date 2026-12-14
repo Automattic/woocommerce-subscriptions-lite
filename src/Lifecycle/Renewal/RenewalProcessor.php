@@ -28,6 +28,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\RenewalPolicy;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -121,7 +122,7 @@ final class RenewalProcessor {
 		}
 
 		$previous_anchor = $anchor;
-		$anchor = \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\RenewalPolicy::before_renew( $contract, $anchor, $now, $manual, $lock );
+		$anchor = RenewalPolicy::before_renew( $contract, $anchor, $now, $manual, $lock, $head, $terms->get_max_cycles() );
 		if ( null === $anchor ) {
 			return null;
 		}

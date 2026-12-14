@@ -38,18 +38,19 @@ final class SubscriptionLifecycle {
 	}
 
 	public static function payments_in_current_term( int $id ): int {
+		$term_offset = self::state( $id )['term_offset'] ?? 0;
 		$paid = 0;
 		$offset = 0;
 		do {
 			$cycles = Contracts::get_cycles( $id, 100, $offset );
 			foreach ( $cycles as $cycle ) {
-				if ( 'billed' === $cycle->get_status() ) {
+				if ( $cycle->get_count() > $term_offset && 'billed' === $cycle->get_status() ) {
 					++$paid;
 				}
 			}
 			$offset += count( $cycles );
 		} while ( count( $cycles ) === 100 );
-		return max( 0, $paid - ( self::state( $id )['term_offset'] ?? 0 ) );
+		return $paid;
 	}
 
 	public static function state( int $id ): array {
