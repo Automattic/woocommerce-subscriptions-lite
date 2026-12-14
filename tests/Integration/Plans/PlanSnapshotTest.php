@@ -9,11 +9,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Plans;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
@@ -124,7 +121,9 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 
 		$this->assertTrue( $snapshot->is_newer_version() );
 		$this->assert_terms_of( $plan, $snapshot );
-		$this->assertSame( $version, $snapshot->to_array()['schema_version'], 'Copied terms still say that fields may be missing.' );
+		$copy = $snapshot->to_array();
+		$this->assertSame( $version, $copy['schema_version'], 'Copied terms keep their version.' );
+		$this->assertTrue( $copy['payload']['gift_wrap'], 'Copied terms keep the fields this version does not read.' );
 		$this->assertSame( [], $this->logged_messages );
 	}
 
@@ -143,7 +142,6 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertSame( 0, $snapshot->get_selling_plan_id() );
-		$this->assertSame( '', $snapshot->get_name() );
 		$this->assertNull( $snapshot->get_billing_terms() );
 		$this->assertSame( [], $snapshot->get_pricing_terms()->get_policies() );
 	}
@@ -188,7 +186,7 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 	 */
 	private function assert_terms_of( PlanView $plan, PlanSnapshot $snapshot ): void {
 		$this->assertSame( $plan->get_id(), $snapshot->get_selling_plan_id() );
-		$this->assertSame( $plan->get_name(), $snapshot->get_name() );
+		$this->assertSame( $plan->get_name(), $snapshot->to_payload()['name'] );
 		$this->assertEquals( BillingTerms::from_plan( $plan ), $snapshot->get_billing_terms() );
 		$this->assertEquals( PricingTerms::from_plan( $plan ), $snapshot->get_pricing_terms() );
 	}
@@ -216,20 +214,12 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 	 * @param int                  $schema_version Payload version.
 	 */
 	private function store_snapshot( array $payload, int $schema_version = PlanSnapshot::SCHEMA_VERSION ): SnapshotView {
-		$contract_id = $this->seed_contract();
-		$lock        = $this->hold_lock( $contract_id );
-		Contracts::add_snapshot(
-			$contract_id,
+		return $this->add_snapshot_with_lock(
+			$this->seed_contract(),
 			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'type'           => SnapshotType::PLAN,
 				'schema_version' => $schema_version,
 				'payload'        => $payload,
-			],
-			$lock
+			]
 		);
-		$lock->release();
-
-		return Contracts::get_snapshots( $contract_id )[0];
 	}
 }

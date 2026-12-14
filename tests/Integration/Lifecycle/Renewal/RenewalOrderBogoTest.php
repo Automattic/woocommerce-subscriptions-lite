@@ -15,7 +15,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Order;
@@ -185,7 +184,7 @@ final class RenewalOrderBogoTest extends LiteIntegrationTestCase {
 				'currency'       => 'USD',
 			]
 		);
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $cycle );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $cycle );
 		$this->assertInstanceOf( WC_Order::class, $order );
 
 		return $order;

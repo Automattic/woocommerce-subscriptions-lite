@@ -27,13 +27,24 @@ final class OrderUtil {
 	 * @param WC_Order $order The order.
 	 */
 	public static function has_item_with_plan( WC_Order $order ): bool {
+		return [] !== self::get_items_with_plan( $order );
+	}
+
+	/**
+	 * The order's lines carrying a Lite plan's terms: the lines a subscription bills.
+	 *
+	 * @param WC_Order $order The order.
+	 * @return array<int, WC_Order_Item_Product>
+	 */
+	public static function get_items_with_plan( WC_Order $order ): array {
+		$items = [];
 		foreach ( $order->get_items() as $item ) {
 			if ( $item instanceof WC_Order_Item_Product && $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) ) {
-				return true;
+				$items[] = $item;
 			}
 		}
 
-		return false;
+		return $items;
 	}
 
 	/**

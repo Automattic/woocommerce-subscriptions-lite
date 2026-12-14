@@ -237,7 +237,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$order->set_total( '5.00' );
 		$order->save();
 
-		$order->update_status( 'processing' );
+		$order->update_status( OrderStatus::PROCESSING );
 
 		$contracts = Contracts::find_by_origin_order( $order->get_id() );
 		$this->assertCount( 1, $contracts );
@@ -1034,15 +1034,6 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	 */
 	private static function activation(): string {
 		return self::contract_update( "'" . ContractStatus::ACTIVE . "'" );
-	}
-
-	/**
-	 * Regex for an insert into an engine table.
-	 *
-	 * @param string $table A `SchemaInstaller::TABLE_*` constant.
-	 */
-	private static function insert_into( string $table ): string {
-		return '/^INSERT INTO `?' . preg_quote( SchemaInstaller::get_table_name( $table ), '/' ) . '`? /';
 	}
 
 	/**

@@ -1039,23 +1039,25 @@ final class Settlement {
 			$replacement_id = $cycle->get_order_id();
 			$replacement    = null === $replacement_id ? false : wc_get_order( $replacement_id );
 			$has_order      = $replacement instanceof WC_Order && ! $replacement->has_status( OrderStatus::TRASH );
-			$is_billed      = CycleStatus::BILLED === $cycle->get_status() || ( $has_order && $replacement->is_paid() );
-			$is_in_flight   = CycleStatus::PROCESSING === $cycle->get_status() || ( $has_order && $replacement->has_status( OrderStatus::ON_HOLD ) );
-			$is_payable     = in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true );
+			// Every case but the last names the replacement order, so each needs one.
+			$is_replaced  = null !== $replacement_id;
+			$is_billed    = $is_replaced && ( CycleStatus::BILLED === $cycle->get_status() || ( $has_order && $replacement->is_paid() ) );
+			$is_in_flight = $is_replaced && ( CycleStatus::PROCESSING === $cycle->get_status() || ( $has_order && $replacement->has_status( OrderStatus::ON_HOLD ) ) );
+			$is_payable   = $is_replaced && in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true );
 
-			if ( null !== $replacement_id && $is_billed ) {
+			if ( $is_billed ) {
 				/* translators: %d: order number. */
 				$note    = sprintf( __( 'This renewal order was paid after order #%d replaced it and paid the same renewal. Refund one of the two payments.', 'woocommerce-subscriptions-lite' ), $replacement_id );
 				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it and paid the same renewal; a refund is needed.', $order->get_id(), $replacement_id );
-			} elseif ( null !== $replacement_id && $is_in_flight ) {
+			} elseif ( $is_in_flight ) {
 				/* translators: %d: order number. */
 				$note    = sprintf( __( 'This renewal order was paid after order #%d replaced it, while that order\'s payment was still awaiting confirmation. If that payment completes, refund one of the two payments.', 'woocommerce-subscriptions-lite' ), $replacement_id );
 				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it while that order\'s payment was in flight; a refund is likely needed.', $order->get_id(), $replacement_id );
-			} elseif ( null !== $replacement_id && $is_payable && $has_order ) {
+			} elseif ( $is_payable && $has_order ) {
 				/* translators: 1: order number, 2: the same order number. */
 				$note    = sprintf( __( 'This renewal order was paid after order #%1$d replaced it, and that order is unpaid. Refund this payment, or keep it and mark order #%2$d as paid.', 'woocommerce-subscriptions-lite' ), $replacement_id, $replacement_id );
 				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it, and that order is unpaid; a refund or marking that order as paid is needed.', $order->get_id(), $replacement_id );
-			} elseif ( null !== $replacement_id && $is_payable ) {
+			} elseif ( $is_payable ) {
 				/* translators: %d: order number. */
 				$note    = sprintf( __( 'This renewal order was paid after order #%d replaced it, and that order no longer exists. Refund this payment.', 'woocommerce-subscriptions-lite' ), $replacement_id );
 				$message = sprintf( 'Settlement: renewal order %d was paid after order %d replaced it, and that order no longer exists; a refund is needed.', $order->get_id(), $replacement_id );

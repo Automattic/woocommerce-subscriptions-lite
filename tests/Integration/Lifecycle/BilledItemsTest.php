@@ -11,7 +11,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Lifecycle;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ItemsSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -62,7 +61,7 @@ final class BilledItemsTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract_with_item();
 		$contract    = $this->get_contract( $contract_id );
 		$lock        = $this->hold_lock( $contract_id );
-		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_SNAPSHOTS ), '/' ) . ' /' );
+		$this->fail_next_query( self::snapshot_read() );
 
 		try {
 			BilledItems::store_or_reuse( $lock, $contract, (array) $contract->get_items() );

@@ -78,7 +78,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_cancelled_failed_renewal_order_keeps_the_contract_on_hold_and_renew_now_replaces_it(): void {
-		[ $contract_id, $customer_id, $order ] = $this->seed( ContractStatus::ON_HOLD, 'failed', CycleStatus::FAILED );
+		[ $contract_id, $customer_id, $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
 
 		$order->update_status( 'cancelled' );
 
@@ -115,7 +115,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	 * @return array{0: int, 1: WC_Order, 2: int} Contract id, replaced order, replacement order id.
 	 */
 	private function replace_a_cancelled_renewal( string $outcome ): array {
-		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, 'failed', CycleStatus::FAILED );
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
 		$order->update_status( 'cancelled' );
 		$this->support_engine_charges( 'cod', $outcome );
 		$this->renew_now_as_admin( $contract_id );
@@ -130,7 +130,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	 * still has the dead order, so a late payment of it settles the renewal.
 	 */
 	public function test_a_dead_order_whose_replacement_lost_the_link_still_bills_its_cycle(): void {
-		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, 'failed', CycleStatus::FAILED );
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
 		$order->update_status( OrderStatus::CANCELLED );
 		$this->support_engine_charges( 'cod' );
 		$cycles = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
@@ -264,7 +264,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_customers_cannot_cancel_a_renewal_order_from_my_account(): void {
-		[ , $customer_id, $order ] = $this->seed( ContractStatus::ON_HOLD, 'failed', CycleStatus::FAILED );
+		[ , $customer_id, $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
 		$plain                     = wc_create_order( [ 'customer_id' => $customer_id ] );
 		$plain->set_total( '10' );
 		$plain->save();

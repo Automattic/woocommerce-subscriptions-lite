@@ -282,7 +282,7 @@ final class DetailRenderer {
 		}
 
 		printf(
-			'<div class="notice notice-warning inline wc-subs-lite-newer-terms-notice"><p>%s</p></div>',
+			'<div class="notice notice-warning inline wc-subscriptions-lite-newer-terms-notice"><p>%s</p></div>',
 			esc_html__( 'The terms of this subscription were saved by a newer version of the plugin. Some of them may be missing here.', 'woocommerce-subscriptions-lite' )
 		);
 	}

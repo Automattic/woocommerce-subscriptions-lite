@@ -13,8 +13,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -136,26 +134,14 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 	 * @param int    $schema_version Payload version.
 	 */
 	private function link_terms( int $id, string $extension_slug, int $schema_version ): void {
-		$lock     = $this->hold_lock( $id, 'test', $extension_slug );
-		$snapshot = Contracts::add_snapshot(
+		$this->link_plan_snapshot_with_lock(
 			$id,
 			[
 				'extension_slug' => $extension_slug,
-				'type'           => SnapshotType::PLAN,
 				'schema_version' => $schema_version,
 				'payload'        => PlanSnapshot::from_plan( $this->make_plan() )->to_payload(),
-			],
-			$lock
+			]
 		);
-		Contracts::update(
-			$id,
-			[
-				'extension_slug'   => $extension_slug,
-				'plan_snapshot_id' => $snapshot->get_id(),
-			],
-			$lock
-		);
-		$lock->release();
 	}
 
 	public function test_a_collapsed_history_box_opens_while_a_note_outcome_waits(): void {

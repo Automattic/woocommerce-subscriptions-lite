@@ -118,7 +118,8 @@ final class Schedule {
 	}
 
 	/**
-	 * The discount row; none when there is no discount to show.
+	 * The discount row, labelled "Fixed price" for a fixed price so its amount does not read as
+	 * money off; none when there is no discount to show.
 	 *
 	 * @param PricingTerms $terms    The contract's saved pricing terms.
 	 * @param string       $currency The contract's currency code.
@@ -130,9 +131,11 @@ final class Schedule {
 			return [];
 		}
 
+		$is_fixed_price = PricingTerms::TYPE_PRICE === ( $terms->get_policies()[0]['type'] ?? '' );
+
 		return [
 			[
-				'label' => __( 'Discount', 'woocommerce-subscriptions-lite' ),
+				'label' => $is_fixed_price ? __( 'Fixed price', 'woocommerce-subscriptions-lite' ) : __( 'Discount', 'woocommerce-subscriptions-lite' ),
 				'value' => wp_kses_post( $discount ),
 			],
 		];

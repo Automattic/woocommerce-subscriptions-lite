@@ -21,6 +21,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -76,14 +77,36 @@ final class ContractTerms {
 	}
 
 	/**
+	 * The billing terms of a contract as saved, without its billing day: enough to show the cadence.
+	 * Null when it has no terms, or terms that cannot be billed.
+	 *
+	 * @param ContractView $contract Contract.
+	 */
+	public static function get_saved_billing_terms_for( ContractView $contract ): ?BillingTerms {
+		$snapshot = self::get_snapshot_for( $contract );
+
+		return null === $snapshot ? null : $snapshot->get_billing_terms();
+	}
+
+	/**
+	 * The pricing terms of a contract; null when it has no terms.
+	 *
+	 * @param ContractView $contract Contract.
+	 */
+	public static function get_pricing_terms_for( ContractView $contract ): ?PricingTerms {
+		$snapshot = self::get_snapshot_for( $contract );
+
+		return null === $snapshot ? null : $snapshot->get_pricing_terms();
+	}
+
+	/**
 	 * The billing terms of a contract, on its stored billing day when it has one; null when it has
 	 * no terms, or terms that cannot be billed.
 	 *
 	 * @param ContractView $contract Contract.
 	 */
 	public static function get_billing_terms_for( ContractView $contract ): ?BillingTerms {
-		$snapshot = self::get_snapshot_for( $contract );
-		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
+		$terms = self::get_saved_billing_terms_for( $contract );
 		if ( null === $terms ) {
 			return null;
 		}

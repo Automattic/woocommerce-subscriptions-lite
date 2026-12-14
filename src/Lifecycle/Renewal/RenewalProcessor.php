@@ -210,8 +210,6 @@ final class RenewalProcessor {
 		// A due date off the billing-day schedule re-anchors it on its own day.
 		BillingDay::store_reanchored_day( $lock, $period_end );
 
-		$plan_snapshot = $contract->get_plan_snapshot();
-
 		// Null when the position is taken, which the lock leaves to a writer outside Lite.
 		return Contracts::add_cycle(
 			$contract->get_id(),
@@ -223,7 +221,7 @@ final class RenewalProcessor {
 				'ends_at_gmt'      => $ends_at,
 				'expected_total'   => $contract->get_billing_total(),
 				'currency'         => $contract->get_currency() ?? get_woocommerce_currency(),
-				'plan_snapshot_id' => null === $plan_snapshot ? null : $plan_snapshot->get_id(),
+				'plan_snapshot_id' => $contract->get_plan_snapshot()->get_id(),
 			],
 			$lock
 		);
@@ -283,8 +281,9 @@ final class RenewalProcessor {
 		}
 
 		$builder           = new RenewalOrderBuilder();
-		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $builder->get_billed_items( $contract, $cycle ) );
-		$order             = $builder->build( $contract, $cycle );
+		$billed_items      = $builder->get_billed_items( $contract, $cycle );
+		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $billed_items );
+		$order             = $builder->build( $contract, $cycle, $billed_items );
 		if ( null === $order ) {
 			// The renewal is owed but cannot be billed: fail the cycle and hold the contract, as
 			// for a dead order. Renew now retries it once the cause (a deleted product, a

@@ -109,26 +109,13 @@ final class ContractTermsTest extends LiteIntegrationTestCase {
 
 	public function test_a_contract_of_another_extension_has_no_terms(): void {
 		$contract_id = $this->seed_foreign_contract( 1 );
-		$lock        = $this->hold_lock( $contract_id, 'test', self::FOREIGN_EXTENSION_SLUG );
-		$snapshot    = Contracts::add_snapshot(
+		$this->link_plan_snapshot_with_lock(
 			$contract_id,
 			[
 				'extension_slug' => self::FOREIGN_EXTENSION_SLUG,
-				'type'           => SnapshotType::PLAN,
-				'schema_version' => 1,
 				'payload'        => PlanSnapshot::from_plan( $this->make_plan() )->to_payload(),
-			],
-			$lock
+			]
 		);
-		Contracts::update(
-			$contract_id,
-			[
-				'extension_slug'   => self::FOREIGN_EXTENSION_SLUG,
-				'plan_snapshot_id' => $snapshot->get_id(),
-			],
-			$lock
-		);
-		$lock->release();
 
 		$contract = $this->get_contract( $contract_id );
 

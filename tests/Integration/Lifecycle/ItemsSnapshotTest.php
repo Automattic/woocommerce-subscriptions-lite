@@ -276,20 +276,13 @@ final class ItemsSnapshotTest extends LiteIntegrationTestCase {
 	 * @param int                  $schema_version Payload version.
 	 */
 	private function store_payload( array $payload, int $schema_version = ItemsSnapshot::SCHEMA_VERSION ): SnapshotView {
-		$contract_id = $this->seed_contract();
-		$lock        = $this->hold_lock( $contract_id );
-		Contracts::add_snapshot(
-			$contract_id,
+		return $this->add_snapshot_with_lock(
+			$this->seed_contract(),
 			[
-				'extension_slug' => Package::EXTENSION_SLUG,
 				'type'           => SnapshotType::ITEMS,
 				'schema_version' => $schema_version,
 				'payload'        => $payload,
-			],
-			$lock
+			]
 		);
-		$lock->release();
-
-		return Contracts::get_snapshots( $contract_id )[0];
 	}
 }

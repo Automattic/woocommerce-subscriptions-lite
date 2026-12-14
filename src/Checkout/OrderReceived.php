@@ -51,8 +51,9 @@ final class OrderReceived {
 	}
 
 	/**
-	 * Print the subscription table, or the deferral warning, for an order. When the
-	 * subscription or its terms cannot be read, it prints nothing and logs the failure.
+	 * Print the subscription table, or the deferral warning, for an order. When the subscription
+	 * cannot be read, it prints nothing and logs the failure; terms it cannot read leave the
+	 * cadence out.
 	 *
 	 * @param mixed $order A `WC_Order` (as the hook passes) or an order id.
 	 */
@@ -184,8 +185,7 @@ final class OrderReceived {
 	 * @param ContractView $contract The contract.
 	 */
 	private function get_cadence( ContractView $contract ): string {
-		$snapshot = ContractTerms::get_snapshot_for( $contract );
-		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
+		$terms = ContractTerms::get_saved_billing_terms_for( $contract );
 
 		return null === $terms ? '' : Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
 	}

@@ -30,9 +30,11 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\HistoryEntryView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
@@ -924,6 +926,56 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Store a snapshot under a test lock on the contract, released right after. Defaults to a
+	 * version 1 plan snapshot of Lite.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param array<string, mixed> $args        `Contracts::add_snapshot()` args to add or replace; `payload` is required.
+	 */
+	protected function add_snapshot_with_lock( int $contract_id, array $args ): SnapshotView {
+		$args = array_merge(
+			[
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'type'           => SnapshotType::PLAN,
+				'schema_version' => 1,
+			],
+			$args
+		);
+		$lock = $this->hold_lock( $contract_id, 'test', $args['extension_slug'] );
+		try {
+			return Contracts::add_snapshot( $contract_id, $args, $lock );
+		} finally {
+			$lock->release();
+		}
+	}
+
+	/**
+	 * Store a plan snapshot as {@see self::add_snapshot_with_lock()} does and link it as the
+	 * contract's terms.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param array<string, mixed> $args        `Contracts::add_snapshot()` args to add or replace; `payload` is required.
+	 */
+	protected function link_plan_snapshot_with_lock( int $contract_id, array $args ): void {
+		$snapshot       = $this->add_snapshot_with_lock( $contract_id, $args );
+		$extension_slug = $args['extension_slug'] ?? Package::EXTENSION_SLUG;
+		$lock           = $this->hold_lock( $contract_id, 'test', $extension_slug );
+		try {
+			$linked = Contracts::update(
+				$contract_id,
+				[
+					'extension_slug'   => $extension_slug,
+					'plan_snapshot_id' => $snapshot->get_id(),
+				],
+				$lock
+			);
+		} finally {
+			$lock->release();
+		}
+		$this->assertInstanceOf( ContractView::class, $linked );
+	}
+
+	/**
 	 * Append a cycle under a test lock on the contract, released right after.
 	 *
 	 * @param int                  $contract_id    Contract id.
@@ -1210,7 +1262,16 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * Regex for the engine's snapshot insert (`Contracts::add_snapshot()`), for {@see self::fail_next_query()}.
 	 */
 	protected static function snapshot_insert(): string {
-		return '/^INSERT INTO `?' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_SNAPSHOTS ), '/' ) . '`? /';
+		return self::insert_into( SchemaInstaller::TABLE_SNAPSHOTS );
+	}
+
+	/**
+	 * Regex for an insert into one of the engine's tables, for {@see self::fail_next_query()}.
+	 *
+	 * @param string $table Engine table, one of the `SchemaInstaller::TABLE_*` constants.
+	 */
+	protected static function insert_into( string $table ): string {
+		return '/^INSERT INTO `?' . preg_quote( SchemaInstaller::get_table_name( $table ), '/' ) . '`? /';
 	}
 
 	/**
@@ -1218,5 +1279,17 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 */
 	protected static function history_insert(): string {
 		return '/^INSERT INTO ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACT_HISTORY ), '/' ) . ' /';
+	}
+
+	/**
+	 * Build a cycle's renewal order from the items it bills, as the renewal does.
+	 *
+	 * @param ContractView $contract The contract (read with its items and addresses).
+	 * @param CycleView    $cycle    The cycle the order bills.
+	 */
+	protected function build_renewal_order( ContractView $contract, CycleView $cycle ): ?WC_Order {
+		$builder = new RenewalOrderBuilder();
+
+		return $builder->build( $contract, $cycle, $builder->get_billed_items( $contract, $cycle ) );
 	}
 }

@@ -76,7 +76,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 		);
 		$cycle       = $this->add_cycle_two( $contract_id, '42.50' );
 
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $cycle );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $cycle );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$reloaded = wc_get_order( $order->get_id() );
@@ -126,7 +126,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$reloaded = wc_get_order( $order->get_id() );
@@ -154,7 +154,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$order = ( new RenewalOrderBuilder() )->build( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
+		$order = $this->build_renewal_order( $this->get_contract( $contract_id ), $this->add_cycle_two( $contract_id ) );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( [ $token->get_id() ], array_map( 'intval', $order->get_payment_tokens() ) );
@@ -173,7 +173,7 @@ final class RenewalOrderBuilderTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$order = ( new RenewalOrderBuilder() )->build( $contract, $this->add_cycle_two( $contract_id ) );
+		$order = $this->build_renewal_order( $contract, $this->add_cycle_two( $contract_id ) );
 
 		$this->assertNull( $order );
 		$this->assertSame(

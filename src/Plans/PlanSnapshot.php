@@ -44,18 +44,18 @@ final class PlanSnapshot {
 	private $schema_version;
 
 	/**
+	 * The payload as saved, including fields this version does not read, so a copy keeps them.
+	 *
+	 * @var array<array-key, mixed>
+	 */
+	private $payload;
+
+	/**
 	 * Id of the plan the terms come from; 0 when the payload has none.
 	 *
 	 * @var int
 	 */
 	private $selling_plan_id;
-
-	/**
-	 * Plan name.
-	 *
-	 * @var string
-	 */
-	private $name;
 
 	/**
 	 * Billing payload.
@@ -78,13 +78,12 @@ final class PlanSnapshot {
 	 * @param int                     $schema_version Version the payload was saved in.
 	 */
 	private function __construct( array $payload, int $schema_version ) {
-		$name           = $payload['name'] ?? null;
 		$billing_policy = $payload['billing_policy'] ?? null;
 		$pricing_policy = $payload['pricing_policy'] ?? null;
 
 		$this->schema_version  = $schema_version;
+		$this->payload         = $payload;
 		$this->selling_plan_id = Integers::parse( $payload['selling_plan_id'] ?? null ) ?? 0;
-		$this->name            = is_string( $name ) ? $name : '';
 		$this->billing_policy  = is_array( $billing_policy ) ? $billing_policy : null;
 		$this->pricing_policy  = is_array( $pricing_policy ) ? $pricing_policy : null;
 	}
@@ -142,17 +141,17 @@ final class PlanSnapshot {
 	}
 
 	/**
-	 * Name of the plan when the terms were saved.
-	 */
-	public function get_name(): string {
-		return $this->name;
-	}
-
-	/**
 	 * Billing terms; null when they cannot be billed ({@see BillingTerms::is_billable()}).
 	 */
 	public function get_billing_terms(): ?BillingTerms {
 		return BillingTerms::from_policy( $this->billing_policy );
+	}
+
+	/**
+	 * Whether the terms can be billed: they have billing terms ({@see self::get_billing_terms()}).
+	 */
+	public function can_be_billed(): bool {
+		return null !== $this->get_billing_terms();
 	}
 
 	/**
@@ -170,24 +169,27 @@ final class PlanSnapshot {
 	}
 
 	/**
-	 * The terms as stored.
+	 * The terms as stored: the saved payload, including fields this version does not read, with
+	 * the fields it reads written over it.
 	 *
-	 * @return array{selling_plan_id: int, name: string, billing_policy: array<string, mixed>|null, pricing_policy: array<string, mixed>|null}
+	 * @return array<array-key, mixed>
 	 */
 	public function to_payload(): array {
-		return [
-			'selling_plan_id' => $this->selling_plan_id,
-			'name'            => $this->name,
-			'billing_policy'  => $this->billing_policy,
-			'pricing_policy'  => $this->pricing_policy,
-		];
+		return array_merge(
+			$this->payload,
+			[
+				'selling_plan_id' => $this->selling_plan_id,
+				'billing_policy'  => $this->billing_policy,
+				'pricing_policy'  => $this->pricing_policy,
+			]
+		);
 	}
 
 	/**
 	 * The payload and its version. Terms from an earlier version become the current one; terms
-	 * from a newer version keep theirs, because fields may be missing.
+	 * from a newer version keep theirs, with the fields this version does not read.
 	 *
-	 * @return array{schema_version: int, payload: array<string, mixed>}
+	 * @return array{schema_version: int, payload: array<array-key, mixed>}
 	 */
 	public function to_array(): array {
 		return [

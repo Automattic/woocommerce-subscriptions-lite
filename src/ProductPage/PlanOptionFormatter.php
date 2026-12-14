@@ -135,19 +135,7 @@ final class PlanOptionFormatter {
 			return '';
 		}
 
-		switch ( $first['type'] ) {
-			case PricingTerms::TYPE_PERCENTAGE:
-				$discount = self::percentage_off( $first['value'] );
-				break;
-			case PricingTerms::TYPE_FIXED_AMOUNT:
-				$discount = self::amount_off( $first['value'], $currency );
-				break;
-			case PricingTerms::TYPE_PRICE:
-				$discount = wc_price( $first['value'], [ 'currency' => $currency ] );
-				break;
-			default:
-				$discount = '';
-		}
+		$discount = self::format_adjustment( $first, null, $currency );
 		if ( '' === $discount ) {
 			return '';
 		}
@@ -207,27 +195,34 @@ final class PlanOptionFormatter {
 			return '';
 		}
 
-		$first          = $policies[0];
-		$value          = $first['value'];
-		$starting_cycle = $first['starting_cycle'] ?? 1;
+		$first  = $policies[0];
+		$suffix = self::format_adjustment( $first, $base_price );
 
-		switch ( $first['type'] ) {
+		return '' === $suffix ? '' : self::add_start( $suffix, $first['starting_cycle'] ?? 1 );
+	}
+
+	/**
+	 * One price adjustment: `10% off`, `$5.00 off`, or a fixed price. With a base price, a fixed
+	 * price reads as what it takes off the base (nothing for an increase); without one, as the
+	 * amount itself. '' for BOGO or an adjustment of nothing.
+	 *
+	 * @param array{type: string, value: float} $policy     The adjustment.
+	 * @param float|null                        $base_price Base price it applies to, if known.
+	 * @param string                            $currency   Currency code; '' for the store's.
+	 */
+	private static function format_adjustment( array $policy, ?float $base_price, string $currency = '' ): string {
+		switch ( $policy['type'] ) {
 			case PricingTerms::TYPE_PERCENTAGE:
-				$suffix = self::percentage_off( $value );
-				break;
+				return self::percentage_off( $policy['value'] );
 			case PricingTerms::TYPE_FIXED_AMOUNT:
-				$suffix = self::amount_off( $value );
-				break;
+				return self::amount_off( $policy['value'], $currency );
 			case PricingTerms::TYPE_PRICE:
-				// A replacement price only reads as a discount when it undercuts
-				// the base; an increase gets no suffix.
-				$suffix = self::amount_off( $base_price - $value );
-				break;
+				return null === $base_price
+					? wc_price( $policy['value'], [ 'currency' => $currency ] )
+					: self::amount_off( $base_price - $policy['value'], $currency );
 			default:
-				$suffix = '';
+				return '';
 		}
-
-		return '' === $suffix ? '' : self::add_start( $suffix, $starting_cycle );
 	}
 
 	/**

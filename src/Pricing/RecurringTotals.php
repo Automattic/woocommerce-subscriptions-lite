@@ -9,9 +9,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Pricing;
 
-use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use WC_Order;
-use WC_Order_Item_Product;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -76,14 +75,12 @@ final class RecurringTotals {
 		$lines    = 0.0;
 		$discount = 0.0;
 		$tax      = 0.0;
-		$has_plan = false;
-		foreach ( $order->get_items() as $item ) {
-			if ( $item instanceof WC_Order_Item_Product && $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) ) {
-				$has_plan  = true;
-				$lines    += (float) $item->get_total();
-				$discount += (float) $item->get_subtotal() - (float) $item->get_total();
-				$tax      += (float) $item->get_total_tax();
-			}
+		$items    = OrderUtil::get_items_with_plan( $order );
+		$has_plan = [] !== $items;
+		foreach ( $items as $item ) {
+			$lines    += (float) $item->get_total();
+			$discount += (float) $item->get_subtotal() - (float) $item->get_total();
+			$tax      += (float) $item->get_total_tax();
 		}
 
 		$shipping = $has_plan ? (float) $order->get_shipping_total() : 0.0;

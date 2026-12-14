@@ -127,11 +127,26 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 		);
 		$this->change_plan( $plan_id, 'edited' );
 
-		$html = $this->render( $id );
+		$text = wp_strip_all_tags( $this->render( $id ) );
 
-		$this->assertStringContainsString( '<tr><th scope="row">Discount</th><td>10% off (3 cycles)</td></tr>', $html );
-		$this->assertLessThan( strpos( $html, 'Discount' ), strpos( $html, 'Every 1 month' ) );
-		$this->assertLessThan( strpos( $html, 'Start date' ), strpos( $html, 'Discount' ) );
+		$this->assertStringContainsString( 'Discount10% off (3 cycles)', $text );
+		$this->assertLessThan( strpos( $text, 'Discount' ), strpos( $text, 'Every 1 month' ) );
+		$this->assertLessThan( strpos( $text, 'Start date' ), strpos( $text, 'Discount' ) );
+	}
+
+	public function test_a_fixed_price_is_labelled_as_a_price_not_a_discount(): void {
+		[ $id ] = $this->create_discounted_contract(
+			[
+				'type'            => 'price',
+				'value'           => 90,
+				'duration_cycles' => 1,
+			]
+		);
+
+		$text = html_entity_decode( wp_strip_all_tags( $this->render( $id ) ), ENT_QUOTES );
+
+		$this->assertStringContainsString( 'Fixed price$90.00 (first cycle)', $text );
+		$this->assertStringNotContainsString( 'Discount', $text );
 	}
 
 	public function test_an_amount_discount_is_in_the_contract_currency(): void {

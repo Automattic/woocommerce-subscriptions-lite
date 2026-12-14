@@ -290,8 +290,7 @@ final class EngineDataProvider {
 	 * @return array{period: string, interval: int}
 	 */
 	private function billing_cadence( ContractView $contract ): array {
-		$snapshot = ContractTerms::get_snapshot_for( $contract );
-		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
+		$terms = ContractTerms::get_saved_billing_terms_for( $contract );
 		if ( null !== $terms ) {
 			return [
 				'period'   => $terms->get_period(),

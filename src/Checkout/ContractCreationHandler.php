@@ -33,6 +33,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -124,6 +125,11 @@ final class ContractCreationHandler {
 	 * Logger source tag.
 	 */
 	private const LOG_SOURCE = 'woocommerce-subscriptions-lite';
+
+	/**
+	 * Why a contract cannot be created from terms that cannot be billed.
+	 */
+	private const NO_BILLING_TERMS_MESSAGE = 'The order has no valid saved billing terms, so no contract can be created from it.';
 
 	/**
 	 * Delay of a resume that must run once a contract lock taken now has expired.
@@ -369,11 +375,11 @@ final class ContractCreationHandler {
 
 			$plan_snapshot = ContractTerms::get_snapshot_for( $draft );
 			if ( null === $plan_snapshot ) {
-				$plan_lines    = self::get_plan_lines( $order, (int) $draft->get_selling_plan_id() );
+				$plan_lines    = OrderUtil::get_items_with_plan( $order );
 				$plan_snapshot = [] === $plan_lines ? null : PlanSnapshot::from_order_item( $plan_lines[0] );
 			}
 
-			$activated = self::activate( $order, $draft, $plan_snapshot, self::get_start( $order ), $lock );
+			$activated = self::finish_draft( $order, $draft, $plan_snapshot, self::get_start( $order ), $lock );
 		} finally {
 			if ( $acquired ) {
 				HeldLocks::release( $lock );
@@ -490,11 +496,13 @@ final class ContractCreationHandler {
 	 * @return ContractView|null The active contract as written under the checkout lock (its lock
 	 *                           state still shows it); null when the order's contract was already
 	 *                           created (its creation key is taken) or deleted before activation.
-	 * @throws LogicException When the terms cannot be billed; a failed engine write propagates
-	 *                        as thrown too.
+	 * @throws DomainException When the terms cannot be billed; a failed engine write propagates
+	 *                         as thrown too.
 	 */
 	public function create_contract( WC_Order $order, PlanSnapshot $plan_snapshot ): ?ContractView {
-		self::get_billing_terms( $plan_snapshot ); // Throws before a draft is written.
+		if ( ! $plan_snapshot->can_be_billed() ) {
+			throw new DomainException( esc_html( self::NO_BILLING_TERMS_MESSAGE ) );
+		}
 
 		$selling_plan_id = $plan_snapshot->get_selling_plan_id();
 		$start           = self::get_start( $order );
@@ -518,7 +526,7 @@ final class ContractCreationHandler {
 				'discount_total'       => $totals->get_discount_total(),
 				'shipping_total'       => $totals->get_shipping_total(),
 				'tax_total'            => $totals->get_tax_total(),
-				'items'                => $this->map_items( self::get_plan_lines( $order, $selling_plan_id ) ),
+				'items'                => $this->map_items( OrderUtil::get_items_with_plan( $order ) ),
 				'addresses'            => [
 					'billing'  => $this->map_address( $order, 'billing' ),
 					'shipping' => $this->map_address( $order, 'shipping' ),
@@ -534,7 +542,7 @@ final class ContractCreationHandler {
 		$lock = $created['lock'];
 		HeldLocks::register( $lock );
 		try {
-			$activated = self::activate( $order, $created['contract'], $plan_snapshot, $start, $lock );
+			$activated = self::finish_draft( $order, $created['contract'], $plan_snapshot, $start, $lock );
 		} finally {
 			HeldLocks::release( $lock );
 		}
@@ -544,25 +552,6 @@ final class ContractCreationHandler {
 		}
 
 		return $activated;
-	}
-
-	/**
-	 * The order's lines on the selling plan.
-	 *
-	 * @param WC_Order $order           The order.
-	 * @param int      $selling_plan_id Plan id in the lines' saved terms.
-	 * @return array<int, WC_Order_Item_Product>
-	 */
-	private static function get_plan_lines( WC_Order $order, int $selling_plan_id ): array {
-		$plan_lines = [];
-		foreach ( $order->get_items() as $item ) {
-			$plan_snapshot = $item instanceof WC_Order_Item_Product ? PlanSnapshot::from_order_item( $item ) : null;
-			if ( null !== $plan_snapshot && $selling_plan_id === $plan_snapshot->get_selling_plan_id() ) {
-				$plan_lines[] = $item;
-			}
-		}
-
-		return $plan_lines;
 	}
 
 	/**
@@ -591,7 +580,7 @@ final class ContractCreationHandler {
 	private static function get_billing_terms( ?PlanSnapshot $plan_snapshot ): BillingTerms {
 		$terms = null === $plan_snapshot ? null : $plan_snapshot->get_billing_terms();
 		if ( null === $terms ) {
-			throw new DomainException( 'The order has no valid saved billing terms, so no contract can be created from it.' );
+			throw new DomainException( esc_html( self::NO_BILLING_TERMS_MESSAGE ) );
 		}
 
 		return $terms;
@@ -632,7 +621,7 @@ final class ContractCreationHandler {
 	 * @return ContractView|null The active contract, as written under the lock; null when it is gone.
 	 * @throws DomainException When there are no terms, or they cannot be billed.
 	 */
-	private static function activate( WC_Order $order, ContractView $contract, ?PlanSnapshot $plan_snapshot, DateTimeImmutable $start, ContractLock $lock ): ?ContractView {
+	private static function finish_draft( WC_Order $order, ContractView $contract, ?PlanSnapshot $plan_snapshot, DateTimeImmutable $start, ContractLock $lock ): ?ContractView {
 		$contract_id = $contract->get_id();
 		$terms       = self::get_billing_terms( $plan_snapshot );
 		$next        = $terms->get_first_renewal_from( $start );
@@ -730,16 +719,10 @@ final class ContractCreationHandler {
 	}
 
 	/**
-	 * Inspect the order's product lines and decide the outcome.
-	 *
-	 * Only the terms saved on the lines are read, never the plan: a plan edited, archived,
-	 * deleted or detached from the product after checkout still becomes the contract the
-	 * shopper was charged for. Saved terms from any writer are trusted the same way
-	 * (privileged edits such as REST line meta or import tools), as long as they can be
-	 * billed. Returns the single plan's terms when they cover every product line; a `reason`
-	 * when a subscription was intended but the order cannot be one contract (including a
-	 * line whose terms are unreadable or not billable); or neither when there is no
-	 * subscription line at all.
+	 * Decide the outcome from the terms saved on the product lines, never the live plan. Returns
+	 * the single plan's terms when they cover every product line; a `reason` when a subscription
+	 * was intended but the order cannot be one contract (terms unreadable, not billable, or of
+	 * several plans; a line without a plan); or neither when no line has a plan.
 	 *
 	 * @param WC_Order $order The paid order.
 	 * @return array{plan_snapshot: PlanSnapshot|null, reason: string|null}
@@ -760,7 +743,7 @@ final class ContractCreationHandler {
 			}
 
 			$plan_snapshot = PlanSnapshot::from_order_item( $item );
-			if ( null === $plan_snapshot || null === $plan_snapshot->get_billing_terms() ) {
+			if ( null === $plan_snapshot || ! $plan_snapshot->can_be_billed() ) {
 				$unavailable = true;
 				continue;
 			}
