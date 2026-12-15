@@ -73,7 +73,7 @@ Tests run against a real WordPress + WooCommerce inside
 ```sh
 npm run env:start        # once: boots the WordPress test environment
 composer test            # the integration suite inside the tests environment
-composer lint            # PHP coding standards
+composer lint            # PHP coding standards, and the engine boundary check
 npm run lint:js          # JS
 npm run lint:css         # SCSS
 npm run test:js          # JS unit tests (Jest)

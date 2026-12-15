@@ -46,7 +46,11 @@
 		}
 	},
 	"scripts": {
-		"lint": "phpcs -s -p",
+		"lint": [
+			"phpcs -s -p",
+			"@lint:engine-boundary"
+		],
+		"lint:engine-boundary": "bash .github/scripts/check-engine-boundary.sh",
 		"lint:fix": "phpcbf -p",
 		"test": "@test:integration",
 		"test:integration": "npx wp-env run tests-cli --env-cwd=wp-content/plugins/woocommerce-subscriptions-lite ./vendor/bin/phpunit --configuration phpunit-integration.xml.dist"

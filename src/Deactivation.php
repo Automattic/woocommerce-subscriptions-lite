@@ -15,7 +15,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Ownership\ConsumerRegistry;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\Consumers;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -28,8 +28,8 @@ final class Deactivation {
 	 * Deregister Lite as an engine consumer.
 	 */
 	public static function run(): void {
-		if ( class_exists( ConsumerRegistry::class ) ) {
-			ConsumerRegistry::unregister( Package::EXTENSION_SLUG );
+		if ( class_exists( Consumers::class ) ) {
+			Consumers::unregister( Package::EXTENSION_SLUG );
 		}
 	}
 }

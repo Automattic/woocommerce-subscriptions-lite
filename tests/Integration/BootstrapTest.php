@@ -26,6 +26,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ContractDueHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\PaymentRequirement;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\Consumers;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Ownership\ConsumerRegistry;
 
@@ -158,7 +159,7 @@ final class BootstrapTest extends LiteIntegrationTestCase {
 			$this->assertNull( ConsumerRegistry::get_contract_due_handler( Package::EXTENSION_SLUG ) );
 			$this->assertFalse( as_next_scheduled_action( DueDispatcher::HOOK, [], DueDispatcher::GROUP ), 'With no due handler left the scan is removed.' );
 		} finally {
-			ConsumerRegistry::register( Package::EXTENSION_SLUG, [ 'contract_due_handler' => $handler ] );
+			Consumers::register( Package::EXTENSION_SLUG, [ 'contract_due_handler' => $handler ] );
 		}
 	}
 
