@@ -30,7 +30,7 @@ The repository root serves as both the composer package (Packagist reads the roo
 
 ## Architecture ground rules
 
-- **Consume the engine only through its public API.** No reliance on engine internals; if a feature cannot be built on the public surface, that is engine feedback, not a reason to reach inside.
+- **Consume the engine only through its public API.** No reliance on engine internals; if a feature cannot be built on the public surface, that is engine feedback, not a reason to reach inside. The public surface is the engine's `Api\` namespace, its `Package` entry point and the status, type and error code constants the facades take and return; `composer lint` fails when shipped code (`src/`, `templates/`, the root PHP files) names any other engine class (`.github/scripts/check-engine-boundary.sh` holds the list).
 - **This package owns no database schema.** Subscription data structures belong to the engine; Lite stores only its own data, through standard WordPress options or engine contract meta.
 - **Render engine-provided definitions instead of hardcoding them** (fields, policies, statuses), so an older Lite renders newer engine data correctly.
 - **The engine dependency is exact-pinned**, and the engine's version-register shim must be loaded with an explicit `require` from the plugin bootstrap - never via composer `files` autoload (composer deduplicates identical `files` entries across installed copies, which silently skips registration).
