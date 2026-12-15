@@ -16,6 +16,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
 use Throwable;
 use WP_Error;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractEvents;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
@@ -65,9 +66,14 @@ final class HeldLocks {
 	 * Unregister a lock without releasing it (its acquirer releases it).
 	 *
 	 * @param ContractLock $lock The registered lock.
+	 * @param bool         $refresh Recompute the owner's next event unless the dispatcher handles it.
 	 */
-	public static function unregister( ContractLock $lock ): void {
+	public static function unregister( ContractLock $lock, bool $refresh = true ): void {
 		if ( self::get( $lock->get_contract_id() ) === $lock ) {
+			// Nested writes share this lock. Only the outer operation refreshes the schedule.
+			if ( $refresh && 'note-edit' !== $lock->get_operation() ) {
+				ContractEvents::refresh( Package::EXTENSION_SLUG, $lock );
+			}
 			unset( self::$locks[ $lock->get_contract_id() ] );
 		}
 	}

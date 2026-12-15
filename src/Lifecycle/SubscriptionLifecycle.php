@@ -8,6 +8,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\StatusRegistry;
+use Automattic\WooCommerce\SubscriptionsLite\Email\StockNotices;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
@@ -21,7 +22,6 @@ defined( 'ABSPATH' ) || exit;
 
 final class SubscriptionLifecycle {
 	const META = '_wcsl_lifecycle';
-	const TIMER = 'woocommerce_subscriptions_lite_lifecycle_timer';
 
 	public static function register(): void {
 		foreach ( [ 'paused', 'suspended', 'past-due', 'payment-pending' ] as $status ) {
@@ -29,7 +29,6 @@ final class SubscriptionLifecycle {
 		}
 		add_action( 'add_option_wcsl_retries_enabled', [ RenewalPolicy::class, 'retry_setting_changed' ], 10, 2 );
 		add_action( 'update_option_wcsl_retries_enabled', [ RenewalPolicy::class, 'retry_setting_changed' ], 10, 2 );
-		add_action( self::TIMER, [ self::class, 'timer' ], 10, 3 );
 		add_action( 'woocommerce_subscriptions_lite_event', [ SubscriptionAccess::class, 'on_event' ], 10, 2 );
 		add_action( 'woocommerce_subscriptions_lite_dispute', [ RenewalPolicy::class, 'dispute' ], 10, 2 );
 		add_action( 'before_woocommerce_pay', [ RenewalPolicy::class, 'cancelled_payment_notice' ] );
@@ -59,7 +58,10 @@ final class SubscriptionLifecycle {
 	}
 
 	public static function save( ContractLock $lock, array $state ): void {
-		Contracts::update_meta( $lock->get_contract_id(), Package::EXTENSION_SLUG, self::META, $state, null, $lock );
+		$id     = $lock->get_contract_id();
+		$before = self::state( $id )['stock_products'] ?? [];
+		Contracts::update_meta( $id, Package::EXTENSION_SLUG, self::META, $state, null, $lock );
+		StockNotices::resolved( array_diff( $before, $state['stock_products'] ?? [] ) );
 	}
 
 	public static function change( ContractLock $lock, array $fields ): ContractView {
@@ -219,11 +221,9 @@ final class SubscriptionLifecycle {
 					$s['stopped_at'] = $now;
 					$s['pause_times'][] = time();
 					$fields = [ 'status' => 'paused', 'next_payment_gmt' => null ];
-					self::schedule( $id, 'resume_at', $end );
 					$event = 'paused';
 				} else {
 					$s['pause_at'] = $start;
-					self::schedule( $id, 'pause_at', $start );
 					$event = 'pause-scheduled';
 				}
 				break;
@@ -244,11 +244,9 @@ final class SubscriptionLifecycle {
 				unset( $s['stock_due'], $s['stock_products'], $s['stock_at'], $s['bank_due'] );
 				if ( ! empty( $s['pause_at'] ) ) {
 					$s['pause_at'] = $s['skip_until'];
-					self::schedule( $id, 'pause_at', $s['pause_at'] );
 				}
 				if ( ! empty( $s['resume_at'] ) ) {
 					$s['resume_at'] = self::advance( $c, $s['resume_at'], 1 );
-					self::schedule( $id, 'resume_at', $s['resume_at'] );
 					$details['resume_at'] = $s['resume_at'];
 				}
 				if ( 'active' === $c->get_status() ) {
@@ -263,7 +261,6 @@ final class SubscriptionLifecycle {
 				if ( $merchant && ! empty( $args['resume_gmt'] ) ) {
 					$s['resume_at'] = self::future( $args['resume_gmt'], $now );
 					$s['resume_reanchors'] = true;
-					self::schedule( $id, 'resume_at', $s['resume_at'] );
 					$details['resume_at'] = $s['resume_at'];
 					$event = 'resume-scheduled';
 					break;
@@ -282,7 +279,6 @@ final class SubscriptionLifecycle {
 					$s['pre_cancel_date'] = $due;
 					unset( $s['pause_at'], $s['resume_at'] );
 					$fields = [ 'status' => 'pending-cancellation', 'next_payment_gmt' => null, 'end_gmt' => $paid ];
-					self::schedule( $id, 'cancel_at', $paid );
 					$event = 'cancellation-scheduled';
 					$details['end_gmt'] = $paid;
 					break;
@@ -338,7 +334,7 @@ final class SubscriptionLifecycle {
 		$s['paid_until'] = $s['paid_until'] ?? $c->get_next_payment_gmt();
 		$s['stopped_at'] = gmdate( 'Y-m-d H:i:s' );
 		$s['prior_due'] = $c->get_next_payment_gmt();
-		unset( $s['pause_at'], $s['resume_at'], $s['retry_at'], $s['stock_at'], $s['bank_due'], $s['cancel_pending'] );
+		unset( $s['pause_at'], $s['resume_at'], $s['retry_at'], $s['stock_products'], $s['stock_at'], $s['bank_due'], $s['cancel_pending'] );
 		self::save( $lock, $s );
 		$c = self::change( $lock, [ 'status' => 'suspended', 'next_payment_gmt' => null ] );
 		self::event( $c, 'suspended', [ 'reason' => $reason ], $actor );
@@ -351,7 +347,7 @@ final class SubscriptionLifecycle {
 			BillingDay::store( $lock, (int) self::utc( $date )->setTimezone( wp_timezone() )->format( 'j' ) );
 		}
 		unset( $s['resume_reanchors'] );
-		unset( $s['pause_at'], $s['resume_at'], $s['paid_until'], $s['stock_due'], $s['stock_at'], $s['skip_until'] );
+		unset( $s['pause_at'], $s['resume_at'], $s['paid_until'], $s['stock_due'], $s['stock_products'], $s['stock_at'], $s['skip_until'] );
 		self::save( $lock, $s );
 		$c = self::change( $lock, [ 'status' => 'active', 'next_payment_gmt' => $date ] );
 		self::event( $c, 'resumed', [], $actor );
@@ -395,31 +391,10 @@ final class SubscriptionLifecycle {
 		return new WP_Error( 'wcsl_action_unavailable', $message ?: __( 'This action is unavailable for this subscription.', 'woocommerce-subscriptions-lite' ), [ 'status' => 409 ] );
 	}
 
-	public static function schedule( int $id, string $key, string $date ): void {
-		$args = [ $id, $key, $date ];
-		if ( ! as_has_scheduled_action( self::TIMER, $args, Package::EXTENSION_SLUG ) ) {
-			as_schedule_single_action( self::utc( $date )->getTimestamp(), self::TIMER, $args, Package::EXTENSION_SLUG );
-		}
-	}
-
-	public static function timer( int $id, string $key, string $date ): void {
-		$lock = HeldLocks::acquire( $id, 'lifecycle-timer' );
-		if ( ! $lock ) {
-			if ( HeldLocks::get_conflict( $id ) ) {
-				as_schedule_single_action( time() + 60, self::TIMER, [ $id, $key, $date ], Package::EXTENSION_SLUG );
-			}
-			return;
-		}
-		try {
-			self::run_timer( Contracts::get( $id ), $lock, $key, $date );
-		} finally {
-			HeldLocks::release( $lock );
-		}
-	}
-
 	public static function run_timer( ContractView $c, ContractLock $lock, string $key, string $date ): void {
 		$s = self::state( $c->get_id() );
-		if ( ( $s[ $key ] ?? '' ) !== $date || $date > gmdate( 'Y-m-d H:i:s' ) ) {
+		$scheduled = $s[ $key ] ?? ( 'cancel_at' === $key ? $c->get_end_gmt() : null );
+		if ( $scheduled !== $date || $date > gmdate( 'Y-m-d H:i:s' ) ) {
 			return;
 		}
 		switch ( $key ) {
@@ -434,7 +409,6 @@ final class SubscriptionLifecycle {
 					$s['stopped_at'] = $date;
 					$s['pause_times'][] = time();
 					self::save( $lock, $s );
-					self::schedule( $c->get_id(), 'resume_at', $s['resume_at'] );
 					self::event( self::change( $lock, [ 'status' => 'paused', 'next_payment_gmt' => null ] ), 'paused', [ 'scheduled' => true, 'resume_at' => $s['resume_at'] ] );
 				}
 				break;

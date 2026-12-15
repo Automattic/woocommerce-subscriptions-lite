@@ -2,6 +2,7 @@
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\Agreement;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\EventSchedule;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -118,8 +119,10 @@ final class Preferences {
 			return;
 		}
 		check_admin_referer( 'woocommerce-settings' );
-		$values = [];
-		foreach ( self::groups() as $fields ) {
+		$values  = [];
+		$groups  = self::groups();
+		$refresh = false;
+		foreach ( $groups as $fields ) {
 			foreach ( $fields as $key => $field ) {
 				[ $label, $type, $default ] = $field;
 				$id = 'wcsl_' . $key;
@@ -140,6 +143,9 @@ final class Preferences {
 						$value = '';
 					}
 				}
+				if ( isset( $groups['Renewal reminders'][ $key ] ) && (string) get_option( $id, $default ) !== (string) $value ) {
+					$refresh = true;
+				}
 				$values[ $key ] = $value;
 			}
 		}
@@ -159,6 +165,8 @@ final class Preferences {
 		foreach ( $values as $key => $value ) {
 			update_option( 'wcsl_' . $key, $value );
 		}
-		wp_schedule_single_event( time(), 'wcsl_scan_reminders' );
+		if ( $refresh ) {
+			EventSchedule::request_refresh();
+		}
 	}
 }

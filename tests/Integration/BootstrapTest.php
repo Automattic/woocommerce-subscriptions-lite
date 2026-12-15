@@ -25,6 +25,7 @@ use Automattic\WooCommerce\SubscriptionsLite\ProductPage\VariationPlanData;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ContractDueHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\PaymentRequirement;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\EventSchedule;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Ownership\ConsumerRegistry;
@@ -87,6 +88,7 @@ final class BootstrapTest extends LiteIntegrationTestCase {
 			$this->hook_has_callback_on( 'woocommerce_subscriptions_engine_validate_plan', PlanWriteValidation::class ),
 			'Engine plan writes validate Lite pricing terms.'
 		);
+		$this->assertSame( [ EventSchedule::class, 'handle' ], ConsumerRegistry::get_contract_event_handler( Package::EXTENSION_SLUG ) );
 		$handler = ConsumerRegistry::get_contract_due_handler( Package::EXTENSION_SLUG );
 		$this->assertIsArray( $handler, 'Lite registers a due handler with the engine.' );
 		$this->assertInstanceOf( ContractDueHandler::class, $handler[0] );
@@ -149,16 +151,29 @@ final class BootstrapTest extends LiteIntegrationTestCase {
 	public function test_deactivation_deregisters_lite_and_removes_the_due_scan(): void {
 		$handler = ConsumerRegistry::get_contract_due_handler( Package::EXTENSION_SLUG );
 		$this->assertNotNull( $handler );
+		$events = ConsumerRegistry::get_contract_event_handler( Package::EXTENSION_SLUG );
+		$this->assertNotNull( $events );
 		update_option( 'woocommerce_subscriptions_engine_due_dispatch_scheduled_check', time() + 3600 );
 		as_schedule_recurring_action( time() + 600, 600, DueDispatcher::HOOK, [], DueDispatcher::GROUP, true );
+		update_option( 'woocommerce_subscriptions_engine_due_dispatch_scheduled_check_events', time() + 3600 );
+		as_schedule_recurring_action( time() + 600, 600, DueDispatcher::EVENT_HOOK, [], DueDispatcher::GROUP, true );
 
 		try {
 			do_action( 'deactivate_' . plugin_basename( Package::get_path() . '/woocommerce-subscriptions-lite.php' ) );
 
 			$this->assertNull( ConsumerRegistry::get_contract_due_handler( Package::EXTENSION_SLUG ) );
+			$this->assertNull( ConsumerRegistry::get_contract_event_handler( Package::EXTENSION_SLUG ) );
+			$this->assertFalse( as_next_scheduled_action( DueDispatcher::EVENT_HOOK, [], DueDispatcher::GROUP ) );
 			$this->assertFalse( as_next_scheduled_action( DueDispatcher::HOOK, [], DueDispatcher::GROUP ), 'With no due handler left the scan is removed.' );
 		} finally {
-			ConsumerRegistry::register( Package::EXTENSION_SLUG, [ 'contract_due_handler' => $handler ] );
+			ConsumerRegistry::register(
+				Package::EXTENSION_SLUG,
+				[
+					'contract_due_handler'   => $handler,
+					'contract_event_handler' => $events,
+					'contract_event_date'    => [ EventSchedule::class, 'next_date' ],
+				]
+			);
 		}
 	}
 

@@ -13,6 +13,12 @@ final class Notifications {
 			add_action( 'update_option_woocommerce_wcsl_promo_' . $slot . '_settings', static function( $old, $new ) use ( $slot ) {
 				update_option( 'wcsl_promo_' . $slot, $new['enabled'] ?? 'no' );
 			}, 10, 2 );
+			add_action(
+				'delete_option_woocommerce_wcsl_promo_' . $slot . '_settings',
+				static function () use ( $slot ) {
+					update_option( 'wcsl_promo_' . $slot, 'no' );
+				}
+			);
 			add_action( 'add_option_woocommerce_wcsl_promo_' . $slot . '_settings', static function( $name, $new ) use ( $slot ) {
 				update_option( 'wcsl_promo_' . $slot, $new['enabled'] ?? 'no' );
 			}, 10, 2 );
@@ -51,12 +57,6 @@ final class Notifications {
 				}, 10, 3 );
 			}
 		}
-		add_action( 'init', static function () {
-			if ( ! wp_next_scheduled( 'wcsl_scan_reminders' ) ) {
-				wp_schedule_event( time() + MINUTE_IN_SECONDS, 'hourly', 'wcsl_scan_reminders' );
-			}
-		} );
-		add_action( 'wcsl_scan_reminders', [ Reminders::class, 'scan' ] );
 	}
 
 	public static function emails( array $emails ): array {
@@ -93,9 +93,6 @@ final class Notifications {
 			|| ( 'address-changed' === $kind && (float) ( $payload['before'] ?? 0 ) === (float) ( $payload['after'] ?? 0 ) ) ) { return; }
 		if ( ! in_array( $kind, Messages::STORE_ONLY, true ) ) {
 			self::send( $kind, $contract, $payload );
-		}
-		if ( 'stock-delayed' === $kind ) {
-			wp_schedule_single_event( time() + MINUTE_IN_SECONDS, 'wcsl_scan_reminders' );
 		}
 		$is_customer_action = in_array( $kind, [ 'reactivated','cancellation-scheduled','cancelled','cancellation-undone' ], true );
 		if ( in_array( $kind, Messages::MERCHANT, true ) && ( ! $is_customer_action || 'customer' === ( $payload['actor'] ?? '' ) ) ) {

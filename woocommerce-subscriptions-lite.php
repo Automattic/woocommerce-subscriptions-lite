@@ -85,12 +85,12 @@ add_action(
 		//
 		// TODO: once the engine exposes a version accessor, also compare the
 		// resolved engine version against Lite's floor.
-		if ( ! class_exists( \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Contract::class ) ) {
+		if ( ! class_exists( \Automattic\WooCommerce\SubscriptionsEngine\Api\ContractEvents::class ) ) {
 			add_action(
 				'admin_notices',
 				static function (): void {
 					echo '<div class="notice notice-error"><p>';
-					echo esc_html__( 'WooCommerce Subscriptions Lite could not resolve the subscriptions engine.', 'woocommerce-subscriptions-lite' );
+					echo esc_html__( 'WooCommerce Subscriptions Lite requires a subscriptions engine with event scheduling support.', 'woocommerce-subscriptions-lite' );
 					echo '</p></div>';
 				}
 			);

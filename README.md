@@ -11,7 +11,19 @@ Free subscriptions for WooCommerce: a base package plus a thin wrapper plugin, b
 
 ## How renewals work
 
-Lite renews its own subscriptions; the engine only tells it when one is due.
+Lite registers two independent handlers with the engine. Both use the same contract lock. The engine package must include event dispatch and schema 2.13.0.
+
+### Scheduled events
+
+`src/Lifecycle/EventSchedule.php` stores the earliest outstanding event in `next_event_gmt` before Lite releases the contract lock. Eligible events include pause, resume, cancellation, expiry, a failed order retry, renewal reminders and promotional price reminders. When a scheduled change and a reminder are both overdue, Lite applies the change and checks the updated subscription before sending mail. The renewal handler also checks for pause or expiry before collecting a scheduled payment.
+
+Lite keeps a receipt for each successful notice slot. Failed notices stay due for the next engine scan while they remain relevant. A failed payment uses Lite's configured retry policy and the existing order. A scheduled resume or retry can initiate a charge through the renewal processor. A reminder cannot.
+
+When the merchant changes reminder timing or enables a notice, Lite asks the engine to recalculate event dates for existing subscriptions. A longer lead time can bring a reminder forward to today. Delivery receipts prevent duplicates when the lead time changes again.
+
+Stock alerts use the same event queue. Waiting subscriptions share one first alert per product and one weekly summary for the store. Lite supplies the dates, recipients and content. The engine handles scans, locking and backlog processing.
+
+### Scheduled payments
 
 - **Due handler** (`src/Lifecycle/ContractDueHandler.php`): registered with the engine's consumer registry. The engine's recurring due scan takes each due contract's lock and calls it with that lock, and it picks the lifecycle flow the contract needs; today only active subscriptions renew. A handler that fails leaves the lock in place until it expires, so the subscription is not retried while its state is unknown; its due date stays set, so the next scan after that picks it up again.
 - **Processor** (`src/Lifecycle/Renewal/RenewalProcessor.php`): runs under the due scan's lock (or its own for Renew now) and holds it through the charge. It appends the next billing cycle, or resumes one an interrupted run left pending, builds the renewal order (`RenewalOrderBuilder`: contract lines, addresses, the origin order's gateway data and tokens, BOGO bonus units) and asks the engine to charge it; an order already paid is settled without a second charge. A subscription several periods behind bills the one period containing now.

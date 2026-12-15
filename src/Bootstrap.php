@@ -48,13 +48,14 @@ final class Bootstrap {
 		if ( class_exists( \Automattic\WooCommerce\SubscriptionsEngine\Package::class ) ) {
 			\Automattic\WooCommerce\SubscriptionsEngine\Package::init();
 
-			// Declare Lite as a consumer of the engine with its due handler. Lite renews its
-			// own contracts; the engine's due scan only notifies the owner when a contract is
-			// due. Registered on every load so the handler is present for the scan's own
-			// scheduled request, not just interactive ones.
+			// Register both handlers on every load, including Action Scheduler requests.
 			\Automattic\WooCommerce\SubscriptionsEngine\Integration\Ownership\ConsumerRegistry::register(
 				Package::EXTENSION_SLUG,
-				[ 'contract_due_handler' => [ new Lifecycle\ContractDueHandler(), 'handle' ] ]
+				[
+					'contract_due_handler'   => [ new Lifecycle\ContractDueHandler(), 'handle' ],
+					'contract_event_handler' => [ Lifecycle\EventSchedule::class, 'handle' ],
+					'contract_event_date'    => [ Lifecycle\EventSchedule::class, 'next_date' ],
+				]
 			);
 		}
 
@@ -107,6 +108,7 @@ final class Bootstrap {
 		// History: an entry written inside any Action Scheduler action is the system's.
 		Lifecycle\History::register();
 		Lifecycle\SubscriptionLifecycle::register();
+		Lifecycle\EventSchedule::register();
 
 		// Customer portal (My Account): the subscriptions list + single
 		// subscription detail, with the lifecycle actions (cancel / hold /

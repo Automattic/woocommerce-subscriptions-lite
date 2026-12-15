@@ -121,6 +121,7 @@ final class RenewalPolicy {
 			if ( self::is_bank_debit( $c ) && 'yes' === get_option( 'wcsl_bank_notice', 'no' ) ) {
 				if ( empty( $s['bank_due'] ) ) {
 					$days = max( 1, (int) get_option( 'wcsl_bank_days', 14 ) );
+					unset( $s['stock_products'] );
 					$s['bank_due'] = $now->modify( "+$days days" )->format( 'Y-m-d H:i:s' );
 					$s['oversell'] = $manual && ! empty( $shortages );
 					SubscriptionLifecycle::save( $lock, $s );
@@ -162,7 +163,6 @@ final class RenewalPolicy {
 		if ( $retry ) {
 			$days = (int) $s['retry_gap_days'] * ( $approval ? $s['retry_remaining'] : 1 );
 			$s['retry_at'] = gmdate( 'Y-m-d H:i:s', time() + $days * DAY_IN_SECONDS );
-			SubscriptionLifecycle::schedule( $c->get_id(), 'retry_at', $s['retry_at'] );
 		} else {
 			unset( $s['retry_at'] );
 		}
@@ -242,7 +242,6 @@ final class RenewalPolicy {
 			$s['cancel_at'] = $c->get_next_payment_gmt();
 			$s['pre_cancel_date'] = $s['cancel_at'];
 			SubscriptionLifecycle::save( $lock, $s );
-			SubscriptionLifecycle::schedule( $id, 'cancel_at', $s['cancel_at'] );
 			SubscriptionLifecycle::change( $lock, [ 'status' => 'pending-cancellation', 'end_gmt' => $s['cancel_at'], 'next_payment_gmt' => null ] );
 		} else {
 			self::set_term_end( $c, $lock, $cycle );
@@ -268,7 +267,6 @@ final class RenewalPolicy {
 		$s = SubscriptionLifecycle::state( $c->get_id() );
 		$s['expire_at'] = $end;
 		SubscriptionLifecycle::save( $lock, $s );
-		SubscriptionLifecycle::schedule( $c->get_id(), 'expire_at', $end );
 	}
 
 	public static function reactivate( ContractView $c, ContractLock $lock, string $actor, array $args ) {

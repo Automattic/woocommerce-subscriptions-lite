@@ -106,6 +106,10 @@ final class StatusLabels {
 	 */
 	public static function get_lock_operation_label( string $operation ): string {
 		switch ( $operation ) {
+			case 'engine_event_dispatch':
+				return __( 'scheduled event', 'woocommerce-subscriptions-lite' );
+			case 'schedule-events':
+				return __( 'schedule update', 'woocommerce-subscriptions-lite' );
 			case 'engine_due_dispatch': // The engine dispatcher's label: a scheduled renewal.
 			case RenewalProcessor::OPERATION:
 				return __( 'renewal', 'woocommerce-subscriptions-lite' );
