@@ -126,6 +126,22 @@ describe( 'registry transforms', () => {
 		).toEqual( samplePlan.pricing_policy );
 	} );
 
+	it( 'does not send back a stored billing key the shape does not define', () => {
+		const registry = buildFieldRegistry();
+		const plan = {
+			...samplePlan,
+			billing_policy: {
+				...samplePlan.billing_policy,
+				custom_key: { kept: true },
+			},
+		};
+		const formData = planToFormData( registry, plan );
+
+		expect(
+			formDataToPayload( registry, formData, plan ).billing_policy
+		).toEqual( samplePlan.billing_policy );
+	} );
+
 	it( 'sends only the edited billing keys for a new plan', () => {
 		const registry = buildFieldRegistry();
 		const payload = formDataToPayload(
@@ -287,13 +303,17 @@ describe( 'registry transforms', () => {
 
 			expect( typeof payload.billing_policy.interval ).toBe( 'number' );
 			expect( typeof payload.billing_policy.max_cycles ).toBe( 'number' );
-			expect( typeof payload.pricing_policy.discount.value ).toBe(
-				'number'
-			);
 			expect( payload.pricing_policy.discount ).toEqual( {
 				type: 'percentage',
 				value: 10,
 			} );
+		} );
+
+		it( 'writes a zero value as a zero discount, not as none', () => {
+			expect(
+				payloadFor( samplePlan, { pricingValue: '0' } ).pricing_policy
+					.discount
+			).toEqual( { type: 'percentage', value: 0 } );
 		} );
 	} );
 

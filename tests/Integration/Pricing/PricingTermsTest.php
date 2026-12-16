@@ -18,6 +18,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class PricingTermsTest extends LiteIntegrationTestCase {
 
+	use BuildsPricingPolicies;
 	use ListsValidationErrors;
 
 	/**
@@ -46,17 +47,10 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 			'percentage'          => [ 'percentage', 10 ],
 			'percentage at 100'   => [ 'percentage', 100 ],
 			'fixed amount'        => [ 'fixed_amount', 2.5 ],
-			'price'               => [ 'price', 8 ],
+			'whole-number price'  => [ 'price', 8 ],
 			'zero fixed amount'   => [ 'fixed_amount', 0 ],
 			'fractional discount' => [ 'percentage', 12.5 ],
 		];
-	}
-
-	public function test_a_whole_number_value_reads_as_a_float(): void {
-		$discount = PricingTerms::from_array( [ 'discount' => self::discount( 'price', 8 ) ] )->get_discount();
-
-		$this->assertNotNull( $discount );
-		$this->assertSame( 8.0, $discount['value'] );
 	}
 
 	/**
@@ -80,6 +74,8 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 			'missing type'        => [ [ 'discount' => [ 'value' => 10 ] ] ],
 			'missing value'       => [ [ 'discount' => [ 'type' => 'percentage' ] ] ],
 			'non-numeric value'   => [ [ 'discount' => self::discount( 'percentage', 'ten' ) ] ],
+			'numeric string'      => [ [ 'discount' => self::discount( 'percentage', '10' ) ] ],
+			'boolean value'       => [ [ 'discount' => self::discount( 'percentage', true ) ] ],
 			'infinite value'      => [ [ 'discount' => self::discount( 'fixed_amount', INF ) ] ],
 			'not a number value'  => [ [ 'discount' => self::discount( 'fixed_amount', NAN ) ] ],
 			'negative value'      => [ [ 'discount' => self::discount( 'fixed_amount', -1 ) ] ],
@@ -114,6 +110,33 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 		// A supplied empty-string tax_class is preserved, not coerced to null.
 		$this->assertFalse( $fees[1]['taxable'] );
 		$this->assertSame( '', $fees[1]['tax_class'] );
+	}
+
+	public function test_a_fee_amount_is_read_tolerantly(): void {
+		$fees = PricingTerms::from_array(
+			[
+				'one_time_fees' => [
+					self::fee( [ 'amount' => -1 ] ),
+					self::fee( [ 'amount' => INF ] ),
+					self::fee(
+						[
+							'kind'   => 'zero',
+							'amount' => 0,
+						]
+					),
+					self::fee(
+						[
+							'kind'   => 'whole',
+							'amount' => 7,
+						]
+					),
+				],
+			]
+		)->get_one_time_fees();
+
+		// A negative or non-finite amount drops the fee; zero is kept; a whole number reads as a float.
+		$this->assertSame( [ 'zero', 'whole' ], array_column( $fees, 'kind' ) );
+		$this->assertSame( [ 0.0, 7.0 ], array_column( $fees, 'amount' ) );
 	}
 
 	/**
@@ -229,6 +252,7 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 
 		return [
 			'non-object'                => [ 'discount', [ [ 'invalid_type', 'pricing_policy', $object ] ] ],
+			'list payload'              => [ [ self::discount( 'percentage', 10 ) ], [ [ 'invalid_type', 'pricing_policy', $object ] ] ],
 			'top-level policies'        => [ [ 'policies' => [ self::discount( 'percentage', 10 ) ] ], [ [ $unknown, 'pricing_policy.policies', [] ] ] ],
 			'top-level starting cycle'  => [ [ 'starting_cycle' => 2 ], [ [ $unknown, 'pricing_policy.starting_cycle', [] ] ] ],
 			'top-level duration cycles' => [ [ 'duration_cycles' => 2 ], [ [ $unknown, 'pricing_policy.duration_cycles', [] ] ] ],
@@ -387,54 +411,5 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 			'list message'        => [ [ 'one_time_fees' => 'none' ], 'Must be a list.' ],
 			'unknown key message' => [ [ 'policies' => [] ], 'Not a supported field.' ],
 		];
-	}
-
-	/**
-	 * A discount.
-	 *
-	 * @param mixed                $type  Discount type.
-	 * @param mixed                $value Discount value.
-	 * @param array<string, mixed> $extra Extra keys.
-	 * @return array<string, mixed>
-	 */
-	private static function discount( $type, $value, array $extra = [] ): array {
-		return array_merge(
-			[
-				'type'  => $type,
-				'value' => $value,
-			],
-			$extra
-		);
-	}
-
-	/**
-	 * A fee with every key, as the editor writes it.
-	 *
-	 * @param array<string, mixed> $overrides Keys to replace or add.
-	 * @return array<string, mixed>
-	 */
-	private static function fee( array $overrides = [] ): array {
-		return array_merge(
-			[
-				'kind'      => 'setup',
-				'amount'    => 5,
-				'taxable'   => true,
-				'tax_class' => '',
-			],
-			$overrides
-		);
-	}
-
-	/**
-	 * A fee without one of its keys.
-	 *
-	 * @param string $key Key to drop.
-	 * @return array<string, mixed>
-	 */
-	private static function fee_without( string $key ): array {
-		$fee = self::fee();
-		unset( $fee[ $key ] );
-
-		return $fee;
 	}
 }

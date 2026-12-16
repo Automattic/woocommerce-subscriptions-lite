@@ -13,9 +13,10 @@
  * `price` value is in the store's currency.
  *
  * Writes accept only that shape ({@see self::validate()}): values in their canonical
- * types (no numeric strings, a real boolean `taxable`) and no undefined keys, every
- * error reported at once. Reads are tolerant and never throw ({@see self::from_array()}):
- * an unreadable discount reads as none, and fees are coerced rather than rejected (a
+ * types (no numeric strings, a real boolean `taxable`) and no key the shape does not
+ * define, every error reported at once. Reads are tolerant and never throw
+ * ({@see self::from_array()}): an unreadable discount (a numeric string value included)
+ * reads as none, and fees are coerced rather than rejected (a
  * non-numeric amount reads as 0, an unreadable `taxable` as false). Fee `tax_class`
  * keeps `''` (the store's Standard class) distinct from `null` (untaxed).
  *
@@ -78,8 +79,8 @@ final class PricingTerms {
 
 	/**
 	 * Tolerant parse of a stored payload. A discount that is not an object, has an unknown
-	 * type or a value that is not a finite number in range reads as none; fees with a
-	 * negative or non-finite amount are dropped.
+	 * type or a value that is not a finite JSON number in range (a numeric string included)
+	 * reads as none; fees with a negative or non-finite amount are dropped.
 	 *
 	 * @param array<array-key, mixed> $data Decoded pricing_policy payload.
 	 */
@@ -117,7 +118,7 @@ final class PricingTerms {
 		if ( null === $data ) {
 			return $errors;
 		}
-		if ( ! is_array( $data ) ) {
+		if ( ! self::is_json_object( $data ) ) {
 			ValidationErrors::add(
 				$errors,
 				ValidationErrorCode::INVALID_TYPE,
@@ -128,26 +129,15 @@ final class PricingTerms {
 			return $errors;
 		}
 
-		self::validate_unknown_keys( $errors, self::FIELD, $data, self::KEYS );
+		ValidationErrors::validate_additional_properties( $errors, self::FIELD, $data, self::KEYS );
 
 		if ( isset( $data['discount'] ) ) {
-			self::validate_discount( $errors, self::FIELD . '.discount', $data['discount'] );
+			self::validate_discount( $errors, $data['discount'] );
 		}
 
-		$fees_field = self::FIELD . '.one_time_fees';
-		$fees       = $data['one_time_fees'] ?? null;
-		if ( null !== $fees && ! ( is_array( $fees ) && array_is_list( $fees ) ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				$fees_field,
-				__( 'Must be a list.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'array' ]
-			);
-		} elseif ( null !== $fees ) {
-			foreach ( $fees as $index => $entry ) {
-				self::validate_fee( $errors, $fees_field . '.' . (int) $index, $entry );
-			}
+		$fees = $data['one_time_fees'] ?? null;
+		if ( null !== $fees ) {
+			self::validate_fees( $errors, $fees );
 		}
 
 		return $errors;
@@ -183,7 +173,7 @@ final class PricingTerms {
 		}
 
 		$value = $discount['value'] ?? null;
-		if ( ! is_numeric( $value ) || null !== self::value_error( (string) $discount['type'], (float) $value ) ) {
+		if ( ! self::is_json_number( $value ) || null !== self::value_error( (string) $discount['type'], (float) $value ) ) {
 			return null;
 		}
 
@@ -221,31 +211,15 @@ final class PricingTerms {
 	}
 
 	/**
-	 * Add an `additional_properties_forbidden` error for each key of `$data` outside `$allowed`.
-	 *
-	 * @param WP_Error                $errors  Error collector.
-	 * @param string                  $path    Field path of `$data`.
-	 * @param array<array-key, mixed> $data    Object being checked.
-	 * @param string[]                $allowed Keys the shape defines.
-	 */
-	private static function validate_unknown_keys( WP_Error $errors, string $path, array $data, array $allowed ): void {
-		foreach ( array_keys( $data ) as $key ) {
-			if ( ! in_array( $key, $allowed, true ) ) {
-				ValidationErrors::add_unknown_key( $errors, $path . '.' . $key );
-			}
-		}
-	}
-
-	/**
 	 * Add the validation errors of the discount.
 	 *
 	 * @param WP_Error $errors   Error collector.
-	 * @param string   $path     The discount's field path.
 	 * @param mixed    $discount Raw discount, not null.
 	 */
-	private static function validate_discount( WP_Error $errors, string $path, $discount ): void {
-		if ( ! self::is_object( $discount ) ) {
-			self::add_object_error( $errors, $path );
+	private static function validate_discount( WP_Error $errors, $discount ): void {
+		$path = self::FIELD . '.discount';
+		if ( ! self::is_json_object( $discount ) ) {
+			self::add_not_object( $errors, $path );
 			return;
 		}
 
@@ -254,7 +228,7 @@ final class PricingTerms {
 		if ( ! array_key_exists( 'type', $discount ) ) {
 			ValidationErrors::add_required( $errors, $type_field );
 		} elseif ( ! is_string( $type ) ) {
-			self::add_string_error( $errors, $type_field );
+			ValidationErrors::add_not_string( $errors, $type_field );
 		} elseif ( ! in_array( $type, self::TYPES, true ) ) {
 			ValidationErrors::add_not_in_enum( $errors, $type_field, self::TYPES );
 		}
@@ -262,8 +236,8 @@ final class PricingTerms {
 		$value_field = $path . '.value';
 		if ( ! array_key_exists( 'value', $discount ) ) {
 			ValidationErrors::add_required( $errors, $value_field );
-		} elseif ( ! self::is_number( $discount['value'] ) ) {
-			self::add_number_error( $errors, $value_field );
+		} elseif ( ! self::is_json_number( $discount['value'] ) ) {
+			self::add_not_number( $errors, $value_field );
 		} else {
 			$error = self::value_error( is_string( $type ) ? $type : '', (float) $discount['value'] );
 			if ( null !== $error ) {
@@ -271,7 +245,7 @@ final class PricingTerms {
 			}
 		}
 
-		self::validate_unknown_keys( $errors, $path, $discount, self::DISCOUNT_KEYS );
+		ValidationErrors::validate_additional_properties( $errors, $path, $discount, self::DISCOUNT_KEYS );
 	}
 
 	/**
@@ -309,6 +283,30 @@ final class PricingTerms {
 	}
 
 	/**
+	 * Add the validation errors of the fee list and each of its entries.
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param mixed    $fees   Raw fee list, not null.
+	 */
+	private static function validate_fees( WP_Error $errors, $fees ): void {
+		$path = self::FIELD . '.one_time_fees';
+		if ( ! is_array( $fees ) || ! array_is_list( $fees ) ) {
+			ValidationErrors::add(
+				$errors,
+				ValidationErrorCode::INVALID_TYPE,
+				$path,
+				__( 'Must be a list.', 'woocommerce-subscriptions-lite' ),
+				[ 'type' => 'array' ]
+			);
+			return;
+		}
+
+		foreach ( $fees as $index => $entry ) {
+			self::validate_fee( $errors, $path . '.' . $index, $entry );
+		}
+	}
+
+	/**
 	 * Add the validation errors of one fee entry.
 	 *
 	 * @param WP_Error $errors Error collector.
@@ -316,8 +314,8 @@ final class PricingTerms {
 	 * @param mixed    $entry  Raw entry.
 	 */
 	private static function validate_fee( WP_Error $errors, string $path, $entry ): void {
-		if ( ! self::is_object( $entry ) ) {
-			self::add_object_error( $errors, $path );
+		if ( ! self::is_json_object( $entry ) ) {
+			self::add_not_object( $errors, $path );
 			return;
 		}
 
@@ -328,40 +326,39 @@ final class PricingTerms {
 		}
 
 		if ( array_key_exists( 'kind', $entry ) && ! is_string( $entry['kind'] ) ) {
-			self::add_string_error( $errors, $path . '.kind' );
+			ValidationErrors::add_not_string( $errors, $path . '.kind' );
 		}
 
-		$field  = $path . '.amount';
-		$amount = array_key_exists( 'amount', $entry ) ? $entry['amount'] : 0;
-		if ( ! self::is_number( $amount ) ) {
-			self::add_number_error( $errors, $field );
+		if ( array_key_exists( 'amount', $entry ) ) {
+			self::validate_fee_amount( $errors, $path . '.amount', $entry['amount'] );
+		}
+
+		if ( array_key_exists( 'taxable', $entry ) && ! is_bool( $entry['taxable'] ) ) {
+			self::add_not_boolean( $errors, $path . '.taxable' );
+		}
+
+		if ( isset( $entry['tax_class'] ) && ! is_string( $entry['tax_class'] ) ) {
+			self::add_not_string_or_null( $errors, $path . '.tax_class' );
+		}
+
+		ValidationErrors::validate_additional_properties( $errors, $path, $entry, self::FEE_KEYS );
+	}
+
+	/**
+	 * Add the error of a fee amount: a JSON number, finite, not negative.
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param string   $field  The amount's field path.
+	 * @param mixed    $amount Raw amount.
+	 */
+	private static function validate_fee_amount( WP_Error $errors, string $field, $amount ): void {
+		if ( ! self::is_json_number( $amount ) ) {
+			self::add_not_number( $errors, $field );
 		} elseif ( ! is_finite( (float) $amount ) ) {
 			ValidationErrors::add( $errors, ValidationErrorCode::INVALID_VALUE, $field, self::get_finite_message() );
 		} elseif ( $amount < 0 ) {
 			ValidationErrors::add_below_minimum( $errors, $field, 0 );
 		}
-
-		if ( array_key_exists( 'taxable', $entry ) && ! is_bool( $entry['taxable'] ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				$path . '.taxable',
-				__( 'Must be true or false.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'boolean' ]
-			);
-		}
-
-		if ( isset( $entry['tax_class'] ) && ! is_string( $entry['tax_class'] ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				$path . '.tax_class',
-				__( 'Must be a string or null.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'string' ]
-			);
-		}
-
-		self::validate_unknown_keys( $errors, $path, $entry, self::FEE_KEYS );
 	}
 
 	/**
@@ -371,7 +368,7 @@ final class PricingTerms {
 	 * @param mixed $value Raw value.
 	 * @phpstan-assert-if-true array<array-key, mixed> $value
 	 */
-	private static function is_object( $value ): bool {
+	private static function is_json_object( $value ): bool {
 		return is_array( $value ) && ( [] === $value || ! array_is_list( $value ) );
 	}
 
@@ -379,8 +376,9 @@ final class PricingTerms {
 	 * Whether a value is a JSON number: an int or a float, never a numeric string or a boolean.
 	 *
 	 * @param mixed $value Raw value.
+	 * @phpstan-assert-if-true int|float $value
 	 */
-	private static function is_number( $value ): bool {
+	private static function is_json_number( $value ): bool {
 		return is_int( $value ) || is_float( $value );
 	}
 
@@ -390,7 +388,7 @@ final class PricingTerms {
 	 * @param WP_Error $errors Error collector.
 	 * @param string   $field  The value's field path.
 	 */
-	private static function add_object_error( WP_Error $errors, string $field ): void {
+	private static function add_not_object( WP_Error $errors, string $field ): void {
 		ValidationErrors::add(
 			$errors,
 			ValidationErrorCode::INVALID_TYPE,
@@ -401,34 +399,50 @@ final class PricingTerms {
 	}
 
 	/**
-	 * Add a value that is not a string.
-	 *
-	 * @param WP_Error $errors Error collector.
-	 * @param string   $field  The value's field path.
-	 */
-	private static function add_string_error( WP_Error $errors, string $field ): void {
-		ValidationErrors::add(
-			$errors,
-			ValidationErrorCode::INVALID_TYPE,
-			$field,
-			__( 'Must be a string.', 'woocommerce-subscriptions-lite' ),
-			[ 'type' => 'string' ]
-		);
-	}
-
-	/**
 	 * Add a value or amount that is not a number.
 	 *
 	 * @param WP_Error $errors Error collector.
 	 * @param string   $field  The value's field path.
 	 */
-	private static function add_number_error( WP_Error $errors, string $field ): void {
+	private static function add_not_number( WP_Error $errors, string $field ): void {
 		ValidationErrors::add(
 			$errors,
 			ValidationErrorCode::INVALID_TYPE,
 			$field,
 			__( 'Must be a number.', 'woocommerce-subscriptions-lite' ),
 			[ 'type' => 'number' ]
+		);
+	}
+
+	/**
+	 * Add a fee `taxable` that is not a boolean.
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param string   $field  The value's field path.
+	 */
+	private static function add_not_boolean( WP_Error $errors, string $field ): void {
+		ValidationErrors::add(
+			$errors,
+			ValidationErrorCode::INVALID_TYPE,
+			$field,
+			__( 'Must be true or false.', 'woocommerce-subscriptions-lite' ),
+			[ 'type' => 'boolean' ]
+		);
+	}
+
+	/**
+	 * Add a fee `tax_class` that is neither a string nor null.
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param string   $field  The value's field path.
+	 */
+	private static function add_not_string_or_null( WP_Error $errors, string $field ): void {
+		ValidationErrors::add(
+			$errors,
+			ValidationErrorCode::INVALID_TYPE,
+			$field,
+			__( 'Must be a string or null.', 'woocommerce-subscriptions-lite' ),
+			[ 'type' => 'string' ]
 		);
 	}
 

@@ -28,9 +28,10 @@
  *
  * Pricing: the discount field writes the whole `pricing_policy`: its one
  * `discount` ({ type, value }, or null when the value is empty) and the
- * stored `one_time_fees`. No other key is sent back: plan writes refuse
- * keys the shape does not define, so a pricing field from other code cannot
- * keep its own data in `pricing_policy` (extension points come later).
+ * stored `one_time_fees`. Billing: the frequency and expiration fields start
+ * from the stored `billing_policy` keys the shape defines. No other key is
+ * sent back: plan writes refuse keys the shape does not define, so a field
+ * from other code cannot keep its own data in either payload.
  */
 
 import { __ } from '@wordpress/i18n';
@@ -39,6 +40,34 @@ import { FrequencyEdit } from '../components/fields/frequency-field';
 import { ExpirationEdit } from '../components/fields/expiration-field';
 import { DiscountEdit } from '../components/fields/discount-field';
 import { formatFrequency, formatDiscount, formatExpiration } from '../format';
+
+/**
+ * The `billing_policy` keys the shape defines.
+ */
+const BILLING_KEYS = [
+	'period',
+	'interval',
+	'min_cycles',
+	'max_cycles',
+	'trial_duration',
+];
+
+/**
+ * The billing payload an edit starts from: the one built so far, else the
+ * stored one, with only the keys the shape defines.
+ *
+ * @param {Object}      payload Payload built so far.
+ * @param {Object|null} plan    Existing plan when editing, else null.
+ * @return {Object} Billing payload to extend.
+ */
+function baseBillingPolicy( payload, plan ) {
+	const billing = payload.billing_policy || plan?.billing_policy || {};
+	return Object.fromEntries(
+		Object.entries( billing ).filter( ( [ key ] ) =>
+			BILLING_KEYS.includes( key )
+		)
+	);
+}
 
 /**
  * The built-in field descriptors, in render order.
@@ -83,7 +112,7 @@ export function builtInFields() {
 			toPayload: ( formData, payload, plan ) => ( {
 				...payload,
 				billing_policy: {
-					...( payload.billing_policy || plan?.billing_policy || {} ),
+					...baseBillingPolicy( payload, plan ),
 					period: formData.period,
 					interval: Number( formData.interval ),
 				},
@@ -179,7 +208,7 @@ export function builtInFields() {
 			toPayload: ( formData, payload, plan ) => ( {
 				...payload,
 				billing_policy: {
-					...( payload.billing_policy || plan?.billing_policy || {} ),
+					...baseBillingPolicy( payload, plan ),
 					max_cycles: formData.expires
 						? Number( formData.maxCycles )
 						: null,

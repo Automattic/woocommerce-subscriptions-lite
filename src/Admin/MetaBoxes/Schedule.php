@@ -126,18 +126,20 @@ final class Schedule {
 	 * @return array<int, array{label: string, value: string}>
 	 */
 	private static function discount_rows( PricingTerms $terms, string $currency ): array {
-		$discount = PlanOptionFormatter::format_terms_discount( $terms, $currency );
-		if ( '' === $discount ) {
+		$saved = $terms->get_discount();
+		if ( null === $saved ) {
 			return [];
 		}
 
-		$saved          = $terms->get_discount();
-		$is_fixed_price = null !== $saved && PricingTerms::TYPE_PRICE === $saved['type'];
+		$text = PlanOptionFormatter::format_terms_discount( $terms, $currency );
+		if ( '' === $text ) {
+			return [];
+		}
 
 		return [
 			[
-				'label' => $is_fixed_price ? __( 'Fixed price', 'woocommerce-subscriptions-lite' ) : __( 'Discount', 'woocommerce-subscriptions-lite' ),
-				'value' => wp_kses_post( $discount ),
+				'label' => PricingTerms::TYPE_PRICE === $saved['type'] ? __( 'Fixed price', 'woocommerce-subscriptions-lite' ) : __( 'Discount', 'woocommerce-subscriptions-lite' ),
+				'value' => wp_kses_post( $text ),
 			],
 		];
 	}

@@ -4,8 +4,9 @@
  *
  * The order carries the contract's recurring lines, addresses and payment method, the
  * gateway data of the origin order (its meta minus per-order keys, and its payment
- * tokens) so the gateway can charge it off-session. The total is the contract's billing total. The order is returned as a saved draft: the
- * caller links it to the cycle first and only then makes it a live pending order.
+ * tokens) so the gateway can charge it off-session. The total is the contract's billing
+ * total. The order is returned as a saved draft: the caller links it to the cycle first
+ * and only then makes it a live pending order.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal
  */
@@ -95,7 +96,7 @@ final class RenewalOrderBuilder {
 			$order->set_payment_method( (string) $contract->get_payment_method() );
 			$order->set_payment_method_title( (string) $contract->get_payment_method_title() );
 			$this->set_addresses( $order, $contract );
-			$this->add_lines( $order, $contract->get_items() ?? [] );
+			$this->add_lines( $order, $contract );
 			$order->set_total( $contract->get_billing_total() );
 			$this->copy_gateway_data( $order, $contract );
 			$order->save();
@@ -129,11 +130,11 @@ final class RenewalOrderBuilder {
 	/**
 	 * Add one product line per contract item, at its stored quantity.
 	 *
-	 * @param WC_Order                         $order The renewal order.
-	 * @param array<int, array<string, mixed>> $items The contract's item rows.
+	 * @param WC_Order     $order    The renewal order.
+	 * @param ContractView $contract The contract.
 	 */
-	private function add_lines( WC_Order $order, array $items ): void {
-		foreach ( $items as $item ) {
+	private function add_lines( WC_Order $order, ContractView $contract ): void {
+		foreach ( $contract->get_items() ?? [] as $item ) {
 			$line = new WC_Order_Item_Product();
 			$line->set_name( self::item_string( $item, 'item_name' ) );
 			$line->set_product_id( self::item_int( $item, 'product_id' ) );

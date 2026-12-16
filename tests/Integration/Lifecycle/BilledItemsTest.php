@@ -95,7 +95,7 @@ final class BilledItemsTest extends LiteIntegrationTestCase {
 		);
 		$this->assertNotNull( $updated );
 
-		$snapshot_id = BilledItems::store_or_reuse( $lock, $this->get_contract( $contract_id ) );
+		$snapshot_id = BilledItems::store_or_reuse( $lock, $updated );
 		$lock->release();
 
 		return $snapshot_id;

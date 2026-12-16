@@ -48,11 +48,11 @@ final class PlanOptionFormatter {
 	 * @return string Option text; escape with wp_kses_post() when rendering.
 	 */
 	public static function format( PlanView $plan, float $base_price ): string {
-		$calculator = PriceCalculator::for_plan( $plan );
-		$price      = wc_price( $calculator->unit_price( $base_price ) );
-		$cadence    = self::cadence_suffix( $plan );
-		$discount   = self::discount_suffix( $calculator->get_terms(), $base_price );
-		$text       = '' === $cadence ? $price : sprintf( '%s %s', $price, $cadence );
+		$terms    = PricingTerms::from_plan( $plan );
+		$price    = wc_price( ( new PriceCalculator( $terms ) )->unit_price( $base_price ) );
+		$cadence  = self::cadence_suffix( $plan );
+		$discount = self::format_adjustment( $terms->get_discount(), $base_price );
+		$text     = '' === $cadence ? $price : sprintf( '%s %s', $price, $cadence );
 
 		if ( '' === $discount ) {
 			return $text;
@@ -110,7 +110,7 @@ final class PlanOptionFormatter {
 	 * @return string Discount text; escape with wp_kses_post() when rendering.
 	 */
 	public static function format_discount( PlanView $plan, float $base_price ): string {
-		$suffix = self::discount_suffix( PricingTerms::from_plan( $plan ), $base_price );
+		$suffix = self::format_adjustment( PricingTerms::from_plan( $plan )->get_discount(), $base_price );
 
 		return '' === $suffix ? Formatter::PLACEHOLDER : $suffix;
 	}
@@ -125,9 +125,7 @@ final class PlanOptionFormatter {
 	 * @return string Discount text; escape with wp_kses_post() when rendering.
 	 */
 	public static function format_terms_discount( PricingTerms $terms, string $currency ): string {
-		$discount = $terms->get_discount();
-
-		return null === $discount ? '' : self::format_adjustment( $discount, null, $currency );
+		return self::format_adjustment( $terms->get_discount(), null, $currency );
 	}
 
 	/**
@@ -161,31 +159,19 @@ final class PlanOptionFormatter {
 	}
 
 	/**
-	 * Discount string of the plan's discount, or '' when there is nothing to show
-	 * (no discount, zero adjustment, or a price increase).
-	 *
-	 * Shapes: percentage -> `10% off`; fixed_amount -> `$5.00 off`; price ->
-	 * `$8.00 off` only when the replacement price undercuts the base.
-	 *
-	 * @param PricingTerms $terms      The plan's pricing terms.
-	 * @param float        $base_price Base price the plan applies to.
-	 */
-	private static function discount_suffix( PricingTerms $terms, float $base_price ): string {
-		$discount = $terms->get_discount();
-
-		return null === $discount ? '' : self::format_adjustment( $discount, $base_price );
-	}
-
-	/**
 	 * The discount: `10% off`, `$5.00 off`, or a fixed price. With a base price, a fixed
 	 * price reads as what it takes off the base (nothing for an increase); without one, as the
-	 * amount itself. '' for an adjustment of nothing.
+	 * amount itself. '' for no discount or an adjustment of nothing.
 	 *
-	 * @param array{type: string, value: float} $discount   The discount.
-	 * @param float|null                        $base_price Base price it applies to, if known.
-	 * @param string                            $currency   Currency code; '' for the store's.
+	 * @param array{type: string, value: float}|null $discount   The discount, or null for none.
+	 * @param float|null                             $base_price Base price it applies to, if known.
+	 * @param string                                 $currency   Currency code; '' for the store's.
 	 */
-	private static function format_adjustment( array $discount, ?float $base_price, string $currency = '' ): string {
+	private static function format_adjustment( ?array $discount, ?float $base_price, string $currency = '' ): string {
+		if ( null === $discount ) {
+			return '';
+		}
+
 		switch ( $discount['type'] ) {
 			case PricingTerms::TYPE_PERCENTAGE:
 				return self::percentage_off( $discount['value'] );

@@ -238,33 +238,33 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		$units = [ 'allowed' => [ 'day', 'week', 'month', 'year' ] ];
 
 		return [
-			'null'                      => [ null, [ [ 'required', 'billing_policy', [] ] ] ],
-			'no period'                 => [
+			'null'                           => [ null, [ [ 'required', 'billing_policy', [] ] ] ],
+			'no period'                      => [
 				[ 'interval' => 1 ],
 				[ [ 'required', 'billing_policy.period', [] ] ],
 			],
-			'unknown period'            => [
+			'unknown period'                 => [
 				[
 					'period'   => 'fortnight',
 					'interval' => 1,
 				],
 				[ [ 'not_in_enum', 'billing_policy.period', $units ] ],
 			],
-			'zero interval'             => [
+			'zero interval'                  => [
 				[
 					'period'   => 'month',
 					'interval' => 0,
 				],
 				[ [ 'out_of_bounds', 'billing_policy.interval', [ 'min' => 1 ] ] ],
 			],
-			'interval above the cap'    => [
+			'interval above the cap'         => [
 				[
 					'period'   => 'year',
 					'interval' => 1001,
 				],
 				[ [ 'out_of_bounds', 'billing_policy.interval', [ 'max' => 1000 ] ] ],
 			],
-			'trial above the cap'       => [
+			'trial above the cap'            => [
 				self::month_with(
 					[
 						'trial_duration' => [
@@ -275,14 +275,14 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				),
 				[ [ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'max' => 1000 ] ] ],
 			],
-			'string interval'           => [
+			'string interval'                => [
 				[
 					'period'   => 'month',
 					'interval' => '2',
 				],
 				[ [ 'invalid_type', 'billing_policy.interval', [ 'type' => 'integer' ] ] ],
 			],
-			'zero max cycles'           => [
+			'zero max cycles'                => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
@@ -290,7 +290,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
 			],
-			'zero interval and max'     => [
+			'zero interval and max'          => [
 				[
 					'period'     => 'month',
 					'interval'   => 0,
@@ -301,7 +301,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ],
 				],
 			],
-			'negative max cycles'       => [
+			'negative max cycles'            => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
@@ -309,7 +309,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
 			],
-			'leading-zero max cycles'   => [
+			'leading-zero max cycles'        => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
@@ -317,19 +317,19 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'string max cycles'         => [
+			'string max cycles'              => [
 				self::month_with( [ 'max_cycles' => '3' ] ),
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'whole float max cycles'    => [
+			'whole float max cycles'         => [
 				self::month_with( [ 'max_cycles' => 3.0 ] ),
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'boolean max cycles'        => [
+			'boolean max cycles'             => [
 				self::month_with( [ 'max_cycles' => true ] ),
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'min above max'             => [
+			'min above max'                  => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
@@ -338,7 +338,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ] ],
 			],
-			'unknown trial unit'        => [
+			'unknown trial unit'             => [
 				[
 					'period'         => 'month',
 					'interval'       => 1,
@@ -349,7 +349,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'not_in_enum', 'billing_policy.trial_duration.unit', $units ] ],
 			],
-			'zero trial length'         => [
+			'zero trial length'              => [
 				[
 					'period'         => 'month',
 					'interval'       => 1,
@@ -360,7 +360,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'min' => 1 ] ] ],
 			],
-			'every field at once'       => [
+			'every field at once'            => [
 				[
 					'period'         => 'fortnight',
 					'interval'       => '2',
@@ -378,45 +378,45 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					[ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'min' => 1 ] ],
 				],
 			],
-			'missing interval'          => [
+			'missing interval'               => [
 				[ 'period' => 'month' ],
 				[ [ 'required', 'billing_policy.interval', [] ] ],
 			],
-			'non-string period'         => [
+			'non-string period'              => [
 				[
 					'period'   => 5,
 					'interval' => 1,
 				],
 				[ [ 'invalid_type', 'billing_policy.period', [ 'type' => 'string' ] ] ],
 			],
-			'null period'               => [
+			'null period'                    => [
 				[
 					'period'   => null,
 					'interval' => 1,
 				],
 				[ [ 'invalid_type', 'billing_policy.period', [ 'type' => 'string' ] ] ],
 			],
-			'word min cycles'           => [
+			'word min cycles'                => [
 				self::month_with( [ 'min_cycles' => 'abc' ] ),
 				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'decimal min cycles'        => [
+			'decimal min cycles'             => [
 				self::month_with( [ 'min_cycles' => 1.5 ] ),
 				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'boolean min cycles'        => [
+			'boolean min cycles'             => [
 				self::month_with( [ 'min_cycles' => true ] ),
 				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'leading-zero min cycles'   => [
+			'leading-zero min cycles'        => [
 				self::month_with( [ 'min_cycles' => '007' ] ),
 				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'negative min cycles'       => [
+			'negative min cycles'            => [
 				self::month_with( [ 'min_cycles' => -1 ] ),
 				[ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'min' => 0 ] ] ],
 			],
-			'string min above max'      => [
+			'string min above max'           => [
 				self::month_with(
 					[
 						'min_cycles' => '5',
@@ -425,11 +425,11 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				),
 				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'string min cycles'         => [
+			'string min cycles'              => [
 				self::month_with( [ 'min_cycles' => '3' ] ),
 				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'min above a zero max'      => [
+			'min above a zero max'           => [
 				self::month_with(
 					[
 						'min_cycles' => 5,
@@ -438,7 +438,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				),
 				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
 			],
-			'zero max and trial length' => [
+			'zero max and trial length'      => [
 				self::month_with(
 					[
 						'max_cycles'     => 0,
@@ -453,19 +453,19 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					[ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'min' => 1 ] ],
 				],
 			],
-			'string trial'              => [
+			'string trial'                   => [
 				self::month_with( [ 'trial_duration' => 'x' ] ),
 				[ [ 'invalid_type', 'billing_policy.trial_duration', [ 'type' => 'object' ] ] ],
 			],
-			'trial without a length'    => [
+			'trial without a length'         => [
 				self::month_with( [ 'trial_duration' => [ 'unit' => 'day' ] ] ),
 				[ [ 'required', 'billing_policy.trial_duration.length', [] ] ],
 			],
-			'trial without a unit'      => [
+			'trial without a unit'           => [
 				self::month_with( [ 'trial_duration' => [ 'length' => 7 ] ] ),
 				[ [ 'required', 'billing_policy.trial_duration.unit', [] ] ],
 			],
-			'string trial length'       => [
+			'string trial length'            => [
 				self::month_with(
 					[
 						'trial_duration' => [
@@ -476,7 +476,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				),
 				[ [ 'invalid_type', 'billing_policy.trial_duration.length', [ 'type' => 'integer' ] ] ],
 			],
-			'non-string trial unit'     => [
+			'non-string trial unit'          => [
 				self::month_with(
 					[
 						'trial_duration' => [
@@ -486,6 +486,40 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					]
 				),
 				[ [ 'invalid_type', 'billing_policy.trial_duration.unit', [ 'type' => 'string' ] ] ],
+			],
+			'undefined key'                  => [
+				self::month_with( [ 'sync_day' => 1 ] ),
+				[ [ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ] ],
+			],
+			'undefined trial key'            => [
+				self::month_with(
+					[
+						'trial_duration' => [
+							'length' => 7,
+							'unit'   => 'day',
+							'starts' => 'signup',
+						],
+					]
+				),
+				[ [ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ] ],
+			],
+			'undefined keys and a bad count' => [
+				self::month_with(
+					[
+						'interval'       => '1',
+						'trial_duration' => [
+							'length' => 7,
+							'unit'   => 'day',
+							'starts' => 'signup',
+						],
+						'sync_day'       => 1,
+					]
+				),
+				[
+					[ 'invalid_type', 'billing_policy.interval', [ 'type' => 'integer' ] ],
+					[ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ],
+					[ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ],
+				],
 			],
 		];
 	}
@@ -680,6 +714,12 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		}
 
 		$this->assertSame( 'No more than 2.', $errors->get_error_message( 'out_of_bounds' ) );
+	}
+
+	public function test_an_undefined_key_gets_the_shared_message(): void {
+		$errors = BillingTerms::validate( self::month_with( [ 'sync_day' => 1 ] ) );
+
+		$this->assertSame( [ 'Not a supported field.' ], $errors->get_error_messages() );
 	}
 
 	public function test_validate_translates_its_own_messages(): void {

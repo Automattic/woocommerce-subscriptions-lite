@@ -27,6 +27,8 @@ use WP_REST_Response;
  */
 final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 
+	use BuildsPricingPolicies;
+
 	private const BASE = '/wc/v3/subscriptions-engine/plans';
 
 	public function set_up(): void {
@@ -54,73 +56,35 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * One row per wrong form (R2, R6), each under its own field path and code.
+	 * One row per error code, to show each reaches REST under its field; {@see PricingTermsTest}
+	 * pins every wrong form.
 	 *
 	 * @return array<string, array{0: array<string, mixed>, 1: list<array{0: string, 1: string, 2: array<string, mixed>}>}>
 	 */
 	public function provide_invalid_pricing(): array {
-		$unknown = 'additional_properties_forbidden';
-		$number  = [ 'type' => 'number' ];
-
 		return [
-			'old policies list'        => [
+			'old policies list'     => [
 				[ 'policies' => [ self::discount( 'percentage', 10 ) ] ],
-				[ [ $unknown, 'pricing_policy.policies', [] ] ],
+				[ [ 'additional_properties_forbidden', 'pricing_policy.policies', [] ] ],
 			],
-			'top-level starting cycle' => [
-				[ 'starting_cycle' => 2 ],
-				[ [ $unknown, 'pricing_policy.starting_cycle', [] ] ],
-			],
-			'bogo type'                => [
+			'bogo type'             => [
 				[ 'discount' => self::discount( 'bogo', 0 ) ],
 				[ [ 'not_in_enum', 'pricing_policy.discount.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ] ] ],
 			],
-			'discount field marker'    => [
-				[ 'discount' => self::discount( 'percentage', 10 ) + [ 'field' => 'discount' ] ],
-				[ [ $unknown, 'pricing_policy.discount.field', [] ] ],
-			],
-			'discount duration cycles' => [
-				[ 'discount' => self::discount( 'percentage', 10 ) + [ 'duration_cycles' => 3 ] ],
-				[ [ $unknown, 'pricing_policy.discount.duration_cycles', [] ] ],
-			],
-			'discount starting cycle'  => [
-				[ 'discount' => self::discount( 'percentage', 10 ) + [ 'starting_cycle' => 2 ] ],
-				[ [ $unknown, 'pricing_policy.discount.starting_cycle', [] ] ],
-			],
-			'string discount value'    => [
+			'string discount value' => [
 				[ 'discount' => self::discount( 'percentage', '10' ) ],
-				[ [ 'invalid_type', 'pricing_policy.discount.value', $number ] ],
+				[ [ 'invalid_type', 'pricing_policy.discount.value', [ 'type' => 'number' ] ] ],
 			],
-			'unknown discount type'    => [
-				[ 'discount' => self::discount( 'mystery', 1 ) ],
-				[ [ 'not_in_enum', 'pricing_policy.discount.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ] ] ],
-			],
-			'percentage over 100'      => [
+			'percentage over 100'   => [
 				[ 'discount' => self::discount( 'percentage', 150 ) ],
 				[ [ 'out_of_bounds', 'pricing_policy.discount.value', [ 'max' => 100 ] ] ],
 			],
-			'negative fee'             => [
-				[ 'one_time_fees' => [ self::fee( [ 'amount' => -5 ] ) ] ],
-				[ [ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ] ],
+			'infinite fee amount'   => [
+				[ 'one_time_fees' => [ self::fee( [ 'amount' => INF ] ) ] ],
+				[ [ 'invalid_value', 'pricing_policy.one_time_fees.0.amount', [] ] ],
 			],
-			'string fee amount'        => [
-				[ 'one_time_fees' => [ self::fee( [ 'amount' => '5' ] ) ] ],
-				[ [ 'invalid_type', 'pricing_policy.one_time_fees.0.amount', $number ] ],
-			],
-			'string fee taxable'       => [
-				[ 'one_time_fees' => [ self::fee( [ 'taxable' => 'false' ] ) ] ],
-				[ [ 'invalid_type', 'pricing_policy.one_time_fees.0.taxable', [ 'type' => 'boolean' ] ] ],
-			],
-			'fee without tax class'    => [
-				[
-					'one_time_fees' => [
-						[
-							'kind'    => 'setup',
-							'amount'  => 5,
-							'taxable' => false,
-						],
-					],
-				],
+			'fee without tax class' => [
+				[ 'one_time_fees' => [ self::fee_without( 'tax_class' ) ] ],
 				[ [ 'required', 'pricing_policy.one_time_fees.0.tax_class', [] ] ],
 			],
 		];
@@ -147,7 +111,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$this->assertSame( $billing_policy, $plan->get_billing_policy() );
 	}
 
-	public function test_an_editor_shaped_patch_changes_only_what_it_sends(): void {
+	public function test_a_patch_replaces_the_whole_pricing_payload(): void {
 		$id = $this->plan_id(
 			$this->create_plan(
 				[
@@ -170,6 +134,11 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		];
 		$this->assertSame( 200, $this->patch_plan( $id, $cleared )->get_status() );
 		$this->assertSame( $cleared, $this->fetch_pricing_policy( $id ) );
+
+		$this->patch_plan( $id, [ 'discount' => self::discount( 'percentage', 5 ) ] );
+		$fees_only = [ 'one_time_fees' => [ self::fee() ] ];
+		$this->assertSame( 200, $this->patch_plan( $id, $fees_only )->get_status() );
+		$this->assertSame( $fees_only, $this->fetch_pricing_policy( $id ), 'A key the PATCH leaves out is gone.' );
 	}
 
 	public function test_an_invalid_patch_is_refused_and_leaves_the_stored_plan_unchanged(): void {
@@ -296,10 +265,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_status_only_update_validates_the_stored_payloads(): void {
-		// Store the old shape with Lite's validation unhooked, as a pre-existing row would be.
-		remove_all_actions( 'woocommerce_subscriptions_engine_validate_plan' );
-		$id = $this->plan_id( $this->create_plan( [ 'policies' => [ self::discount( 'percentage', 10 ) ] ] ) );
-		PlanWriteValidation::register();
+		$id = $this->lite_view( [ 'policies' => [ self::discount( 'percentage', 10 ) ] ] )->get_id();
 
 		try {
 			Plans::update(
@@ -406,6 +372,14 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 					'max_cycles' => '6',
 				],
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
+			],
+			'undefined key'       => [
+				[
+					'period'   => 'month',
+					'interval' => 1,
+					'sync_day' => 1,
+				],
+				[ [ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ] ],
 			],
 			'interval and max'    => [
 				[
@@ -633,38 +607,6 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertGreaterThan( 0, $plan->get_id() );
-	}
-
-	/**
-	 * A discount.
-	 *
-	 * @param string $type  Discount type.
-	 * @param mixed  $value Discount value.
-	 * @return array<string, mixed>
-	 */
-	private static function discount( string $type, $value ): array {
-		return [
-			'type'  => $type,
-			'value' => $value,
-		];
-	}
-
-	/**
-	 * A fee with every key, as the editor writes it.
-	 *
-	 * @param array<string, mixed> $overrides Keys to replace.
-	 * @return array<string, mixed>
-	 */
-	private static function fee( array $overrides = [] ): array {
-		return array_merge(
-			[
-				'kind'      => 'setup',
-				'amount'    => 4.99,
-				'taxable'   => true,
-				'tax_class' => '',
-			],
-			$overrides
-		);
 	}
 
 	/**

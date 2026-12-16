@@ -4,9 +4,9 @@
  * Maps to the plan's one discount, `pricing_policy.discount`, which applies
  * to every payment. The value input carries a type-driven affix: "%" for
  * percentage discounts, the store currency symbol (on its configured side)
- * for monetary ones. The unit is
- * also reflected in the input's accessible name ("Discount (%)" /
- * "Discount (USD)"), since the visual affix is not part of the label.
+ * for monetary ones. The unit is also reflected in the input's accessible
+ * name ("Discount (%)" / "Discount (USD)"), since the visual affix is not
+ * part of the label.
  */
 
 import {

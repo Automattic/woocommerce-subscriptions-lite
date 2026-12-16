@@ -7,6 +7,7 @@
  *   { period: day|week|month|year, interval: int, min_cycles: ?int, max_cycles: ?int,
  *     trial_duration: { length: int, unit: day|week|month|year } | null }
  * Counts are real integers, never numeric strings; a null or absent cycle bound means no limit.
+ * The payload and its trial carry no key the shape does not define.
  *
  * {@see self::validate()} is the one rule for that payload and reports every problem at once;
  * {@see self::is_billable()} is true exactly when it reports no errors. Payloads are read
@@ -54,6 +55,10 @@ final class BillingTerms {
 	private const PERIODS = [ 'day', 'week', 'month', 'year' ];
 
 	private const FIELD = 'billing_policy';
+
+	private const KEYS = [ 'period', 'interval', 'min_cycles', 'max_cycles', 'trial_duration' ];
+
+	private const TRIAL_KEYS = [ 'length', 'unit' ];
 
 	/**
 	 * Bound on the forward roll, so a fine-grained cadence far behind cannot loop unboundedly.
@@ -227,7 +232,10 @@ final class BillingTerms {
 		} elseif ( is_array( $trial ) ) {
 			self::validate_count( $errors, $trial, 'length', self::FIELD . '.trial_duration.length' );
 			self::validate_unit( $errors, $trial, 'unit', self::FIELD . '.trial_duration.unit' );
+			ValidationErrors::validate_additional_properties( $errors, self::FIELD . '.trial_duration', $trial, self::TRIAL_KEYS );
 		}
+
+		ValidationErrors::validate_additional_properties( $errors, self::FIELD, $policy, self::KEYS );
 
 		return $errors;
 	}
@@ -244,13 +252,7 @@ final class BillingTerms {
 		if ( ! array_key_exists( $key, $data ) ) {
 			ValidationErrors::add_required( $errors, $field );
 		} elseif ( ! is_string( $data[ $key ] ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				$field,
-				__( 'Must be a string.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'string' ]
-			);
+			ValidationErrors::add_not_string( $errors, $field );
 		} elseif ( ! in_array( $data[ $key ], self::PERIODS, true ) ) {
 			ValidationErrors::add_not_in_enum( $errors, $field, self::PERIODS );
 		}

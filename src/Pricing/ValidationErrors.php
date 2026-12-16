@@ -22,7 +22,7 @@ defined( 'ABSPATH' ) || exit;
 final class ValidationErrors {
 
 	/**
-	 * Code of a key the payload's shape does not define (WordPress REST's root word). Lite's
+	 * Code of a key the shape does not define (WordPress REST's root word). Lite's
 	 * own: the engine's {@see ValidationErrorCode} has no such code.
 	 */
 	public const ADDITIONAL_PROPERTIES_FORBIDDEN = 'additional_properties_forbidden';
@@ -58,13 +58,36 @@ final class ValidationErrors {
 	}
 
 	/**
-	 * Add an `additional_properties_forbidden` error under the undefined key's own path.
+	 * Add an `additional_properties_forbidden` error for each key of `$data` the shape does
+	 * not define, under the key's own path (`$path.key`).
+	 *
+	 * @param WP_Error                $errors  Error collector.
+	 * @param string                  $path    Field path of `$data`, such as `pricing_policy.discount`.
+	 * @param array<array-key, mixed> $data    Object being checked.
+	 * @param string[]                $defined Keys the shape defines.
+	 */
+	public static function validate_additional_properties( WP_Error $errors, string $path, array $data, array $defined ): void {
+		foreach ( array_keys( $data ) as $key ) {
+			if ( ! in_array( $key, $defined, true ) ) {
+				self::add( $errors, self::ADDITIONAL_PROPERTIES_FORBIDDEN, $path . '.' . $key, __( 'Not a supported field.', 'woocommerce-subscriptions-lite' ) );
+			}
+		}
+	}
+
+	/**
+	 * Add an `invalid_type` error for a value that is not a string.
 	 *
 	 * @param WP_Error $errors Error collector.
-	 * @param string   $field  Field path of the key, such as `pricing_policy.discount.field`.
+	 * @param string   $field  Field path.
 	 */
-	public static function add_unknown_key( WP_Error $errors, string $field ): void {
-		self::add( $errors, self::ADDITIONAL_PROPERTIES_FORBIDDEN, $field, __( 'Not a supported field.', 'woocommerce-subscriptions-lite' ) );
+	public static function add_not_string( WP_Error $errors, string $field ): void {
+		self::add(
+			$errors,
+			ValidationErrorCode::INVALID_TYPE,
+			$field,
+			__( 'Must be a string.', 'woocommerce-subscriptions-lite' ),
+			[ 'type' => 'string' ]
+		);
 	}
 
 	/**

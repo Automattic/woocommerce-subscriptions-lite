@@ -51,13 +51,6 @@ final class PriceCalculator {
 	}
 
 	/**
-	 * The terms the calculator applies.
-	 */
-	public function get_terms(): PricingTerms {
-		return $this->terms;
-	}
-
-	/**
 	 * Unit price after the plan's discount; the base price when there is none.
 	 *
 	 * @param float $base_price Base unit price.

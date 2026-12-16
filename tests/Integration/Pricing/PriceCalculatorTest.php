@@ -42,8 +42,6 @@ final class PriceCalculatorTest extends LiteIntegrationTestCase {
 		$calculator = new PriceCalculator( PricingTerms::from_array( [] ) );
 
 		$this->assertSame( 25.0, $calculator->unit_price( 25.0 ) );
-		$this->assertNull( $calculator->get_terms()->get_discount() );
-		$this->assertSame( [], $calculator->get_terms()->get_one_time_fees() );
 	}
 
 	public function test_percentage_discount_applies(): void {
