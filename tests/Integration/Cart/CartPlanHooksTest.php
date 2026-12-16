@@ -94,11 +94,9 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'percentage',
-							'value' => $percent,
-						],
+					'discount'      => [
+						'type'  => 'percentage',
+						'value' => $percent,
 					],
 					'one_time_fees' => [],
 				],
@@ -335,11 +333,9 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'fixed_amount',
-							'value' => 5.0,
-						],
+					'discount'      => [
+						'type'  => 'fixed_amount',
+						'value' => 5.0,
 					],
 					'one_time_fees' => [],
 				],
@@ -363,11 +359,9 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'price',
-							'value' => 15.0,
-						],
+					'discount'      => [
+						'type'  => 'price',
+						'value' => 15.0,
 					],
 					'one_time_fees' => [],
 				],

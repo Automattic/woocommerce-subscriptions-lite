@@ -185,7 +185,7 @@ final class SettingsPage {
 	 */
 	protected function get_plan_data_definitions(): array {
 		return [
-			'statuses'       => [
+			'statuses'      => [
 				[
 					'value' => PlanStatus::ACTIVE,
 					'label' => __( 'Active', 'woocommerce-subscriptions-lite' ),
@@ -195,7 +195,7 @@ final class SettingsPage {
 					'label' => __( 'Archived', 'woocommerce-subscriptions-lite' ),
 				],
 			],
-			'billing_units'  => [
+			'billing_units' => [
 				[
 					'value'    => 'day',
 					'label'    => __( 'Day', 'woocommerce-subscriptions-lite' ),
@@ -221,7 +221,7 @@ final class SettingsPage {
 					'plural'   => __( 'years', 'woocommerce-subscriptions-lite' ),
 				],
 			],
-			'pricing_types'  => [
+			'pricing_types' => [
 				[
 					'value' => PricingTerms::TYPE_PERCENTAGE,
 					'label' => __( 'Percentage', 'woocommerce-subscriptions-lite' ),
@@ -233,24 +233,6 @@ final class SettingsPage {
 				[
 					'value' => PricingTerms::TYPE_PRICE,
 					'label' => __( 'Fixed price', 'woocommerce-subscriptions-lite' ),
-				],
-				[
-					'value' => PricingTerms::TYPE_BOGO,
-					'label' => __( 'Buy one, get one', 'woocommerce-subscriptions-lite' ),
-				],
-			],
-			'pricing_scopes' => [
-				[
-					'value' => 'all',
-					'label' => __( 'All cycles', 'woocommerce-subscriptions-lite' ),
-				],
-				[
-					'value' => 'first',
-					'label' => __( 'First cycle', 'woocommerce-subscriptions-lite' ),
-				],
-				[
-					'value' => 'n_cycles',
-					'label' => __( 'First N cycles', 'woocommerce-subscriptions-lite' ),
 				],
 			],
 		];

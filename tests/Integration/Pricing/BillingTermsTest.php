@@ -156,14 +156,13 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A string cycle limit reads as an integer by `FILTER_VALIDATE_INT`.
+	 * A cycle limit that is not a real integer is not billable, so the plan reads as no terms.
 	 *
-	 * @dataProvider provide_string_cycle_limits
+	 * @dataProvider provide_non_integer_cycle_limits
 	 *
-	 * @param string   $max_cycles Stored cycle limit.
-	 * @param int|null $expected   Expected limit; null when the plan is not billable.
+	 * @param mixed $max_cycles Stored cycle limit.
 	 */
-	public function test_a_string_cycle_limit_reads_as_an_integer( string $max_cycles, ?int $expected ): void {
+	public function test_a_non_integer_cycle_limit_reads_as_no_terms( $max_cycles ): void {
 		$terms = BillingTerms::from_plan(
 			$this->foreign_plan(
 				[
@@ -174,25 +173,19 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 			)
 		);
 
-		if ( null === $expected ) {
-			$this->assertNull( $terms );
-			return;
-		}
-
-		$this->assertInstanceOf( BillingTerms::class, $terms );
-		$this->assertSame( $expected, $terms->get_max_cycles() );
+		$this->assertNull( $terms );
 	}
 
 	/**
-	 * @return array<string, array{0: string, 1: int|null}>
+	 * @return array<string, array{0: mixed}>
 	 */
-	public function provide_string_cycle_limits(): array {
+	public function provide_non_integer_cycle_limits(): array {
 		return [
-			'digits'       => [ '6', 6 ],
-			'plus sign'    => [ '+6', 6 ],
-			'leading zero' => [ '06', null ],
-			'decimal'      => [ '6.0', null ],
-			'negative'     => [ '-6', null ],
+			'digits'       => [ '6' ],
+			'plus sign'    => [ '+6' ],
+			'leading zero' => [ '06' ],
+			'whole float'  => [ 6.0 ],
+			'boolean'      => [ true ],
 		];
 	}
 
@@ -322,7 +315,19 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					'interval'   => 1,
 					'max_cycles' => '06',
 				],
-				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
+				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
+			],
+			'string max cycles'         => [
+				self::month_with( [ 'max_cycles' => '3' ] ),
+				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
+			],
+			'whole float max cycles'    => [
+				self::month_with( [ 'max_cycles' => 3.0 ] ),
+				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
+			],
+			'boolean max cycles'        => [
+				self::month_with( [ 'max_cycles' => true ] ),
+				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
 			'min above max'             => [
 				[
@@ -418,7 +423,11 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 						'max_cycles' => 2,
 					]
 				),
-				[ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ] ],
+				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
+			],
+			'string min cycles'         => [
+				self::month_with( [ 'min_cycles' => '3' ] ),
+				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
 			],
 			'min above a zero max'      => [
 				self::month_with(
@@ -556,12 +565,21 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					],
 					true,
 				],
-				'billable, min cycles digit string' => [
+				'refused, min cycles digit string'  => [
 					[
 						'period'     => 'month',
 						'interval'   => 1,
 						'min_cycles' => '3',
 						'max_cycles' => 6,
+					],
+					false,
+				],
+				'billable, null cycle bounds'       => [
+					[
+						'period'     => 'month',
+						'interval'   => 1,
+						'min_cycles' => null,
+						'max_cycles' => null,
 					],
 					true,
 				],

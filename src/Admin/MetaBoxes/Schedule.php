@@ -131,7 +131,8 @@ final class Schedule {
 			return [];
 		}
 
-		$is_fixed_price = PricingTerms::TYPE_PRICE === ( $terms->get_policies()[0]['type'] );
+		$saved          = $terms->get_discount();
+		$is_fixed_price = null !== $saved && PricingTerms::TYPE_PRICE === $saved['type'];
 
 		return [
 			[

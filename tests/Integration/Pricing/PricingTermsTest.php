@@ -20,286 +20,71 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 
 	use ListsValidationErrors;
 
-	public function test_tolerant_parse_drops_malformed_entries_and_keeps_valid_neighbours_in_order(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies' => [
-					'not an entry',
-					[
-						'type'  => 'percentage',
-						'value' => 10,
-					],
-					[
-						'type'  => 'tiered',
-						'value' => 5,
-					],
-					[
-						'type'  => 'fixed_amount',
-						'value' => 'lots',
-					],
-					[
-						'type'           => 'price',
-						'value'          => 4,
-						'starting_cycle' => 0,
-					],
-					[
-						'type'            => 'price',
-						'value'           => 4,
-						'duration_cycles' => -1,
-					],
-					[
-						'type'           => 'price',
-						'value'          => 4,
-						'starting_cycle' => 1.5,
-					],
-					[
-						'type'           => 'price',
-						'value'          => 4,
-						'starting_cycle' => 'abc',
-					],
-					[
-						'type'  => 'fixed_amount',
-						'value' => 2,
-					],
-				],
-			]
-		);
+	/**
+	 * @dataProvider provide_stored_discounts
+	 *
+	 * @param string    $type  Discount type.
+	 * @param int|float $value Stored value.
+	 */
+	public function test_a_valid_discount_reads_back( string $type, $value ): void {
+		$terms = PricingTerms::from_array( [ 'discount' => self::discount( $type, $value ) ] );
 
 		$this->assertSame(
 			[
-				[
-					'type'  => 'percentage',
-					'value' => 10.0,
-				],
-				[
-					'type'  => 'fixed_amount',
-					'value' => 2.0,
-				],
+				'type'  => $type,
+				'value' => (float) $value,
 			],
-			$terms->get_policies()
+			$terms->get_discount()
 		);
 	}
 
-	public function test_tolerant_parse_drops_out_of_range_entries(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies'      => [
-					[
-						'type'  => 'percentage',
-						'value' => 150,
-					],
-					[
-						'type'  => 'percentage',
-						'value' => -10,
-					],
-					[
-						'type'  => 'fixed_amount',
-						'value' => -5,
-					],
-					[
-						'type'  => 'price',
-						'value' => -1,
-					],
-					[
-						'type'  => 'percentage',
-						'value' => 100,
-					],
-				],
-				'one_time_fees' => [
-					[
-						'kind'   => 'setup',
-						'amount' => -5,
-					],
-					[
-						'kind'   => 'overflow',
-						'amount' => INF,
-					],
-					[
-						'kind'   => 'service',
-						'amount' => 0,
-					],
-				],
-			]
-		);
-
-		$this->assertSame(
-			[
-				[
-					'type'  => 'percentage',
-					'value' => 100.0,
-				],
-			],
-			$terms->get_policies()
-		);
-		$fees = $terms->get_one_time_fees();
-		$this->assertCount( 1, $fees );
-		$this->assertSame( 'service', $fees[0]['kind'] );
+	/**
+	 * @return array<string, array{0: string, 1: int|float}>
+	 */
+	public function provide_stored_discounts(): array {
+		return [
+			'percentage'          => [ 'percentage', 10 ],
+			'percentage at 100'   => [ 'percentage', 100 ],
+			'fixed amount'        => [ 'fixed_amount', 2.5 ],
+			'price'               => [ 'price', 8 ],
+			'zero fixed amount'   => [ 'fixed_amount', 0 ],
+			'fractional discount' => [ 'percentage', 12.5 ],
+		];
 	}
 
-	public function test_tolerant_parse_drops_non_finite_policy_values(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies' => [
-					[
-						'type'  => 'fixed_amount',
-						'value' => INF,
-					],
-					[
-						'type'  => 'price',
-						'value' => -INF,
-					],
-					[
-						'type'  => 'percentage',
-						'value' => NAN,
-					],
-					[
-						'type'  => 'percentage',
-						'value' => 5,
-					],
-				],
-			]
-		);
+	public function test_a_whole_number_value_reads_as_a_float(): void {
+		$discount = PricingTerms::from_array( [ 'discount' => self::discount( 'price', 8 ) ] )->get_discount();
 
-		$this->assertSame(
-			[
-				[
-					'type'  => 'percentage',
-					'value' => 5.0,
-				],
-			],
-			$terms->get_policies()
-		);
+		$this->assertNotNull( $discount );
+		$this->assertSame( 8.0, $discount['value'] );
 	}
 
-	public function test_a_stored_bogo_value_reads_as_zero_and_keeps_the_entry(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies' => [
-					[
-						'type'  => 'bogo',
-						'value' => 'lots',
-					],
-					[
-						'type'  => 'bogo',
-						'value' => -3,
-					],
-				],
-			]
-		);
-
-		$this->assertSame(
-			[
-				[
-					'type'  => 'bogo',
-					'value' => 0.0,
-				],
-				[
-					'type'  => 'bogo',
-					'value' => 0.0,
-				],
-			],
-			$terms->get_policies()
-		);
+	/**
+	 * @dataProvider provide_unreadable_discounts
+	 *
+	 * @param array<string, mixed> $data Stored payload.
+	 */
+	public function test_an_unreadable_or_absent_discount_reads_as_none( array $data ): void {
+		$this->assertNull( PricingTerms::from_array( $data )->get_discount() );
 	}
 
-	public function test_missing_value_reads_as_zero_and_null_gates_read_as_absent(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies' => [
-					[
-						'type'            => 'fixed_amount',
-						'starting_cycle'  => null,
-						'duration_cycles' => null,
-					],
-				],
-			]
-		);
-
-		$this->assertSame(
-			[
-				[
-					'type'  => 'fixed_amount',
-					'value' => 0.0,
-				],
-			],
-			$terms->get_policies()
-		);
-	}
-
-	public function test_integer_like_gates_normalize_to_int(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies' => [
-					[
-						'type'            => 'percentage',
-						'value'           => 10,
-						'starting_cycle'  => '2',
-						'duration_cycles' => 3.0,
-					],
-				],
-			]
-		);
-
-		$policy = $terms->get_policies()[0];
-		$this->assertSame( 2, $policy['starting_cycle'] );
-		$this->assertSame( 3, $policy['duration_cycles'] );
-	}
-
-	public function test_whole_number_values_normalize_to_float(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies'      => [
-					[
-						'type'  => 'percentage',
-						'value' => 10,
-					],
-				],
-				'one_time_fees' => [
-					[
-						'kind'    => 'enrollment',
-						'amount'  => 15,
-						'taxable' => true,
-					],
-				],
-			]
-		);
-
-		$this->assertIsFloat( $terms->get_policies()[0]['value'] );
-		$this->assertIsFloat( $terms->get_one_time_fees()[0]['amount'] );
-	}
-
-	public function test_value_less_bogo_normalizes_to_zero_value(): void {
-		$terms = PricingTerms::from_array(
-			[
-				'policies' => [
-					[
-						'type'            => 'bogo',
-						'duration_cycles' => 1,
-					],
-					[
-						'type'  => 'bogo',
-						'value' => 5,
-					],
-				],
-			]
-		);
-
-		$this->assertSame(
-			[
-				[
-					'type'            => 'bogo',
-					'value'           => 0.0,
-					'duration_cycles' => 1,
-				],
-				[
-					'type'  => 'bogo',
-					'value' => 0.0,
-				],
-			],
-			$terms->get_policies()
-		);
-		$this->assertTrue( $terms->has_type( PricingTerms::TYPE_BOGO ) );
-		$this->assertFalse( $terms->has_type( PricingTerms::TYPE_PERCENTAGE ) );
+	/**
+	 * @return array<string, array{0: array<string, mixed>}>
+	 */
+	public function provide_unreadable_discounts(): array {
+		return [
+			'absent'              => [ [] ],
+			'null'                => [ [ 'discount' => null ] ],
+			'not an object'       => [ [ 'discount' => 'percentage' ] ],
+			'unknown type'        => [ [ 'discount' => self::discount( 'bogo', 0 ) ] ],
+			'missing type'        => [ [ 'discount' => [ 'value' => 10 ] ] ],
+			'missing value'       => [ [ 'discount' => [ 'type' => 'percentage' ] ] ],
+			'non-numeric value'   => [ [ 'discount' => self::discount( 'percentage', 'ten' ) ] ],
+			'infinite value'      => [ [ 'discount' => self::discount( 'fixed_amount', INF ) ] ],
+			'not a number value'  => [ [ 'discount' => self::discount( 'fixed_amount', NAN ) ] ],
+			'negative value'      => [ [ 'discount' => self::discount( 'fixed_amount', -1 ) ] ],
+			'percentage over 100' => [ [ 'discount' => self::discount( 'percentage', 150 ) ] ],
+		];
 	}
 
 	public function test_fees_normalize_to_typed_shape(): void {
@@ -371,14 +156,14 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 	public function test_from_plan_without_payload_is_empty(): void {
 		$terms = PricingTerms::from_plan( $this->make_plan() );
 
-		$this->assertSame( [], $terms->get_policies() );
+		$this->assertNull( $terms->get_discount() );
 		$this->assertSame( [], $terms->get_one_time_fees() );
 	}
 
 	public function test_from_plan_reads_no_plan_as_empty_terms(): void {
 		$terms = PricingTerms::from_plan( null );
 
-		$this->assertSame( [], $terms->get_policies() );
+		$this->assertNull( $terms->get_discount() );
 		$this->assertSame( [], $terms->get_one_time_fees() );
 	}
 
@@ -392,77 +177,32 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * Payloads in the editor's shape.
+	 *
 	 * @return array<string, array{0: mixed}>
 	 */
 	public function provide_valid_payloads(): array {
 		return [
-			'null'                   => [ null ],
-			'empty object'           => [ [] ],
-			'empty lists'            => [
+			'null'              => [ null ],
+			'empty object'      => [ [] ],
+			'null discount'     => [
 				[
-					'policies'      => [],
+					'discount'      => null,
 					'one_time_fees' => [],
 				],
 			],
-			'value-less bogo'        => [ [ 'policies' => [ [ 'type' => 'bogo' ] ] ] ],
-			'bogo with zero value'   => [
+			'integer value'     => [ [ 'discount' => self::discount( 'percentage', 10 ) ] ],
+			'float value'       => [ [ 'discount' => self::discount( 'fixed_amount', 2.5 ) ] ],
+			'percentage at 100' => [ [ 'discount' => self::discount( 'percentage', 100 ) ] ],
+			'price'             => [ [ 'discount' => self::discount( 'price', 8 ) ] ],
+			'full fee'          => [ [ 'one_time_fees' => [ self::fee() ] ] ],
+			'untaxed fee'       => [ [ 'one_time_fees' => [ self::fee( [ 'tax_class' => null ] ) ] ] ],
+			'discount and fee'  => [
 				[
-					'policies' => [
-						[
-							'type'  => 'bogo',
-							'value' => 0,
-						],
-					],
+					'discount'      => self::discount( 'percentage', 10 ),
+					'one_time_fees' => [ self::fee( [ 'amount' => 4.99 ] ) ],
 				],
 			],
-			'percentage at 100'      => [
-				[
-					'policies' => [
-						[
-							'type'  => 'percentage',
-							'value' => 100,
-						],
-					],
-				],
-			],
-			'missing value'          => [ [ 'policies' => [ [ 'type' => 'fixed_amount' ] ] ] ],
-			'integer-like gates'     => [
-				[
-					'policies' => [
-						[
-							'type'            => 'price',
-							'value'           => '5.5',
-							'starting_cycle'  => '2',
-							'duration_cycles' => 3.0,
-						],
-					],
-				],
-			],
-			'null gates'             => [
-				[
-					'policies' => [
-						[
-							'type'           => 'price',
-							'value'          => 5,
-							'starting_cycle' => null,
-						],
-					],
-				],
-			],
-			'fee with string bool'   => [
-				[
-					'one_time_fees' => [
-						[
-							'kind'      => 'setup',
-							'amount'    => 5,
-							'taxable'   => 'false',
-							'tax_class' => '',
-						],
-					],
-				],
-			],
-			'fee without amount'     => [ [ 'one_time_fees' => [ [ 'kind' => 'setup' ] ] ] ],
-			'unknown top-level keys' => [ [ 'currency_overrides' => [ 'EUR' => 5 ] ] ],
 		];
 	}
 
@@ -477,97 +217,63 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * One row per wrong form, each refused under its own field path and code.
+	 *
 	 * @return array<string, array{0: mixed, 1: list<array{0: string, 1: string, 2: array<string, mixed>}>}>
 	 */
 	public function provide_invalid_payloads(): array {
 		$allowed = [ 'allowed' => PricingTerms::TYPES ];
 		$object  = [ 'type' => 'object' ];
 		$number  = [ 'type' => 'number' ];
-		$integer = [ 'type' => 'integer' ];
+		$unknown = 'additional_properties_forbidden';
 
 		return [
-			'non-object'                   => [ 'bogo', [ [ 'invalid_type', 'pricing_policy', $object ] ] ],
-			'policies not a list'          => [ [ 'policies' => [ 'type' => 'bogo' ] ], [ [ 'invalid_type', 'pricing_policy.policies', [ 'type' => 'array' ] ] ] ],
-			'fees not a list'              => [ [ 'one_time_fees' => 'none' ], [ [ 'invalid_type', 'pricing_policy.one_time_fees', [ 'type' => 'array' ] ] ] ],
-			'neither is a list'            => [
+			'non-object'                => [ 'discount', [ [ 'invalid_type', 'pricing_policy', $object ] ] ],
+			'top-level policies'        => [ [ 'policies' => [ self::discount( 'percentage', 10 ) ] ], [ [ $unknown, 'pricing_policy.policies', [] ] ] ],
+			'top-level starting cycle'  => [ [ 'starting_cycle' => 2 ], [ [ $unknown, 'pricing_policy.starting_cycle', [] ] ] ],
+			'top-level duration cycles' => [ [ 'duration_cycles' => 2 ], [ [ $unknown, 'pricing_policy.duration_cycles', [] ] ] ],
+			'top-level unknown key'     => [ [ 'currency_overrides' => [ 'EUR' => 5 ] ], [ [ $unknown, 'pricing_policy.currency_overrides', [] ] ] ],
+			'non-object discount'       => [ [ 'discount' => 'percentage' ], [ [ 'invalid_type', 'pricing_policy.discount', $object ] ] ],
+			'list discount'             => [ [ 'discount' => [ self::discount( 'percentage', 10 ) ] ], [ [ 'invalid_type', 'pricing_policy.discount', $object ] ] ],
+			'string value'              => [ [ 'discount' => self::discount( 'percentage', '10' ) ], [ [ 'invalid_type', 'pricing_policy.discount.value', $number ] ] ],
+			'bool value'                => [ [ 'discount' => self::discount( 'percentage', true ) ], [ [ 'invalid_type', 'pricing_policy.discount.value', $number ] ] ],
+			'null value'                => [ [ 'discount' => self::discount( 'percentage', null ) ], [ [ 'invalid_type', 'pricing_policy.discount.value', $number ] ] ],
+			'missing type'              => [ [ 'discount' => [ 'value' => 10 ] ], [ [ 'required', 'pricing_policy.discount.type', [] ] ] ],
+			'missing value'             => [ [ 'discount' => [ 'type' => 'percentage' ] ], [ [ 'required', 'pricing_policy.discount.value', [] ] ] ],
+			'empty discount'            => [
+				[ 'discount' => [] ],
 				[
-					'policies'      => 'none',
-					'one_time_fees' => 'none',
-				],
-				[
-					[ 'invalid_type', 'pricing_policy.policies', [ 'type' => 'array' ] ],
-					[ 'invalid_type', 'pricing_policy.one_time_fees', [ 'type' => 'array' ] ],
-				],
-			],
-			'fees not a list, bad policy'  => [
-				[
-					'policies'      => [ self::policy( 'mystery', 1 ) ],
-					'one_time_fees' => 'none',
-				],
-				[
-					[ 'not_in_enum', 'pricing_policy.policies.0.type', $allowed ],
-					[ 'invalid_type', 'pricing_policy.one_time_fees', [ 'type' => 'array' ] ],
+					[ 'required', 'pricing_policy.discount.type', [] ],
+					[ 'required', 'pricing_policy.discount.value', [] ],
 				],
 			],
-			'policies not a list, bad fee' => [
+			'bogo type'                 => [ [ 'discount' => self::discount( 'bogo', 0 ) ], [ [ 'not_in_enum', 'pricing_policy.discount.type', $allowed ] ] ],
+			'non-string type'           => [ [ 'discount' => self::discount( 1, 10 ) ], [ [ 'invalid_type', 'pricing_policy.discount.type', [ 'type' => 'string' ] ] ] ],
+			'infinite value'            => [ [ 'discount' => self::discount( 'fixed_amount', INF ) ], [ [ 'invalid_value', 'pricing_policy.discount.value', [] ] ] ],
+			'negative value'            => [ [ 'discount' => self::discount( 'fixed_amount', -1 ) ], [ [ 'out_of_bounds', 'pricing_policy.discount.value', [ 'min' => 0 ] ] ] ],
+			'percentage over 100'       => [ [ 'discount' => self::discount( 'percentage', 150 ) ], [ [ 'out_of_bounds', 'pricing_policy.discount.value', [ 'max' => 100 ] ] ] ],
+			'discount field marker'     => [ [ 'discount' => self::discount( 'percentage', 10, [ 'field' => 'discount' ] ) ], [ [ $unknown, 'pricing_policy.discount.field', [] ] ] ],
+			'discount duration cycles'  => [ [ 'discount' => self::discount( 'percentage', 10, [ 'duration_cycles' => 3 ] ) ], [ [ $unknown, 'pricing_policy.discount.duration_cycles', [] ] ] ],
+			'discount starting cycle'   => [ [ 'discount' => self::discount( 'percentage', 10, [ 'starting_cycle' => 2 ] ) ], [ [ $unknown, 'pricing_policy.discount.starting_cycle', [] ] ] ],
+			'fees not a list'           => [ [ 'one_time_fees' => 'none' ], [ [ 'invalid_type', 'pricing_policy.one_time_fees', [ 'type' => 'array' ] ] ] ],
+			'non-object fee'            => [ [ 'one_time_fees' => [ 5 ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0', $object ] ] ],
+			'fee string amount'         => [ [ 'one_time_fees' => [ self::fee( [ 'amount' => '5' ] ) ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.amount', $number ] ] ],
+			'fee negative amount'       => [ [ 'one_time_fees' => [ self::fee( [ 'amount' => -5 ] ) ] ], [ [ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ] ] ],
+			'fee infinite amount'       => [ [ 'one_time_fees' => [ self::fee( [ 'amount' => INF ] ) ] ], [ [ 'invalid_value', 'pricing_policy.one_time_fees.0.amount', [] ] ] ],
+			'fee string false taxable'  => [ [ 'one_time_fees' => [ self::fee( [ 'taxable' => 'false' ] ) ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.taxable', [ 'type' => 'boolean' ] ] ] ],
+			'fee int taxable'           => [ [ 'one_time_fees' => [ self::fee( [ 'taxable' => 1 ] ) ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.taxable', [ 'type' => 'boolean' ] ] ] ],
+			'fee non-string kind'       => [ [ 'one_time_fees' => [ self::fee( [ 'kind' => 1 ] ) ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.kind', [ 'type' => 'string' ] ] ] ],
+			'fee non-string tax class'  => [ [ 'one_time_fees' => [ self::fee( [ 'tax_class' => 1 ] ) ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.tax_class', [ 'type' => 'string' ] ] ] ],
+			'fee missing kind'          => [ [ 'one_time_fees' => [ self::fee_without( 'kind' ) ] ], [ [ 'required', 'pricing_policy.one_time_fees.0.kind', [] ] ] ],
+			'fee missing amount'        => [ [ 'one_time_fees' => [ self::fee_without( 'amount' ) ] ], [ [ 'required', 'pricing_policy.one_time_fees.0.amount', [] ] ] ],
+			'fee missing taxable'       => [ [ 'one_time_fees' => [ self::fee_without( 'taxable' ) ] ], [ [ 'required', 'pricing_policy.one_time_fees.0.taxable', [] ] ] ],
+			'fee missing tax class'     => [ [ 'one_time_fees' => [ self::fee_without( 'tax_class' ) ] ], [ [ 'required', 'pricing_policy.one_time_fees.0.tax_class', [] ] ] ],
+			'fee unknown key'           => [ [ 'one_time_fees' => [ self::fee( [ 'label' => 'Setup' ] ) ] ], [ [ $unknown, 'pricing_policy.one_time_fees.0.label', [] ] ] ],
+			'second fee reports index'  => [ [ 'one_time_fees' => [ self::fee(), self::fee( [ 'amount' => -1 ] ) ] ], [ [ 'out_of_bounds', 'pricing_policy.one_time_fees.1.amount', [ 'min' => 0 ] ] ] ],
+			'every error at once'       => [
 				[
-					'policies'      => 'none',
-					'one_time_fees' => [ [ 'amount' => -5 ] ],
-				],
-				[
-					[ 'invalid_type', 'pricing_policy.policies', [ 'type' => 'array' ] ],
-					[ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ],
-				],
-			],
-			'non-object entry'             => [ [ 'policies' => [ 'bogo' ] ], [ [ 'invalid_type', 'pricing_policy.policies.0', $object ] ] ],
-			'unknown type'                 => [ [ 'policies' => [ self::policy( 'mystery', 1 ) ] ], [ [ 'not_in_enum', 'pricing_policy.policies.0.type', $allowed ] ] ],
-			'missing type'                 => [ [ 'policies' => [ [ 'value' => 1 ] ] ], [ [ 'not_in_enum', 'pricing_policy.policies.0.type', $allowed ] ] ],
-			'non-numeric value'            => [ [ 'policies' => [ self::policy( 'percentage', 'ten' ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.value', $number ] ] ],
-			'infinite value'               => [ [ 'policies' => [ self::policy( 'fixed_amount', INF ) ] ], [ [ 'invalid_value', 'pricing_policy.policies.0.value', [] ] ] ],
-			'negative value'               => [ [ 'policies' => [ self::policy( 'fixed_amount', -1 ) ] ], [ [ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'min' => 0 ] ] ] ],
-			'percentage over 100'          => [ [ 'policies' => [ self::policy( 'percentage', 150 ) ] ], [ [ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ] ] ],
-			'bogo with a value'            => [ [ 'policies' => [ self::policy( 'bogo', 5 ) ] ], [ [ 'invalid_value', 'pricing_policy.policies.0.value', [] ] ] ],
-			'starting_cycle zero'          => [ [ 'policies' => [ self::policy( 'price', 5, [ 'starting_cycle' => 0 ] ) ] ], [ [ 'out_of_bounds', 'pricing_policy.policies.0.starting_cycle', [ 'min' => 1 ] ] ] ],
-			'duration_cycles negative'     => [ [ 'policies' => [ self::policy( 'price', 5, [ 'duration_cycles' => -1 ] ) ] ], [ [ 'out_of_bounds', 'pricing_policy.policies.0.duration_cycles', [ 'min' => 1 ] ] ] ],
-			'fractional starting float'    => [ [ 'policies' => [ self::policy( 'percentage', 10, [ 'starting_cycle' => 1.5 ] ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.starting_cycle', $integer ] ] ],
-			'fractional starting string'   => [ [ 'policies' => [ self::policy( 'percentage', 10, [ 'starting_cycle' => '1.5' ] ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.starting_cycle', $integer ] ] ],
-			'non-numeric starting string'  => [ [ 'policies' => [ self::policy( 'percentage', 10, [ 'starting_cycle' => 'soon' ] ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.starting_cycle', $integer ] ] ],
-			'fractional duration float'    => [ [ 'policies' => [ self::policy( 'percentage', 10, [ 'duration_cycles' => 1.5 ] ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.duration_cycles', $integer ] ] ],
-			'fractional duration string'   => [ [ 'policies' => [ self::policy( 'percentage', 10, [ 'duration_cycles' => '1.5' ] ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.duration_cycles', $integer ] ] ],
-			'non-numeric duration string'  => [ [ 'policies' => [ self::policy( 'percentage', 10, [ 'duration_cycles' => 'forever' ] ) ] ], [ [ 'invalid_type', 'pricing_policy.policies.0.duration_cycles', $integer ] ] ],
-			'bad value and both gates'     => [
-				[
-					'policies' => [
-						self::policy(
-							'percentage',
-							150,
-							[
-								'starting_cycle'  => 0,
-								'duration_cycles' => 'forever',
-							]
-						),
-					],
-				],
-				[
-					[ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ],
-					[ 'out_of_bounds', 'pricing_policy.policies.0.starting_cycle', [ 'min' => 1 ] ],
-					[ 'invalid_type', 'pricing_policy.policies.0.duration_cycles', $integer ],
-				],
-			],
-			'second entry reports index 1' => [ [ 'policies' => [ self::policy( 'bogo', 0 ), self::policy( 'percentage', 101 ) ] ], [ [ 'out_of_bounds', 'pricing_policy.policies.1.value', [ 'max' => 100 ] ] ] ],
-			'two bad policy values'        => [
-				[ 'policies' => [ self::policy( 'percentage', 150 ), self::policy( 'percentage', 120 ) ] ],
-				[
-					[ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ],
-					[ 'out_of_bounds', 'pricing_policy.policies.1.value', [ 'max' => 100 ] ],
-				],
-			],
-			'non-object fee'               => [ [ 'one_time_fees' => [ 5 ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0', $object ] ] ],
-			'non-numeric fee amount'       => [ [ 'one_time_fees' => [ [ 'amount' => 'five' ] ] ], [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.amount', $number ] ] ],
-			'negative fee amount'          => [ [ 'one_time_fees' => [ [ 'amount' => -5 ] ] ], [ [ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ] ] ],
-			'infinite fee amount'          => [ [ 'one_time_fees' => [ [ 'amount' => INF ] ] ], [ [ 'invalid_value', 'pricing_policy.one_time_fees.0.amount', [] ] ] ],
-			'every bad fee field'          => [
-				[
+					'policies'      => [],
+					'discount'      => self::discount( 'percentage', '150', [ 'field' => 'discount' ] ),
 					'one_time_fees' => [
 						[
 							'amount'    => -5,
@@ -577,18 +283,12 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 					],
 				],
 				[
-					[ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ],
+					[ $unknown, 'pricing_policy.policies', [] ],
+					[ $unknown, 'pricing_policy.discount.field', [] ],
+					[ 'invalid_type', 'pricing_policy.discount.value', $number ],
 					[ 'invalid_type', 'pricing_policy.one_time_fees.0.taxable', [ 'type' => 'boolean' ] ],
 					[ 'invalid_type', 'pricing_policy.one_time_fees.0.tax_class', [ 'type' => 'string' ] ],
-				],
-			],
-			'policy and fee errors'        => [
-				[
-					'policies'      => [ self::policy( 'percentage', 150 ) ],
-					'one_time_fees' => [ [ 'amount' => -5 ] ],
-				],
-				[
-					[ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ],
+					[ 'required', 'pricing_policy.one_time_fees.0.kind', [] ],
 					[ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ],
 				],
 			],
@@ -619,37 +319,19 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_single_error_payloads(): array {
 		return [
-			'non-object payload'  => [ 'bogo' ],
-			'not a list'          => [ [ 'policies' => 'none' ] ],
-			'non-object entry'    => [ [ 'policies' => [ 'bogo' ] ] ],
-			'unknown type'        => [ [ 'policies' => [ self::policy( 'mystery', 1 ) ] ] ],
-			'non-numeric value'   => [ [ 'policies' => [ self::policy( 'percentage', 'ten' ) ] ] ],
-			'infinite amount'     => [ [ 'one_time_fees' => [ [ 'amount' => INF ] ] ] ],
-			'negative amount'     => [ [ 'one_time_fees' => [ [ 'amount' => -5 ] ] ] ],
-			'percentage over 100' => [ [ 'policies' => [ self::policy( 'percentage', 150 ) ] ] ],
-			'bogo with a value'   => [ [ 'policies' => [ self::policy( 'bogo', 5 ) ] ] ],
-			'fractional gate'     => [ [ 'policies' => [ self::policy( 'price', 5, [ 'starting_cycle' => 1.5 ] ) ] ] ],
-			'zero gate'           => [ [ 'policies' => [ self::policy( 'price', 5, [ 'starting_cycle' => 0 ] ) ] ] ],
-			'non-bool taxable'    => [
-				[
-					'one_time_fees' => [
-						[
-							'amount'  => 5,
-							'taxable' => 'maybe',
-						],
-					],
-				],
-			],
-			'non-string class'    => [
-				[
-					'one_time_fees' => [
-						[
-							'amount'    => 5,
-							'tax_class' => 1,
-						],
-					],
-				],
-			],
+			'non-object payload'  => [ 'discount' ],
+			'not a list'          => [ [ 'one_time_fees' => 'none' ] ],
+			'non-object discount' => [ [ 'discount' => 'percentage' ] ],
+			'unknown type'        => [ [ 'discount' => self::discount( 'mystery', 1 ) ] ],
+			'non-string type'     => [ [ 'discount' => self::discount( 1, 1 ) ] ],
+			'missing value'       => [ [ 'discount' => [ 'type' => 'percentage' ] ] ],
+			'string value'        => [ [ 'discount' => self::discount( 'percentage', '10' ) ] ],
+			'infinite amount'     => [ [ 'one_time_fees' => [ self::fee( [ 'amount' => INF ] ) ] ] ],
+			'negative amount'     => [ [ 'one_time_fees' => [ self::fee( [ 'amount' => -5 ] ) ] ] ],
+			'percentage over 100' => [ [ 'discount' => self::discount( 'percentage', 150 ) ] ],
+			'unknown key'         => [ [ 'policies' => [] ] ],
+			'non-bool taxable'    => [ [ 'one_time_fees' => [ self::fee( [ 'taxable' => 'maybe' ] ) ] ] ],
+			'non-string class'    => [ [ 'one_time_fees' => [ self::fee( [ 'tax_class' => 1 ] ) ] ] ],
 		];
 	}
 
@@ -664,41 +346,58 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A plain message and the type list joined by `wp_sprintf( '%l' )`.
+	 * A plain message, the type list joined by `wp_sprintf( '%l' )` and the undefined-key message.
 	 *
 	 * @return array<string, array{0: mixed, 1: string}>
 	 */
 	public function provide_message_wording(): array {
 		return [
-			'plain message' => [ [ 'policies' => 'none' ], 'Must be a list.' ],
-			'type list'     => [ [ 'policies' => [ self::policy( 'mystery', 1 ) ] ], 'Must be one of percentage, fixed_amount, price, and bogo.' ],
+			'plain message' => [ [ 'one_time_fees' => 'none' ], 'Must be a list.' ],
+			'type list'     => [ [ 'discount' => self::discount( 'mystery', 1 ) ], 'Must be one of percentage, fixed_amount, and price.' ],
+			'unknown key'   => [ [ 'policies' => [] ], 'Not a supported field.' ],
 		];
 	}
 
-	public function test_validate_translates_its_messages(): void {
-		$translate = static function ( string $translation, string $text, string $domain ): string {
-			return 'woocommerce-subscriptions-lite' === $domain && 'Must be a list.' === $text ? 'Translated list message' : $translation;
+	/**
+	 * @dataProvider provide_translated_messages
+	 *
+	 * @param mixed  $payload Invalid payload with one error.
+	 * @param string $text    Source message.
+	 */
+	public function test_validate_translates_its_messages( $payload, string $text ): void {
+		$translate = static function ( string $translation, string $source, string $domain ) use ( $text ): string {
+			return 'woocommerce-subscriptions-lite' === $domain && $text === $source ? 'Translated message' : $translation;
 		};
 		add_filter( 'gettext', $translate, 10, 3 );
 
 		try {
-			$errors = PricingTerms::validate( [ 'policies' => 'none' ] );
+			$errors = PricingTerms::validate( $payload );
 		} finally {
 			remove_filter( 'gettext', $translate, 10 );
 		}
 
-		$this->assertSame( 'Translated list message', $errors->get_error_message() );
+		$this->assertSame( 'Translated message', $errors->get_error_message() );
 	}
 
 	/**
-	 * A policy entry.
+	 * @return array<string, array{0: mixed, 1: string}>
+	 */
+	public function provide_translated_messages(): array {
+		return [
+			'list message'        => [ [ 'one_time_fees' => 'none' ], 'Must be a list.' ],
+			'unknown key message' => [ [ 'policies' => [] ], 'Not a supported field.' ],
+		];
+	}
+
+	/**
+	 * A discount.
 	 *
-	 * @param string               $type  Policy type.
-	 * @param mixed                $value Policy value.
-	 * @param array<string, mixed> $extra Extra keys (cycle gates).
+	 * @param mixed                $type  Discount type.
+	 * @param mixed                $value Discount value.
+	 * @param array<string, mixed> $extra Extra keys.
 	 * @return array<string, mixed>
 	 */
-	private static function policy( string $type, $value, array $extra = [] ): array {
+	private static function discount( $type, $value, array $extra = [] ): array {
 		return array_merge(
 			[
 				'type'  => $type,
@@ -706,5 +405,36 @@ final class PricingTermsTest extends LiteIntegrationTestCase {
 			],
 			$extra
 		);
+	}
+
+	/**
+	 * A fee with every key, as the editor writes it.
+	 *
+	 * @param array<string, mixed> $overrides Keys to replace or add.
+	 * @return array<string, mixed>
+	 */
+	private static function fee( array $overrides = [] ): array {
+		return array_merge(
+			[
+				'kind'      => 'setup',
+				'amount'    => 5,
+				'taxable'   => true,
+				'tax_class' => '',
+			],
+			$overrides
+		);
+	}
+
+	/**
+	 * A fee without one of its keys.
+	 *
+	 * @param string $key Key to drop.
+	 * @return array<string, mixed>
+	 */
+	private static function fee_without( string $key ): array {
+		$fee = self::fee();
+		unset( $fee[ $key ] );
+
+		return $fee;
 	}
 }

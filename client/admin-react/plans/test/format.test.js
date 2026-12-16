@@ -62,10 +62,8 @@ describe( 'formatCurrency', () => {
 } );
 
 describe( 'formatDiscount', () => {
-	const plan = ( policy ) => ( {
-		pricing_policy: {
-			policies: policy ? [ { field: 'discount', ...policy } ] : [],
-		},
+	const plan = ( discount ) => ( {
+		pricing_policy: { discount, one_time_fees: [] },
 	} );
 
 	it( 'renders a percentage discount', () => {
@@ -86,71 +84,14 @@ describe( 'formatDiscount', () => {
 		).toBe( '$5.50' );
 	} );
 
-	it( 'renders a value-less BOGO discount', () => {
-		expect(
-			formatDiscount( plan( { type: 'bogo', value: 0 } ), USD )
-		).toBe( 'Buy one, get one' );
-	} );
-
-	it( 'appends the scope suffix to BOGO', () => {
-		expect(
-			formatDiscount(
-				plan( { type: 'bogo', value: 0, duration_cycles: 1 } ),
-				USD
-			)
-		).toBe( 'Buy one, get one (first cycle)' );
-	} );
-
-	it( 'appends the scope suffix', () => {
-		expect(
-			formatDiscount(
-				plan( { type: 'percentage', value: 14, duration_cycles: 1 } ),
-				USD
-			)
-		).toBe( '14% (first cycle)' );
-		expect(
-			formatDiscount(
-				plan( { type: 'percentage', value: 14, duration_cycles: 3 } ),
-				USD
-			)
-		).toBe( '14% (3 cycles)' );
-	} );
-
-	it( 'renders the placeholder when there is no policy', () => {
+	it( 'renders the placeholder when there is no discount', () => {
 		expect( formatDiscount( plan( null ), USD ) ).toBe( EMPTY_VALUE );
 		expect( formatDiscount( {}, USD ) ).toBe( EMPTY_VALUE );
 	} );
 
-	it( 'renders the marked entry when it is not the first', () => {
+	it( 'renders the placeholder for an unknown type', () => {
 		expect(
-			formatDiscount(
-				{
-					pricing_policy: {
-						policies: [
-							{ type: 'fixed_amount', value: 3 },
-							{
-								field: 'discount',
-								type: 'percentage',
-								value: 14,
-							},
-						],
-					},
-				},
-				USD
-			)
-		).toBe( '14%' );
-	} );
-
-	it( 'renders the placeholder when no entry is marked', () => {
-		expect(
-			formatDiscount(
-				{
-					pricing_policy: {
-						policies: [ { type: 'percentage', value: 14 } ],
-					},
-				},
-				USD
-			)
+			formatDiscount( plan( { type: 'tiered', value: 5 } ), USD )
 		).toBe( EMPTY_VALUE );
 	} );
 } );

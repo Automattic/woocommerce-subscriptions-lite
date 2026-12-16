@@ -55,11 +55,9 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 			[
 				'name'           => 'Coffee Club',
 				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'percentage',
-							'value' => 10.0,
-						],
+					'discount'      => [
+						'type'  => 'percentage',
+						'value' => 10.0,
 					],
 					'one_time_fees' => [],
 				],

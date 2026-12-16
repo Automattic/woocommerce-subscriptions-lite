@@ -41,7 +41,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * @dataProvider provide_invalid_policies
+	 * @dataProvider provide_invalid_pricing
 	 *
 	 * @param array<string, mixed>                                       $pricing_policy Invalid pricing payload.
 	 * @param list<array{0: string, 1: string, 2: array<string, mixed>}> $expected       Every error as code, field and params.
@@ -54,147 +54,143 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * One row per wrong form (R2, R6), each under its own field path and code.
+	 *
 	 * @return array<string, array{0: array<string, mixed>, 1: list<array{0: string, 1: string, 2: array<string, mixed>}>}>
 	 */
-	public function provide_invalid_policies(): array {
+	public function provide_invalid_pricing(): array {
+		$unknown = 'additional_properties_forbidden';
+		$number  = [ 'type' => 'number' ];
+
 		return [
-			'unknown type'        => [
-				[ 'policies' => [ [ 'type' => 'mystery' ] ] ],
-				[ [ 'not_in_enum', 'pricing_policy.policies.0.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price', 'bogo' ] ] ] ],
+			'old policies list'        => [
+				[ 'policies' => [ self::discount( 'percentage', 10 ) ] ],
+				[ [ $unknown, 'pricing_policy.policies', [] ] ],
 			],
-			'percentage over 100' => [
-				[
-					'policies' => [
-						[
-							'type'  => 'percentage',
-							'value' => 150,
-						],
-					],
-				],
-				[ [ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ] ],
+			'top-level starting cycle' => [
+				[ 'starting_cycle' => 2 ],
+				[ [ $unknown, 'pricing_policy.starting_cycle', [] ] ],
 			],
-			'bogo with a value'   => [
-				[
-					'policies' => [
-						[
-							'type'  => 'bogo',
-							'value' => 5,
-						],
-					],
-				],
-				[ [ 'invalid_value', 'pricing_policy.policies.0.value', [] ] ],
+			'bogo type'                => [
+				[ 'discount' => self::discount( 'bogo', 0 ) ],
+				[ [ 'not_in_enum', 'pricing_policy.discount.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ] ] ],
 			],
-			'zero duration'       => [
-				[
-					'policies' => [
-						[
-							'type'            => 'bogo',
-							'duration_cycles' => 0,
-						],
-					],
-				],
-				[ [ 'out_of_bounds', 'pricing_policy.policies.0.duration_cycles', [ 'min' => 1 ] ] ],
+			'discount field marker'    => [
+				[ 'discount' => self::discount( 'percentage', 10 ) + [ 'field' => 'discount' ] ],
+				[ [ $unknown, 'pricing_policy.discount.field', [] ] ],
 			],
-			'negative fee'        => [
+			'discount duration cycles' => [
+				[ 'discount' => self::discount( 'percentage', 10 ) + [ 'duration_cycles' => 3 ] ],
+				[ [ $unknown, 'pricing_policy.discount.duration_cycles', [] ] ],
+			],
+			'discount starting cycle'  => [
+				[ 'discount' => self::discount( 'percentage', 10 ) + [ 'starting_cycle' => 2 ] ],
+				[ [ $unknown, 'pricing_policy.discount.starting_cycle', [] ] ],
+			],
+			'string discount value'    => [
+				[ 'discount' => self::discount( 'percentage', '10' ) ],
+				[ [ 'invalid_type', 'pricing_policy.discount.value', $number ] ],
+			],
+			'unknown discount type'    => [
+				[ 'discount' => self::discount( 'mystery', 1 ) ],
+				[ [ 'not_in_enum', 'pricing_policy.discount.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ] ] ],
+			],
+			'percentage over 100'      => [
+				[ 'discount' => self::discount( 'percentage', 150 ) ],
+				[ [ 'out_of_bounds', 'pricing_policy.discount.value', [ 'max' => 100 ] ] ],
+			],
+			'negative fee'             => [
+				[ 'one_time_fees' => [ self::fee( [ 'amount' => -5 ] ) ] ],
+				[ [ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ] ],
+			],
+			'string fee amount'        => [
+				[ 'one_time_fees' => [ self::fee( [ 'amount' => '5' ] ) ] ],
+				[ [ 'invalid_type', 'pricing_policy.one_time_fees.0.amount', $number ] ],
+			],
+			'string fee taxable'       => [
+				[ 'one_time_fees' => [ self::fee( [ 'taxable' => 'false' ] ) ] ],
+				[ [ 'invalid_type', 'pricing_policy.one_time_fees.0.taxable', [ 'type' => 'boolean' ] ] ],
+			],
+			'fee without tax class'    => [
 				[
 					'one_time_fees' => [
 						[
-							'kind'   => 'setup',
-							'amount' => -5,
+							'kind'    => 'setup',
+							'amount'  => 5,
+							'taxable' => false,
 						],
 					],
 				],
-				[ [ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ] ],
+				[ [ 'required', 'pricing_policy.one_time_fees.0.tax_class', [] ] ],
 			],
 		];
 	}
 
-	public function test_a_valid_create_is_stored_as_sent(): void {
-		$policies = [
-			[
-				'type'           => 'percentage',
-				'value'          => 10,
-				'starting_cycle' => '2',
-			],
-			[ 'type' => 'bogo' ],
+	public function test_an_editor_shaped_create_is_stored_and_read_back_unchanged(): void {
+		$pricing_policy = [
+			'discount'      => self::discount( 'percentage', 12.5 ),
+			'one_time_fees' => [ self::fee() ],
 		];
-		$response = $this->create_plan(
-			[
-				'policies'           => $policies,
-				'currency_overrides' => [ 'EUR' => 5 ],
-			]
-		);
+		$billing_policy = [
+			'period'         => 'month',
+			'interval'       => 1,
+			'min_cycles'     => null,
+			'max_cycles'     => 12,
+			'trial_duration' => null,
+		];
+		$response       = $this->create_plan( $pricing_policy, Package::EXTENSION_SLUG, self::BASE, $billing_policy );
 
-		$this->assertSame( 201, $response->get_status() );
-		$created = $response->get_data();
-		$this->assertIsArray( $created );
-		$this->assertSame( $policies, $created['pricing_policy']['policies'] );
-
-		$stored = $this->fetch_pricing_policy( $this->plan_id( $response ) );
-		$this->assertSame( $policies, $stored['policies'], 'Whole numbers stay integers and BOGO stays value-less.' );
-		$this->assertSame( [ 'EUR' => 5 ], $stored['currency_overrides'], 'Keys Lite does not own pass through untouched.' );
-		$this->assertArrayNotHasKey( 'one_time_fees', $stored );
+		$id = $this->plan_id( $response );
+		$this->assertSame( $pricing_policy, $this->fetch_pricing_policy( $id ) );
+		$plan = Plans::get( $id );
+		$this->assertNotNull( $plan );
+		$this->assertSame( $billing_policy, $plan->get_billing_policy() );
 	}
 
-	public function test_a_patch_validates_and_replaces_the_whole_pricing_payload(): void {
+	public function test_an_editor_shaped_patch_changes_only_what_it_sends(): void {
 		$id = $this->plan_id(
 			$this->create_plan(
 				[
-					'policies' => [
-						[
-							'type'  => 'percentage',
-							'value' => 10,
-						],
-					],
+					'discount'      => self::discount( 'percentage', 10 ),
+					'one_time_fees' => [ self::fee() ],
 				]
 			)
 		);
 
-		$invalid = $this->patch_plan( $id, [ 'one_time_fees' => [ [ 'amount' => 'five' ] ] ] );
+		$changed = [
+			'discount'      => self::discount( 'fixed_amount', 2 ),
+			'one_time_fees' => [ self::fee() ],
+		];
+		$this->assertSame( 200, $this->patch_plan( $id, $changed )->get_status() );
+		$this->assertSame( $changed, $this->fetch_pricing_policy( $id ) );
+
+		$cleared = [
+			'discount'      => null,
+			'one_time_fees' => [ self::fee() ],
+		];
+		$this->assertSame( 200, $this->patch_plan( $id, $cleared )->get_status() );
+		$this->assertSame( $cleared, $this->fetch_pricing_policy( $id ) );
+	}
+
+	public function test_an_invalid_patch_is_refused_and_leaves_the_stored_plan_unchanged(): void {
+		$id     = $this->plan_id( $this->create_plan( [ 'discount' => self::discount( 'percentage', 10 ) ] ) );
+		$before = $this->fetch_pricing_policy( $id );
+
+		$invalid = $this->patch_plan( $id, [ 'one_time_fees' => [ self::fee( [ 'amount' => 'five' ] ) ] ] );
 		$this->assert_invalid_param( $invalid, [ [ 'invalid_type', 'pricing_policy.one_time_fees.0.amount', [ 'type' => 'number' ] ] ] );
 		$this->assertSame( 'Must be a number.', $this->error_data( $invalid )['errors']['pricing_policy.one_time_fees.0.amount'][0]['message'] );
 
-		$fees  = [
-			[
-				'kind'    => 'setup',
-				'amount'  => 5,
-				'taxable' => 'true',
-			],
-		];
-		$valid = $this->patch_plan( $id, [ 'one_time_fees' => $fees ] );
-		$this->assertSame( 200, $valid->get_status() );
-
-		$this->assertSame( [ 'one_time_fees' => $fees ], $this->fetch_pricing_policy( $id ) );
-	}
-
-	public function test_an_invalid_patch_leaves_the_stored_plan_unchanged(): void {
-		$id     = $this->plan_id( $this->create_plan( [ 'policies' => [ [ 'type' => 'bogo' ] ] ] ) );
-		$before = $this->fetch_pricing_policy( $id );
-
-		$response = $this->patch_plan(
-			$id,
-			[
-				'policies' => [
-					[
-						'type'  => 'percentage',
-						'value' => 101,
-					],
-				],
-			]
-		);
-
-		$this->assert_invalid_param( $response, [ [ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ] ] );
+		$response = $this->patch_plan( $id, [ 'discount' => self::discount( 'percentage', 101 ) ] );
+		$this->assert_invalid_param( $response, [ [ 'out_of_bounds', 'pricing_policy.discount.value', [ 'max' => 100 ] ] ] );
 		$this->assertSame( $before, $this->fetch_pricing_policy( $id ) );
 	}
 
 	public function test_a_differently_cased_route_is_still_validated(): void {
 		$response = $this->create_plan(
 			[
-				'policies' => [
-					[
-						'type'  => 'percentage',
-						'value' => 150,
-					],
+				'discount' => [
+					'type'  => 'percentage',
+					'value' => 150,
 				],
 			],
 			Package::EXTENSION_SLUG,
@@ -210,10 +206,11 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$payload  = [
 			'policies' => [
 				[
-					'type'  => 'tiered',
-					'value' => 5,
+					'type'           => 'bogo',
+					'starting_cycle' => '2',
 				],
 			],
+			'discount' => self::discount( 'tiered', '5' ),
 		];
 		$response = $this->create_plan( $payload, 'other-extension' );
 
@@ -224,7 +221,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	public function test_an_unauthenticated_invalid_create_gets_the_route_auth_error(): void {
 		wp_set_current_user( 0 );
 
-		$response = $this->create_plan( [ 'policies' => [ [ 'type' => 'mystery' ] ] ] );
+		$response = $this->create_plan( [ 'discount' => self::discount( 'mystery', 1 ) ] );
 
 		$this->assertContains( $response->get_status(), [ 401, 403 ] );
 		$this->assertNotSame( 'rest_invalid_param', $this->error_code( $response ) );
@@ -236,10 +233,10 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		};
 		add_action( 'woocommerce_subscriptions_engine_validate_plan', $earlier, 5 );
 
-		$response = $this->create_plan( [ 'policies' => [ [ 'type' => 'mystery' ] ] ] );
+		$response = $this->create_plan( [ 'discount' => self::discount( 'mystery', 1 ) ] );
 
 		remove_action( 'woocommerce_subscriptions_engine_validate_plan', $earlier, 5 );
-		$this->assert_invalid_param( $response, [ [ 'not_in_enum', 'pricing_policy.policies.0.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price', 'bogo' ] ] ] ] );
+		$this->assert_invalid_param( $response, [ [ 'not_in_enum', 'pricing_policy.discount.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ] ] ] );
 		$data = $response->get_data();
 		$this->assertIsArray( $data );
 		$this->assertSame( [ 'earlier_error' ], array_column( $data['additional_errors'], 'code' ) );
@@ -250,21 +247,15 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	public function test_a_foreign_extension_plan_adds_no_errors(): void {
 		$errors = new WP_Error();
 
-		( new PlanWriteValidation() )->validate_plan( $errors, $this->lite_view( [ 'policies' => [ [ 'type' => 'mystery' ] ] ] ), 'other-extension' );
+		( new PlanWriteValidation() )->validate_plan( $errors, $this->lite_view( [ 'discount' => self::discount( 'mystery', 1 ) ] ), 'other-extension' );
 
 		$this->assertFalse( $errors->has_errors() );
 	}
 
 	public function test_a_valid_lite_plan_adds_no_errors_and_is_not_changed(): void {
 		$pricing_policy = [
-			'policies'   => [
-				[
-					'type'  => 'percentage',
-					'value' => 10,
-				],
-				[ 'type' => 'bogo' ],
-			],
-			'custom_key' => 'kept',
+			'discount'      => self::discount( 'percentage', 10 ),
+			'one_time_fees' => [ self::fee() ],
 		];
 		$plan           = $this->lite_view( $pricing_policy );
 		$errors         = new WP_Error();
@@ -279,13 +270,8 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$errors = new WP_Error( 'earlier_error', 'Earlier.' );
 		$plan   = $this->lite_view(
 			[
-				'policies'      => [ [ 'type' => 'mystery' ] ],
-				'one_time_fees' => [
-					[
-						'kind'   => 'setup',
-						'amount' => -5,
-					],
-				],
+				'discount'      => self::discount( 'mystery', 1 ),
+				'one_time_fees' => [ self::fee( [ 'amount' => -5 ] ) ],
 			]
 		);
 
@@ -295,8 +281,8 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'Earlier.' ], $errors->get_error_messages( 'earlier_error' ) );
 		$this->assertSame(
 			[
-				'field'  => 'pricing_policy.policies.0.type',
-				'params' => [ 'allowed' => [ 'percentage', 'fixed_amount', 'price', 'bogo' ] ],
+				'field'  => 'pricing_policy.discount.type',
+				'params' => [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ],
 			],
 			$errors->get_error_data( 'not_in_enum' )
 		);
@@ -310,9 +296,9 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_status_only_update_validates_the_stored_payloads(): void {
-		// Store invalid policies with Lite's validation unhooked, as a pre-existing row would be.
+		// Store the old shape with Lite's validation unhooked, as a pre-existing row would be.
 		remove_all_actions( 'woocommerce_subscriptions_engine_validate_plan' );
-		$id = $this->plan_id( $this->create_plan( [ 'policies' => [ [ 'type' => 'mystery' ] ] ] ) );
+		$id = $this->plan_id( $this->create_plan( [ 'policies' => [ self::discount( 'percentage', 10 ) ] ] ) );
 		PlanWriteValidation::register();
 
 		try {
@@ -325,8 +311,8 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 			);
 			$this->fail( 'A status-only update of a plan with invalid stored pricing must be refused.' );
 		} catch ( ValidationException $e ) {
-			$this->assertSame( [ 'not_in_enum' ], $e->get_errors()->get_error_codes() );
-			$this->assertSame( 'pricing_policy.policies.0.type', $e->get_errors()->get_error_data( 'not_in_enum' )['field'] );
+			$this->assertSame( [ 'additional_properties_forbidden' ], $e->get_errors()->get_error_codes() );
+			$this->assertSame( 'pricing_policy.policies', $e->get_errors()->get_error_data( 'additional_properties_forbidden' )['field'] );
 		}
 
 		$plan = Plans::get( $id );
@@ -405,6 +391,22 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
 			],
+			'string min cycles'   => [
+				[
+					'period'     => 'month',
+					'interval'   => 1,
+					'min_cycles' => '2',
+				],
+				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
+			],
+			'string max cycles'   => [
+				[
+					'period'     => 'month',
+					'interval'   => 1,
+					'max_cycles' => '6',
+				],
+				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
+			],
 			'interval and max'    => [
 				[
 					'period'     => 'month',
@@ -453,7 +455,10 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 			'value' => 150,
 		];
 		$response = $this->create_plan(
-			[ 'policies' => [ $over_100, $over_100 ] ],
+			[
+				'discount'      => $over_100,
+				'one_time_fees' => [ self::fee( [ 'amount' => -1 ] ) ],
+			],
 			Package::EXTENSION_SLUG,
 			self::BASE,
 			[
@@ -468,18 +473,18 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 			$response,
 			[
 				[ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ],
-				[ 'out_of_bounds', 'pricing_policy.policies.0.value', [ 'max' => 100 ] ],
-				[ 'out_of_bounds', 'pricing_policy.policies.1.value', [ 'max' => 100 ] ],
+				[ 'out_of_bounds', 'pricing_policy.discount.value', [ 'max' => 100 ] ],
+				[ 'out_of_bounds', 'pricing_policy.one_time_fees.0.amount', [ 'min' => 0 ] ],
 			]
 		);
 		$data = $this->error_data( $response );
 		$this->assertSame(
-			'pricing_policy.policies.0.value: Must not exceed 100 for a percentage policy. pricing_policy.policies.1.value: Must not exceed 100 for a percentage policy.',
+			'pricing_policy.discount.value: Must not exceed 100 for a percentage discount. pricing_policy.one_time_fees.0.amount: Must not be negative.',
 			$data['params']['pricing_policy']
 		);
 		$this->assertSame(
 			[
-				'field'  => 'pricing_policy.policies.0.value',
+				'field'  => 'pricing_policy.discount.value',
 				'params' => [ 'max' => 100 ],
 			],
 			$data['details']['pricing_policy']['data'],
@@ -498,7 +503,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 					'period'   => 'month',
 					'interval' => 1,
 				],
-				'pricing_policy' => [ 'policies' => [ [ 'type' => 'mystery' ] ] ],
+				'pricing_policy' => [ 'discount' => self::discount( 'mystery', 1 ) ],
 			]
 		);
 
@@ -508,7 +513,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 			$response,
 			[
 				[ 'required', 'name', [] ],
-				[ 'not_in_enum', 'pricing_policy.policies.0.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price', 'bogo' ] ] ],
+				[ 'not_in_enum', 'pricing_policy.discount.type', [ 'allowed' => [ 'percentage', 'fixed_amount', 'price' ] ] ],
 			]
 		);
 		$this->assertSame( [], $this->list_plans() );
@@ -628,6 +633,38 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertGreaterThan( 0, $plan->get_id() );
+	}
+
+	/**
+	 * A discount.
+	 *
+	 * @param string $type  Discount type.
+	 * @param mixed  $value Discount value.
+	 * @return array<string, mixed>
+	 */
+	private static function discount( string $type, $value ): array {
+		return [
+			'type'  => $type,
+			'value' => $value,
+		];
+	}
+
+	/**
+	 * A fee with every key, as the editor writes it.
+	 *
+	 * @param array<string, mixed> $overrides Keys to replace.
+	 * @return array<string, mixed>
+	 */
+	private static function fee( array $overrides = [] ): array {
+		return array_merge(
+			[
+				'kind'      => 'setup',
+				'amount'    => 4.99,
+				'taxable'   => true,
+				'tax_class' => '',
+			],
+			$overrides
+		);
 	}
 
 	/**
@@ -801,7 +838,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_failed_stored_plan_read_refuses_the_write(): void {
-		$id = $this->plan_id( $this->create_plan( [ 'policies' => [] ] ) );
+		$id = $this->plan_id( $this->create_plan( [ 'one_time_fees' => [] ] ) );
 		$this->set_plan_status( $id, 'archived' );
 		// Break the stored-plan read the validation makes, not the engine's own reads before it.
 		add_action(
@@ -815,17 +852,15 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$response = $this->patch_plan(
 			$id,
 			[
-				'policies' => [
-					[
-						'type'  => 'percentage',
-						'value' => 5,
-					],
+				'discount' => [
+					'type'  => 'percentage',
+					'value' => 5,
 				],
 			]
 		);
 
 		$this->assertSame( 500, $response->get_status() );
 		$this->assertSame( 'woocommerce_subscriptions_engine_plan_validation_failed', $response->get_data()['code'] );
-		$this->assertSame( [], $this->fetch_pricing_policy( $id )['policies'], 'The plan is not written.' );
+		$this->assertSame( [ 'one_time_fees' => [] ], $this->fetch_pricing_policy( $id ), 'The plan is not written.' );
 	}
 }

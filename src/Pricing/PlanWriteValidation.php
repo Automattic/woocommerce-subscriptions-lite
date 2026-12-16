@@ -6,8 +6,9 @@
  * Hooks the engine's plan validation action, which fires before every plan
  * create and update (PHP facade or REST) with an error collector and a view of
  * the would-be plan. Only Lite-owned plans are checked: the billing payload must be
- * billable ({@see BillingTerms::validate()}), and the pricing terms (`policies`,
- * `one_time_fees`; other keys are ignored) are validated. Billing is checked on
+ * billable ({@see BillingTerms::validate()}), and the pricing terms (`discount`,
+ * `one_time_fees`) must have the canonical shape ({@see PricingTerms::validate()}): other
+ * keys are refused. Billing is checked on
  * every create, on every write that leaves the plan active, and on any write that
  * changes the stored billing payload, whatever the status (an archived plan still
  * prices the carts that carry it). Only a write to a plan that is not

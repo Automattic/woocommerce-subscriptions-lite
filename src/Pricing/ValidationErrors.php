@@ -22,11 +22,17 @@ defined( 'ABSPATH' ) || exit;
 final class ValidationErrors {
 
 	/**
+	 * Code of a key the payload's shape does not define (WordPress REST's root word). Lite's
+	 * own: the engine's {@see ValidationErrorCode} has no such code.
+	 */
+	public const ADDITIONAL_PROPERTIES_FORBIDDEN = 'additional_properties_forbidden';
+
+	/**
 	 * Add one error with its `field` and `params` data.
 	 *
 	 * @param WP_Error             $errors  Error collector.
-	 * @param string               $code    One of {@see ValidationErrorCode}.
-	 * @param string               $field   Field path, in dot notation (`pricing_policy.policies.0.value`).
+	 * @param string               $code    One of {@see ValidationErrorCode}, or {@see self::ADDITIONAL_PROPERTIES_FORBIDDEN}.
+	 * @param string               $field   Field path, in dot notation (`pricing_policy.discount.value`).
 	 * @param string               $message Translated, field-free message.
 	 * @param array<string, mixed> $params  Values the code's message needs.
 	 */
@@ -49,6 +55,16 @@ final class ValidationErrors {
 	 */
 	public static function add_required( WP_Error $errors, string $field ): void {
 		self::add( $errors, ValidationErrorCode::REQUIRED, $field, __( 'This field is required.', 'woocommerce-subscriptions-lite' ) );
+	}
+
+	/**
+	 * Add an `additional_properties_forbidden` error under the undefined key's own path.
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param string   $field  Field path of the key, such as `pricing_policy.discount.field`.
+	 */
+	public static function add_unknown_key( WP_Error $errors, string $field ): void {
+		self::add( $errors, self::ADDITIONAL_PROPERTIES_FORBIDDEN, $field, __( 'Not a supported field.', 'woocommerce-subscriptions-lite' ) );
 	}
 
 	/**

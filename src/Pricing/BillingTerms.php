@@ -6,6 +6,7 @@
  * `billing_policy`:
  *   { period: day|week|month|year, interval: int, min_cycles: ?int, max_cycles: ?int,
  *     trial_duration: { length: int, unit: day|week|month|year } | null }
+ * Counts are real integers, never numeric strings; a null or absent cycle bound means no limit.
  *
  * {@see self::validate()} is the one rule for that payload and reports every problem at once;
  * {@see self::is_billable()} is true exactly when it reports no errors. Payloads are read
@@ -38,7 +39,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Pricing;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Support\ValidationErrorCode;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Utilities\Integers;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -178,7 +178,7 @@ final class BillingTerms {
 		return new self(
 			$policy['period'],
 			$policy['interval'],
-			Integers::parse( $policy['max_cycles'] ?? null ),
+			$policy['max_cycles'] ?? null,
 			is_array( $trial ) ? [
 				'length' => $trial['length'],
 				'unit'   => $trial['unit'],
@@ -286,10 +286,9 @@ final class BillingTerms {
 	 */
 	private static function validate_cycle_bounds( WP_Error $errors, array $policy ): void {
 		$min_field = self::FIELD . '.min_cycles';
-		$raw_min   = $policy['min_cycles'] ?? null;
-		$min       = Integers::parse( $raw_min );
+		$min       = $policy['min_cycles'] ?? null;
 		$min_ok    = true;
-		if ( null !== $raw_min && null === $min ) {
+		if ( null !== $min && ! is_int( $min ) ) {
 			ValidationErrors::add_not_integer( $errors, $min_field );
 			$min_ok = false;
 		} elseif ( null !== $min && $min < 0 ) {
@@ -297,17 +296,21 @@ final class BillingTerms {
 			$min_ok = false;
 		}
 
-		$raw_max = $policy['max_cycles'] ?? null;
-		$max     = Integers::parse( $raw_max );
-		$max_ok  = null === $raw_max || ( null !== $max && $max >= 1 );
-		if ( ! $max_ok ) {
+		$max_field = self::FIELD . '.max_cycles';
+		$max       = $policy['max_cycles'] ?? null;
+		$max_ok    = true;
+		if ( null !== $max && ! is_int( $max ) ) {
+			ValidationErrors::add_not_integer( $errors, $max_field );
+			$max_ok = false;
+		} elseif ( null !== $max && $max < 1 ) {
 			ValidationErrors::add(
 				$errors,
 				ValidationErrorCode::OUT_OF_BOUNDS,
-				self::FIELD . '.max_cycles',
+				$max_field,
 				__( 'Must be a positive integer, or empty for no limit.', 'woocommerce-subscriptions-lite' ),
 				[ 'min' => 1 ]
 			);
+			$max_ok = false;
 		}
 
 		if ( $min_ok && $max_ok && null !== $min && null !== $max && $min > $max ) {

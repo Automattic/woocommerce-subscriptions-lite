@@ -26,18 +26,11 @@
  * also calls it while rendering an unnamed new plan, on unvalidated data, to
  * suggest the name.
  *
- * Pricing: the discount field creates `pricing_policy` and edits the first
- * `policies` entry that carries its marker (`field: 'discount'`, see
- * isDiscountEntry() in ./discount-marker.js); position plays no part, and
- * an unmarked entry is never the discount. It writes the marker on its entry, keeps an edited entry in
- * its stored position, inserts a new one first, and passes on every other
- * stored entry unchanged. Clearing the discount removes only the marked
- * entry and keeps every other entry in place. Another pricing field
- * registers AFTER discount, finds its own entry by its own key and replaces
- * it; it never writes the discount marker. Registering a pricing field
- * before discount is unsupported: discount appends every stored entry after
- * the entries already in the payload, so such a field's stored entry is
- * duplicated on every save and the price compounds.
+ * Pricing: the discount field writes the whole `pricing_policy`: its one
+ * `discount` ({ type, value }, or null when the value is empty) and the
+ * stored `one_time_fees`. No other key is sent back: plan writes refuse
+ * keys the shape does not define, so a pricing field from other code cannot
+ * keep its own data in `pricing_policy` (extension points come later).
  */
 
 import { __ } from '@wordpress/i18n';
@@ -46,11 +39,6 @@ import { FrequencyEdit } from '../components/fields/frequency-field';
 import { ExpirationEdit } from '../components/fields/expiration-field';
 import { DiscountEdit } from '../components/fields/discount-field';
 import { formatFrequency, formatDiscount, formatExpiration } from '../format';
-import {
-	DISCOUNT_MARKER_KEY,
-	DISCOUNT_MARKER_VALUE,
-	isDiscountEntry,
-} from './discount-marker';
 
 /**
  * The built-in field descriptors, in render order.
@@ -121,97 +109,30 @@ export function builtInFields() {
 			default: {
 				pricingType: 'percentage',
 				pricingValue: '',
-				pricingScope: 'all',
-				durationCycles: '',
 			},
 			Edit: DiscountEdit,
 			fromPlan: ( plan ) => {
-				const discountEntry = Array.isArray(
-					plan.pricing_policy?.policies
-				)
-					? plan.pricing_policy.policies.find( isDiscountEntry )
-					: null;
-				const durationCycles = discountEntry?.duration_cycles || '';
-				let pricingScope = 'all';
-				if ( Number( durationCycles ) === 1 ) {
-					pricingScope = 'first';
-				} else if ( Number( durationCycles ) > 1 ) {
-					pricingScope = 'n_cycles';
-				}
-				// BOGO entries are value-less; a stored value is ignored, so the
-				// value field stays empty rather than surfacing a stray "0".
-				const isBogo = discountEntry?.type === 'bogo';
+				const discount = plan.pricing_policy?.discount;
 				return {
-					pricingType: discountEntry?.type || 'percentage',
-					pricingValue: isBogo ? '' : discountEntry?.value ?? '',
-					pricingScope,
-					durationCycles,
+					pricingType: discount?.type || 'percentage',
+					pricingValue: discount?.value ?? '',
 				};
 			},
+			// A PATCH replaces the whole pricing_policy, so it carries the
+			// stored fees, which this form does not edit.
 			toPayload: ( formData, payload, plan ) => {
-				// A PATCH replaces the whole pricing_policy, so an edit starts
-				// from the stored payload: top-level keys, the keys of the
-				// discount entry this field does not edit (e.g. starting_cycle),
-				// and every other entry, which this field does not show.
-				const existing = plan?.pricing_policy || {};
-				const storedEntries = Array.isArray( existing.policies )
-					? existing.policies
-					: [];
-				const discountIndex =
-					storedEntries.findIndex( isDiscountEntry );
-				const pricing = payload.pricing_policy || {
-					...existing,
-					policies: [],
-					one_time_fees: Array.isArray( existing.one_time_fees )
-						? existing.one_time_fees
-						: [],
-				};
-
-				// BOGO is a value-less policy, so it is written even though the
-				// value field is empty; every other type needs a value to apply.
-				const isBogo = formData.pricingType === 'bogo';
-				let entries = storedEntries;
-				if ( isBogo || formData.pricingValue !== '' ) {
-					const entry = {
-						...( storedEntries[ discountIndex ] || {} ),
-						[ DISCOUNT_MARKER_KEY ]: DISCOUNT_MARKER_VALUE,
-						type: formData.pricingType,
-					};
-					if ( isBogo ) {
-						delete entry.value;
-					} else {
-						entry.value = Number( formData.pricingValue );
-					}
-					if ( formData.pricingScope === 'first' ) {
-						entry.duration_cycles = 1;
-					} else if ( formData.pricingScope === 'n_cycles' ) {
-						entry.duration_cycles = Number(
-							formData.durationCycles
-						);
-					} else {
-						delete entry.duration_cycles;
-					}
-					// An edited discount keeps its stored position, as entries
-					// apply in order; a new one goes first.
-					entries =
-						discountIndex === -1
-							? [ entry, ...storedEntries ]
-							: storedEntries.map( ( stored, index ) =>
-									index === discountIndex ? entry : stored
-							  );
-				} else if ( discountIndex !== -1 ) {
-					// Clearing the discount removes only its entry; the
-					// entries this field does not show stay in place.
-					entries = storedEntries.filter(
-						( stored, index ) => index !== discountIndex
-					);
-				}
-
+				const fees = plan?.pricing_policy?.one_time_fees;
 				return {
 					...payload,
 					pricing_policy: {
-						...pricing,
-						policies: [ ...pricing.policies, ...entries ],
+						discount:
+							formData.pricingValue === ''
+								? null
+								: {
+										type: formData.pricingType,
+										value: Number( formData.pricingValue ),
+								  },
+						one_time_fees: Array.isArray( fees ) ? fees : [],
 					},
 				};
 			},
@@ -233,15 +154,6 @@ export function builtInFields() {
 				) {
 					errors.pricingValue = __(
 						'Percentage discount cannot exceed 100%.',
-						'woocommerce-subscriptions-lite'
-					);
-				}
-				if (
-					formData.pricingScope === 'n_cycles' &&
-					Number( formData.durationCycles ) < 2
-				) {
-					errors.durationCycles = __(
-						'Cycle count must be at least 2.',
 						'woocommerce-subscriptions-lite'
 					);
 				}

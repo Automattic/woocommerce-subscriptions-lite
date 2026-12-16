@@ -6,7 +6,6 @@
 
 import { __, _n, sprintf } from '@wordpress/i18n';
 import { config } from './config';
-import { isDiscountEntry } from './fields/discount-marker';
 
 /**
  * Placeholder rendered in list cells with no value (em dash).
@@ -81,8 +80,7 @@ export function formatCurrency( value, currency = config.currency ) {
 }
 
 /**
- * Format a plan's discount entry (the pricing entry that carries the discount
- * marker) as a discount label.
+ * Format a plan's discount (`pricing_policy.discount`) as a discount label.
  *
  * @param {Object} plan     Engine plan object.
  * @param {Object} currency Currency settings for monetary discount types.
@@ -90,45 +88,24 @@ export function formatCurrency( value, currency = config.currency ) {
  *                  placeholder when no discount applies.
  */
 export function formatDiscount( plan, currency = config.currency ) {
-	const policies = plan.pricing_policy?.policies;
-	const discountEntry = Array.isArray( policies )
-		? policies.find( isDiscountEntry )
-		: null;
-	if ( ! discountEntry ) {
+	const discount = plan.pricing_policy?.discount;
+	if ( ! discount || typeof discount !== 'object' ) {
 		return EMPTY_VALUE;
 	}
 
-	const value = Number( discountEntry.value || 0 );
-	let label = EMPTY_VALUE;
-	if ( discountEntry.type === 'percentage' ) {
-		label = sprintf(
+	const value = Number( discount.value || 0 );
+	if ( discount.type === 'percentage' ) {
+		return sprintf(
 			/* translators: %s: discount percentage value, e.g. '14' for "14%". */
 			__( '%s%%', 'woocommerce-subscriptions-lite' ),
 			value
 		);
-	} else if (
-		discountEntry.type === 'fixed_amount' ||
-		discountEntry.type === 'price'
-	) {
-		label = formatCurrency( value, currency );
-	} else if ( discountEntry.type === 'bogo' ) {
-		label = __( 'Buy one, get one', 'woocommerce-subscriptions-lite' );
+	}
+	if ( discount.type === 'fixed_amount' || discount.type === 'price' ) {
+		return formatCurrency( value, currency );
 	}
 
-	if ( Number( discountEntry.duration_cycles ) === 1 ) {
-		return `${ label } (${ __(
-			'first cycle',
-			'woocommerce-subscriptions-lite'
-		) })`;
-	}
-	if ( Number( discountEntry.duration_cycles ) > 1 ) {
-		return `${ label } (${ discountEntry.duration_cycles } ${ __(
-			'cycles',
-			'woocommerce-subscriptions-lite'
-		) })`;
-	}
-
-	return label;
+	return EMPTY_VALUE;
 }
 
 /**
