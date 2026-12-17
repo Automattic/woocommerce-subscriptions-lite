@@ -3,6 +3,7 @@
  */
 
 import { addFilter, removeFilter } from '@wordpress/hooks';
+import { normalizeDefinitions } from '../definitions';
 import { buildFieldRegistry, PLAN_FIELDS_FILTER } from '../fields';
 import {
 	formDataToPayload,
@@ -71,7 +72,7 @@ describe( 'registry transforms', () => {
 		expect( payload.status ).toBeUndefined();
 	} );
 
-	it( 'keeps billing keys the form does not edit when editing', () => {
+	it( 'drops a stored trial and minimum when the billing is edited', () => {
 		const registry = buildFieldRegistry();
 		const plan = {
 			...samplePlan,
@@ -93,59 +94,46 @@ describe( 'registry transforms', () => {
 			period: 'month',
 			interval: 3,
 			max_cycles: null,
-			trial_duration: { length: 7, unit: 'day' },
-			min_cycles: 2,
 		} );
 	} );
 
-	it( 'does not send back a stored pricing key the shape does not define', () => {
-		const registry = buildFieldRegistry();
-		const plan = {
-			...samplePlan,
-			pricing_policy: {
-				...samplePlan.pricing_policy,
+	it.each( [
+		[
+			'pricing',
+			'pricing_policy',
+			{
 				one_time_fees: [ { kind: 'setup', amount: 5 } ],
 				custom_key: { kept: true },
 			},
-		};
-		const formData = planToFormData( registry, plan );
+		],
+		[ 'billing', 'billing_policy', { custom_key: { kept: true } } ],
+		[
+			'trial and minimum',
+			'billing_policy',
+			{ trial_duration: { length: 7, unit: 'day' }, min_cycles: 2 },
+		],
+	] )(
+		'does not send back stored %s keys the shape does not define',
+		( _label, key, extra ) => {
+			const registry = buildFieldRegistry();
+			const plan = {
+				...samplePlan,
+				[ key ]: { ...samplePlan[ key ], ...extra },
+			};
+			const formData = planToFormData( registry, plan );
 
+			expect(
+				formDataToPayload( registry, formData, plan )[ key ]
+			).toEqual( samplePlan[ key ] );
+		}
+	);
+
+	it( 'offers only the percentage and fixed amount discount types by default', () => {
 		expect(
-			formDataToPayload( registry, formData, plan ).pricing_policy
-		).toEqual( samplePlan.pricing_policy );
-	} );
-
-	it( 'does not send back a stored billing key the shape does not define', () => {
-		const registry = buildFieldRegistry();
-		const plan = {
-			...samplePlan,
-			billing_policy: {
-				...samplePlan.billing_policy,
-				custom_key: { kept: true },
-			},
-		};
-		const formData = planToFormData( registry, plan );
-
-		expect(
-			formDataToPayload( registry, formData, plan ).billing_policy
-		).toEqual( samplePlan.billing_policy );
-	} );
-
-	it( 'does not send back a stored trial key the shape does not define', () => {
-		const registry = buildFieldRegistry();
-		const plan = {
-			...samplePlan,
-			billing_policy: {
-				...samplePlan.billing_policy,
-				trial_duration: { length: 7, unit: 'day', custom_key: 1 },
-			},
-		};
-		const formData = planToFormData( registry, plan );
-
-		expect(
-			formDataToPayload( registry, formData, plan ).billing_policy
-				.trial_duration
-		).toEqual( { length: 7, unit: 'day' } );
+			normalizeDefinitions( {} ).pricingTypes.map(
+				( type ) => type.value
+			)
+		).toEqual( [ 'percentage', 'fixed_amount' ] );
 	} );
 
 	it( 'sends only the edited billing keys for a new plan', () => {
@@ -319,27 +307,20 @@ describe( 'registry transforms', () => {
 	} );
 
 	describe( 'injected fields', () => {
-		const NAMESPACE = 'test/min-cycles';
+		const NAMESPACE = 'test/description';
 
 		beforeEach( () => {
 			addFilter( PLAN_FIELDS_FILTER, NAMESPACE, ( fields ) => [
 				...fields,
 				{
-					id: 'minCycles',
-					group: 'billing',
-					default: { minCycles: '' },
+					id: 'description',
+					default: { description: '' },
 					fromPlan: ( plan ) => ( {
-						minCycles: plan.billing_policy?.min_cycles || '',
+						description: plan.description || '',
 					} ),
 					toPayload: ( formData, payload ) => ( {
 						...payload,
-						billing_policy: {
-							...( payload.billing_policy || {} ),
-							min_cycles:
-								formData.minCycles === ''
-									? null
-									: Number( formData.minCycles ),
-						},
+						description: formData.description,
 					} ),
 				},
 			] );
@@ -351,18 +332,11 @@ describe( 'registry transforms', () => {
 
 		it( 'round-trips an injected field with no Lite core changes', () => {
 			const registry = buildFieldRegistry();
-			const plan = {
-				...samplePlan,
-				billing_policy: {
-					...samplePlan.billing_policy,
-					min_cycles: 2,
-				},
-			};
-			const formData = planToFormData( registry, plan );
-			expect( formData.minCycles ).toBe( 2 );
+			const formData = planToFormData( registry, samplePlan );
+			expect( formData.description ).toBe( 'A monthly plan' );
 
-			const payload = formDataToPayload( registry, formData, plan );
-			expect( payload.billing_policy.min_cycles ).toBe( 2 );
+			const payload = formDataToPayload( registry, formData, samplePlan );
+			expect( payload.description ).toBe( 'A monthly plan' );
 		} );
 	} );
 

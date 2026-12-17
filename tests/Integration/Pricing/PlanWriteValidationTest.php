@@ -97,11 +97,9 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 	public function test_an_editor_shaped_create_is_stored_and_read_back_unchanged(): void {
 		$pricing_policy = [ 'discount' => self::discount( 'percentage', 12.5 ) ];
 		$billing_policy = [
-			'period'         => 'month',
-			'interval'       => 1,
-			'min_cycles'     => null,
-			'max_cycles'     => 12,
-			'trial_duration' => null,
+			'period'     => 'month',
+			'interval'   => 1,
+			'max_cycles' => 12,
 		];
 		$response       = $this->create_plan( $pricing_policy, Package::EXTENSION_SLUG, self::BASE, $billing_policy );
 
@@ -287,50 +285,49 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$units = [ 'allowed' => [ 'day', 'week', 'month', 'year' ] ];
 
 		return [
-			'no billing policy'   => [ null, [ [ 'required', 'billing_policy', [] ] ] ],
-			'missing interval'    => [ [ 'period' => 'month' ], [ [ 'required', 'billing_policy.interval', [] ] ] ],
-			'unknown period'      => [
+			'no billing policy' => [ null, [ [ 'required', 'billing_policy', [] ] ] ],
+			'missing interval'  => [ [ 'period' => 'month' ], [ [ 'required', 'billing_policy.interval', [] ] ] ],
+			'unknown period'    => [
 				[
 					'period'   => 'fortnight',
 					'interval' => 1,
 				],
 				[ [ 'not_in_enum', 'billing_policy.period', $units ] ],
 			],
-			'zero interval'       => [
+			'zero interval'     => [
 				[
 					'period'   => 'month',
 					'interval' => 0,
 				],
 				[ [ 'out_of_bounds', 'billing_policy.interval', [ 'min' => 1 ] ] ],
 			],
-			'string interval'     => [
+			'string interval'   => [
 				[
 					'period'   => 'month',
 					'interval' => '1',
 				],
 				[ [ 'invalid_type', 'billing_policy.interval', [ 'type' => 'integer' ] ] ],
 			],
-			'unknown trial unit'  => [
+			'free trial'        => [
 				[
 					'period'         => 'month',
 					'interval'       => 1,
 					'trial_duration' => [
-						'length' => 1,
-						'unit'   => 'fortnight',
+						'length' => 7,
+						'unit'   => 'day',
 					],
 				],
-				[ [ 'not_in_enum', 'billing_policy.trial_duration.unit', $units ] ],
+				[ [ 'additional_properties_forbidden', 'billing_policy.trial_duration', [] ] ],
 			],
-			'min above max cycle' => [
+			'minimum cycles'    => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
-					'min_cycles' => 5,
-					'max_cycles' => 2,
+					'min_cycles' => 2,
 				],
-				[ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ] ],
+				[ [ 'additional_properties_forbidden', 'billing_policy.min_cycles', [] ] ],
 			],
-			'zero max cycles'     => [
+			'zero max cycles'   => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
@@ -338,15 +335,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
 			],
-			'string min cycles'   => [
-				[
-					'period'     => 'month',
-					'interval'   => 1,
-					'min_cycles' => '2',
-				],
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'string max cycles'   => [
+			'string max cycles' => [
 				[
 					'period'     => 'month',
 					'interval'   => 1,
@@ -354,7 +343,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'undefined key'       => [
+			'undefined key'     => [
 				[
 					'period'   => 'month',
 					'interval' => 1,
@@ -362,7 +351,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ] ],
 			],
-			'interval and max'    => [
+			'interval and max'  => [
 				[
 					'period'     => 'month',
 					'interval'   => 0,
@@ -388,20 +377,18 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				Package::EXTENSION_SLUG,
 				self::BASE,
 				[
-					'period'     => 'month',
-					'interval'   => 1,
-					'min_cycles' => 5,
-					'max_cycles' => 2,
+					'period'   => 'year',
+					'interval' => 1001,
 				]
 			);
 		} finally {
 			remove_filter( 'gettext', $translate, 10 );
 		}
 
-		$this->assert_invalid_param( $response, [ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ] ] );
+		$this->assert_invalid_param( $response, [ [ 'out_of_bounds', 'billing_policy.interval', [ 'max' => 1000 ] ] ] );
 		$data = $this->error_data( $response );
-		$this->assertSame( 'At most 2.', $data['errors']['billing_policy.min_cycles'][0]['message'] );
-		$this->assertSame( 'billing_policy.min_cycles: At most 2.', $data['params']['billing_policy'] );
+		$this->assertSame( 'At most 1000.', $data['errors']['billing_policy.interval'][0]['message'] );
+		$this->assertSame( 'billing_policy.interval: At most 1000.', $data['params']['billing_policy'] );
 	}
 
 	public function test_billing_and_pricing_errors_are_reported_together(): void {
@@ -410,17 +397,15 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 			Package::EXTENSION_SLUG,
 			self::BASE,
 			[
-				'period'     => 'month',
-				'interval'   => 1,
-				'min_cycles' => 5,
-				'max_cycles' => 2,
+				'period'   => 'year',
+				'interval' => 1001,
 			]
 		);
 
 		$this->assert_invalid_param(
 			$response,
 			[
-				[ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ],
+				[ 'out_of_bounds', 'billing_policy.interval', [ 'max' => 1000 ] ],
 				[ 'out_of_bounds', 'pricing_policy.discount.value', [ 'max' => 100 ] ],
 				[ 'additional_properties_forbidden', 'pricing_policy.discount.field', [] ],
 			]

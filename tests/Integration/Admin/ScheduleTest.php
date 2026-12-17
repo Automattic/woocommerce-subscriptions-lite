@@ -3,7 +3,7 @@
  * Integration tests for the Schedule meta box.
  *
  * Contracts are seeded through the real checkout path, so the box reads the
- * cadence, length and trial off the contract's saved terms as production does, and
+ * cadence and length off the contract's saved terms as production does, and
  * the schedule dates come from the real contract.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests

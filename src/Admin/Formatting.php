@@ -74,24 +74,4 @@ final class Formatting {
 	public static function billing_cadence( string $period, int $interval ): string {
 		return Formatter::explicit_cadence( $period, $interval );
 	}
-
-	/**
-	 * Format a native trial duration as plain text (`7 days`), or the placeholder
-	 * for a non-positive length. Escape with esc_html() when rendering.
-	 *
-	 * @param int    $length Trial length.
-	 * @param string $unit   Period unit: 'day' | 'week' | 'month' | 'year'.
-	 */
-	public static function trial_duration( int $length, string $unit ): string {
-		if ( $length < 1 ) {
-			return Formatter::PLACEHOLDER;
-		}
-
-		return sprintf(
-			/* translators: 1: trial length, 2: pluralized period (e.g. "day", "days"). */
-			__( '%1$d %2$s', 'woocommerce-subscriptions-lite' ),
-			$length,
-			Formatter::period_label( $unit, $length )
-		);
-	}
 }

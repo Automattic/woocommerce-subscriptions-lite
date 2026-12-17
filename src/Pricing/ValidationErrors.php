@@ -118,6 +118,22 @@ final class ValidationErrors {
 	}
 
 	/**
+	 * Add an `invalid_type` error for a value that is not a number (an int or a float).
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param string   $field  Field path.
+	 */
+	public static function add_not_number( WP_Error $errors, string $field ): void {
+		self::add(
+			$errors,
+			ValidationErrorCode::INVALID_TYPE,
+			$field,
+			__( 'Must be a number.', 'woocommerce-subscriptions-lite' ),
+			[ 'type' => 'number' ]
+		);
+	}
+
+	/**
 	 * Add an `invalid_type` error for a value that is not an integer.
 	 *
 	 * @param WP_Error $errors Error collector.

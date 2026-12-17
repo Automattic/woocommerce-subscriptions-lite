@@ -87,7 +87,7 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'active', 'archived' ], array_column( $config['definitions']['statuses'], 'value' ) );
 		$this->assertSame( 'day', $config['definitions']['billing_units'][0]['value'] );
 
-		// One discount per plan: no Buy one, get one type and no "Applies to" scopes.
+		// A plan has one discount, a percentage or a fixed amount, and it applies to every payment.
 		$this->assertSame( [ 'percentage', 'fixed_amount' ], array_column( $config['definitions']['pricing_types'], 'value' ) );
 		$this->assertArrayNotHasKey( 'pricing_scopes', $config['definitions'] );
 

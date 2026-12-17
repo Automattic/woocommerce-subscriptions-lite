@@ -33,9 +33,7 @@ export function planSignature( planOrPayload = {} ) {
 	return JSON.stringify( {
 		period: billing.period ?? null,
 		interval: num( billing.interval ),
-		min_cycles: num( billing.min_cycles ),
 		max_cycles: num( billing.max_cycles ),
-		trial_duration: billing.trial_duration ?? null,
 		discount,
 	} );
 }

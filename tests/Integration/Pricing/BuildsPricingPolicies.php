@@ -1,6 +1,6 @@
 <?php
 /**
- * Test helper: `pricing_policy` discount entries.
+ * Test helper: the discount of a `pricing_policy` payload, `{ discount: { type, value } }`.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -12,7 +12,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Pricing;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Builds the discount entry of a `pricing_policy` payload.
+ * Builds the `discount` object (`{ type, value }`) of a `pricing_policy` payload.
  */
 trait BuildsPricingPolicies {
 

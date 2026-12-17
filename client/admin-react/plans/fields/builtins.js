@@ -29,7 +29,7 @@
  * Pricing: the discount field writes the whole `pricing_policy`: its one
  * `discount` ({ type, value }, or null when the value is empty). Billing:
  * the frequency and expiration fields start from the stored `billing_policy`
- * keys the shape defines, and its trial's `length` and `unit`. No other key
+ * keys the shape defines (`period`, `interval`, `max_cycles`). No other key
  * is sent back: plan writes refuse keys the shape does not define, so a
  * field from other code cannot keep its own data in either payload.
  */
@@ -46,18 +46,7 @@ import { formatFrequency, formatDiscount, formatExpiration } from '../format';
  * (`BillingTerms::KEYS` in `src/Pricing/BillingTerms.php`): change both
  * together.
  */
-const BILLING_KEYS = [
-	'period',
-	'interval',
-	'min_cycles',
-	'max_cycles',
-	'trial_duration',
-];
-
-/**
- * The `trial_duration` keys the shape defines.
- */
-const TRIAL_KEYS = [ 'length', 'unit' ];
+const BILLING_KEYS = [ 'period', 'interval', 'max_cycles' ];
 
 /**
  * `object` with only the keys in `keys`.
@@ -74,22 +63,17 @@ function pickKeys( object, keys ) {
 
 /**
  * The billing payload an edit starts from: the one built so far, else the
- * stored one, with only the keys the shape defines, in the trial too.
+ * stored one, with only the keys the shape defines.
  *
  * @param {Object}      payload Payload built so far.
  * @param {Object|null} plan    Existing plan when editing, else null.
  * @return {Object} Billing payload to extend.
  */
 function baseBillingPolicy( payload, plan ) {
-	const billing = pickKeys(
+	return pickKeys(
 		payload.billing_policy || plan?.billing_policy || {},
 		BILLING_KEYS
 	);
-	const trial = billing.trial_duration;
-	if ( trial && typeof trial === 'object' && ! Array.isArray( trial ) ) {
-		billing.trial_duration = pickKeys( trial, TRIAL_KEYS );
-	}
-	return billing;
 }
 
 /**

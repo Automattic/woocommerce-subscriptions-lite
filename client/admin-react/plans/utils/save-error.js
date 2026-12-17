@@ -41,7 +41,7 @@ function getFieldMessages( errors ) {
 
 		return [
 			sprintf(
-				/* translators: 1: field path, such as billing_policy.min_cycles; 2: what is wrong with it. */
+				/* translators: 1: field path, such as billing_policy.max_cycles; 2: what is wrong with it. */
 				__( '%1$s: %2$s', 'woocommerce-subscriptions-lite' ),
 				field,
 				messages.join( ' ' )

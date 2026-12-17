@@ -6,8 +6,8 @@
  * its meaning. Shape (the key is optional, no other keys):
  *   { discount: { type: percentage|fixed_amount, value: int|float } | null }
  *
- * A plan has one discount and it applies to every payment. A `fixed_amount` or
- * `price` value is in the store's currency.
+ * A plan has one discount and it applies to every payment. A `fixed_amount` value
+ * is in the store's currency.
  *
  * Writes accept only that shape ({@see self::validate()}): values in their canonical
  * types (no numeric strings) and no key the shape does not define, every error reported
@@ -145,7 +145,7 @@ final class PricingTerms {
 	private static function validate_discount( WP_Error $errors, $discount ): void {
 		$path = self::FIELD . '.discount';
 		if ( ! ValidationErrors::is_json_object( $discount ) ) {
-			self::add_not_object( $errors, $path );
+			ValidationErrors::add_not_object_or_null( $errors, $path );
 			return;
 		}
 
@@ -163,7 +163,7 @@ final class PricingTerms {
 		if ( ! array_key_exists( 'value', $discount ) ) {
 			ValidationErrors::add_required( $errors, $value_field );
 		} elseif ( ! self::is_json_number( $discount['value'] ) ) {
-			self::add_not_number( $errors, $value_field );
+			ValidationErrors::add_not_number( $errors, $value_field );
 		} else {
 			$error = self::value_error( is_string( $type ) ? $type : '', (float) $discount['value'] );
 			if ( null !== $error ) {
@@ -216,37 +216,5 @@ final class PricingTerms {
 	 */
 	private static function is_json_number( $value ): bool {
 		return is_int( $value ) || is_float( $value );
-	}
-
-	/**
-	 * Add a value that is not an object.
-	 *
-	 * @param WP_Error $errors Error collector.
-	 * @param string   $field  The value's field path.
-	 */
-	private static function add_not_object( WP_Error $errors, string $field ): void {
-		ValidationErrors::add(
-			$errors,
-			ValidationErrorCode::INVALID_TYPE,
-			$field,
-			__( 'Must be an object.', 'woocommerce-subscriptions-lite' ),
-			[ 'type' => 'object' ]
-		);
-	}
-
-	/**
-	 * Add a value that is not a number.
-	 *
-	 * @param WP_Error $errors Error collector.
-	 * @param string   $field  The value's field path.
-	 */
-	private static function add_not_number( WP_Error $errors, string $field ): void {
-		ValidationErrors::add(
-			$errors,
-			ValidationErrorCode::INVALID_TYPE,
-			$field,
-			__( 'Must be a number.', 'woocommerce-subscriptions-lite' ),
-			[ 'type' => 'number' ]
-		);
 	}
 }

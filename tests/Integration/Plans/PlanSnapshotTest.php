@@ -167,7 +167,7 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A fortnightly plan with a trial, no cycle limit and 12.5% off.
+	 * A fortnightly plan with no cycle limit and 12.5% off.
 	 */
 	private function make_discounted_plan(): PlanView {
 		return $this->make_plan(
@@ -176,15 +176,6 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'name'           => 'Fortnightly "Café"',
-				'billing_policy' => [
-					'period'         => 'week',
-					'interval'       => 2,
-					'max_cycles'     => null,
-					'trial_duration' => [
-						'length' => 7,
-						'unit'   => 'day',
-					],
-				],
 				'pricing_policy' => [
 					'discount' => [
 						'type'  => PricingTerms::TYPE_PERCENTAGE,

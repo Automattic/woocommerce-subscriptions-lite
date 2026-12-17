@@ -25,45 +25,20 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	use ListsValidationErrors;
 
 	public function test_reads_the_plan_billing_policy(): void {
-		$terms = BillingTerms::from_plan(
-			$this->make_plan(
-				'week',
-				2,
-				6,
-				[
-					'billing_policy' => [
-						'period'         => 'week',
-						'interval'       => 2,
-						'max_cycles'     => 6,
-						'trial_duration' => [
-							'length' => 14,
-							'unit'   => 'day',
-						],
-					],
-				]
-			)
-		);
+		$terms = BillingTerms::from_plan( $this->make_plan( 'week', 2, 6 ) );
 
 		$this->assertInstanceOf( BillingTerms::class, $terms );
 		$this->assertSame( 'week', $terms->get_period() );
 		$this->assertSame( 2, $terms->get_interval() );
 		$this->assertSame( 6, $terms->get_max_cycles() );
-		$this->assertSame(
-			[
-				'length' => 14,
-				'unit'   => 'day',
-			],
-			$terms->get_trial_duration()
-		);
 	}
 
-	public function test_open_ended_terms_without_a_trial(): void {
+	public function test_open_ended_terms(): void {
 		$terms = BillingTerms::from_plan( $this->make_plan( 'month', 1 ) );
 
 		$this->assertInstanceOf( BillingTerms::class, $terms );
 		$this->assertSame( 1, $terms->get_interval() );
 		$this->assertNull( $terms->get_max_cycles() );
-		$this->assertNull( $terms->get_trial_duration() );
 	}
 
 	public function test_reads_a_billing_policy_without_a_plan(): void {
@@ -122,36 +97,21 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	/**
 	 * Plans are read strictly: a payload contract creation cannot parse is not billable.
 	 *
-	 * @dataProvider provide_unbillable_cycle_and_trial_payloads
+	 * @dataProvider provide_unbillable_cycle_limits
 	 *
 	 * @param array<string, mixed> $billing_policy Plan billing payload.
 	 */
-	public function test_an_unbillable_cycle_limit_or_trial_reads_as_no_terms( array $billing_policy ): void {
+	public function test_an_unbillable_cycle_limit_reads_as_no_terms( array $billing_policy ): void {
 		$this->assertNull( BillingTerms::from_plan( $this->foreign_plan( $billing_policy ) ) );
 	}
 
 	/**
 	 * @return array<string, array{0: array<string, mixed>}>
 	 */
-	public function provide_unbillable_cycle_and_trial_payloads(): array {
+	public function provide_unbillable_cycle_limits(): array {
 		return [
-			'zero max cycles'   => [
-				[
-					'period'     => 'month',
-					'interval'   => 1,
-					'max_cycles' => 0,
-				],
-			],
-			'zero trial length' => [
-				[
-					'period'         => 'month',
-					'interval'       => 1,
-					'trial_duration' => [
-						'length' => 0,
-						'unit'   => 'day',
-					],
-				],
-			],
+			'zero max cycles'     => [ self::month_with( [ 'max_cycles' => 0 ] ) ],
+			'negative max cycles' => [ self::month_with( [ 'max_cycles' => -1 ] ) ],
 		];
 	}
 
@@ -208,13 +168,9 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 
 	public function test_a_billable_payload_has_no_errors(): void {
 		$policy = [
-			'period'         => 'week',
-			'interval'       => 2,
-			'max_cycles'     => 6,
-			'trial_duration' => [
-				'length' => 7,
-				'unit'   => 'day',
-			],
+			'period'     => 'week',
+			'interval'   => 2,
+			'max_cycles' => 6,
 		];
 
 		$this->assertFalse( BillingTerms::validate( $policy )->has_errors() );
@@ -263,17 +219,6 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					'interval' => 1001,
 				],
 				[ [ 'out_of_bounds', 'billing_policy.interval', [ 'max' => 1000 ] ] ],
-			],
-			'trial above the cap'            => [
-				self::month_with(
-					[
-						'trial_duration' => [
-							'length' => 1001,
-							'unit'   => 'day',
-						],
-					]
-				),
-				[ [ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'max' => 1000 ] ] ],
 			],
 			'string interval'                => [
 				[
@@ -329,53 +274,16 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				self::month_with( [ 'max_cycles' => true ] ),
 				[ [ 'invalid_type', 'billing_policy.max_cycles', [ 'type' => 'integer' ] ] ],
 			],
-			'min above max'                  => [
-				[
-					'period'     => 'month',
-					'interval'   => 1,
-					'min_cycles' => 5,
-					'max_cycles' => 2,
-				],
-				[ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'max' => 2 ] ] ],
-			],
-			'unknown trial unit'             => [
-				[
-					'period'         => 'month',
-					'interval'       => 1,
-					'trial_duration' => [
-						'length' => 1,
-						'unit'   => 'fortnight',
-					],
-				],
-				[ [ 'not_in_enum', 'billing_policy.trial_duration.unit', $units ] ],
-			],
-			'zero trial length'              => [
-				[
-					'period'         => 'month',
-					'interval'       => 1,
-					'trial_duration' => [
-						'length' => 0,
-						'unit'   => 'day',
-					],
-				],
-				[ [ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'min' => 1 ] ] ],
-			],
 			'every field at once'            => [
 				[
-					'period'         => 'fortnight',
-					'interval'       => '2',
-					'max_cycles'     => -1,
-					'trial_duration' => [
-						'length' => 0,
-						'unit'   => 'fortnight',
-					],
+					'period'     => 'fortnight',
+					'interval'   => '2',
+					'max_cycles' => -1,
 				],
 				[
 					[ 'not_in_enum', 'billing_policy.period', $units ],
-					[ 'not_in_enum', 'billing_policy.trial_duration.unit', $units ],
 					[ 'invalid_type', 'billing_policy.interval', [ 'type' => 'integer' ] ],
 					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ],
-					[ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'min' => 1 ] ],
 				],
 			],
 			'missing interval'               => [
@@ -396,101 +304,6 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[ [ 'invalid_type', 'billing_policy.period', [ 'type' => 'string' ] ] ],
 			],
-			'word min cycles'                => [
-				self::month_with( [ 'min_cycles' => 'abc' ] ),
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'decimal min cycles'             => [
-				self::month_with( [ 'min_cycles' => 1.5 ] ),
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'boolean min cycles'             => [
-				self::month_with( [ 'min_cycles' => true ] ),
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'leading-zero min cycles'        => [
-				self::month_with( [ 'min_cycles' => '007' ] ),
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'negative min cycles'            => [
-				self::month_with( [ 'min_cycles' => -1 ] ),
-				[ [ 'out_of_bounds', 'billing_policy.min_cycles', [ 'min' => 0 ] ] ],
-			],
-			'string min above max'           => [
-				self::month_with(
-					[
-						'min_cycles' => '5',
-						'max_cycles' => 2,
-					]
-				),
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'string min cycles'              => [
-				self::month_with( [ 'min_cycles' => '3' ] ),
-				[ [ 'invalid_type', 'billing_policy.min_cycles', [ 'type' => 'integer' ] ] ],
-			],
-			'min above a zero max'           => [
-				self::month_with(
-					[
-						'min_cycles' => 5,
-						'max_cycles' => 0,
-					]
-				),
-				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
-			],
-			'zero max and trial length'      => [
-				self::month_with(
-					[
-						'max_cycles'     => 0,
-						'trial_duration' => [
-							'length' => 0,
-							'unit'   => 'day',
-						],
-					]
-				),
-				[
-					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ],
-					[ 'out_of_bounds', 'billing_policy.trial_duration.length', [ 'min' => 1 ] ],
-				],
-			],
-			'string trial'                   => [
-				self::month_with( [ 'trial_duration' => 'x' ] ),
-				[ [ 'invalid_type', 'billing_policy.trial_duration', [ 'type' => 'object' ] ] ],
-			],
-			'trial without a length'         => [
-				self::month_with( [ 'trial_duration' => [ 'unit' => 'day' ] ] ),
-				[ [ 'required', 'billing_policy.trial_duration.length', [] ] ],
-			],
-			'trial without a unit'           => [
-				self::month_with( [ 'trial_duration' => [ 'length' => 7 ] ] ),
-				[ [ 'required', 'billing_policy.trial_duration.unit', [] ] ],
-			],
-			'string trial length'            => [
-				self::month_with(
-					[
-						'trial_duration' => [
-							'length' => '7',
-							'unit'   => 'day',
-						],
-					]
-				),
-				[ [ 'invalid_type', 'billing_policy.trial_duration.length', [ 'type' => 'integer' ] ] ],
-			],
-			'non-string trial unit'          => [
-				self::month_with(
-					[
-						'trial_duration' => [
-							'length' => 7,
-							'unit'   => 5,
-						],
-					]
-				),
-				[ [ 'invalid_type', 'billing_policy.trial_duration.unit', [ 'type' => 'string' ] ] ],
-			],
-			'list trial'                     => [
-				self::month_with( [ 'trial_duration' => [ 7, 'day' ] ] ),
-				[ [ 'invalid_type', 'billing_policy.trial_duration', [ 'type' => 'object' ] ] ],
-			],
 			'undefined keys and a bad count' => [
 				self::month_with(
 					[
@@ -498,14 +311,15 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 						'trial_duration' => [
 							'length' => 7,
 							'unit'   => 'day',
-							'starts' => 'signup',
 						],
+						'min_cycles'     => 2,
 						'sync_day'       => 1,
 					]
 				),
 				[
 					[ 'invalid_type', 'billing_policy.interval', [ 'type' => 'integer' ] ],
-					[ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ],
+					[ 'additional_properties_forbidden', 'billing_policy.trial_duration', [] ],
+					[ 'additional_properties_forbidden', 'billing_policy.min_cycles', [] ],
 					[ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ],
 				],
 			],
@@ -530,7 +344,8 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 
 	/**
 	 * A key the shape does not define is refused on write, and a stored payload that carries
-	 * one still reads its terms: reads check only the fields billing uses.
+	 * one still reads its terms: reads check only the fields billing uses. A stored free trial
+	 * or minimum payment count is such a key: it does not move the first renewal.
 	 *
 	 * @dataProvider provide_payloads_with_undefined_keys
 	 *
@@ -546,51 +361,52 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'month', $terms->get_period() );
 		$this->assertSame( 2, $terms->get_interval() );
 		$this->assertSame( 6, $terms->get_max_cycles() );
-		$this->assertSame(
-			[
-				'length' => 7,
-				'unit'   => 'day',
-			],
-			$terms->get_trial_duration()
-		);
+		$this->assertSame( '2026-03-15 10:00:00', $terms->get_first_renewal_from( $this->utc( '2026-01-15 10:00:00' ) )->format( 'Y-m-d H:i:s' ) );
+		$this->assertSame( 15, $terms->get_billing_day_from( $this->utc( '2026-01-15 10:00:00' ) ) );
 	}
 
 	/**
 	 * @return array<string, array{0: array<string, mixed>, 1: list<array{0: string, 1: string, 2: array<string, mixed>}>}>
 	 */
 	public function provide_payloads_with_undefined_keys(): array {
-		$policy = static function ( array $extra, array $trial_extra = [] ): array {
+		$policy = static function ( array $extra ): array {
 			return array_merge(
 				[
-					'period'         => 'month',
-					'interval'       => 2,
-					'max_cycles'     => 6,
-					'trial_duration' => array_merge(
-						[
-							'length' => 7,
-							'unit'   => 'day',
-						],
-						$trial_extra
-					),
+					'period'     => 'month',
+					'interval'   => 2,
+					'max_cycles' => 6,
 				],
 				$extra
 			);
 		};
+		$trial  = [
+			'length' => 7,
+			'unit'   => 'day',
+		];
 
 		return [
-			'undefined key'       => [
+			'undefined key'                => [
 				$policy( [ 'sync_day' => 1 ] ),
 				[ [ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ] ],
 			],
-			'undefined trial key' => [
-				$policy( [], [ 'starts' => 'signup' ] ),
-				[ [ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ] ],
+			'free trial'                   => [
+				$policy( [ 'trial_duration' => $trial ] ),
+				[ [ 'additional_properties_forbidden', 'billing_policy.trial_duration', [] ] ],
 			],
-			'both'                => [
-				$policy( [ 'sync_day' => 1 ], [ 'starts' => 'signup' ] ),
+			'minimum payment count'        => [
+				$policy( [ 'min_cycles' => 2 ] ),
+				[ [ 'additional_properties_forbidden', 'billing_policy.min_cycles', [] ] ],
+			],
+			'unreadable trial and minimum' => [
+				$policy(
+					[
+						'trial_duration' => 'x',
+						'min_cycles'     => 5,
+					]
+				),
 				[
-					[ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ],
-					[ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ],
+					[ 'additional_properties_forbidden', 'billing_policy.trial_duration', [] ],
+					[ 'additional_properties_forbidden', 'billing_policy.min_cycles', [] ],
 				],
 			],
 		];
@@ -624,14 +440,14 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		return array_merge(
 			$rows,
 			[
-				'billable, no limit'                => [
+				'billable, no limit'            => [
 					[
 						'period'   => 'month',
 						'interval' => 1,
 					],
 					true,
 				],
-				'billable, six cycles'              => [
+				'billable, six cycles'          => [
 					[
 						'period'     => 'week',
 						'interval'   => 2,
@@ -639,87 +455,22 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					],
 					true,
 				],
-				'billable, no minimum cycles'       => [
-					[
-						'period'     => 'month',
-						'interval'   => 1,
-						'min_cycles' => 0,
-					],
-					true,
-				],
-				'billable, min equals max cycles'   => [
-					[
-						'period'     => 'month',
-						'interval'   => 1,
-						'min_cycles' => 3,
-						'max_cycles' => 3,
-					],
-					true,
-				],
-				'refused, min cycles digit string'  => [
-					[
-						'period'     => 'month',
-						'interval'   => 1,
-						'min_cycles' => '3',
-						'max_cycles' => 6,
-					],
-					false,
-				],
-				'billable, null cycle bounds'       => [
-					[
-						'period'     => 'month',
-						'interval'   => 1,
-						'min_cycles' => null,
-						'max_cycles' => null,
-					],
-					true,
-				],
-				'billable, min cycles and no limit' => [
-					[
-						'period'     => 'month',
-						'interval'   => 1,
-						'min_cycles' => 2,
-					],
-					true,
-				],
-				'billable, interval at the cap'     => [
+				'billable, interval at the cap' => [
 					[
 						'period'   => 'year',
 						'interval' => 1000,
 					],
 					true,
 				],
-				'billable, with trial'              => [
+				'billable, null cycle limit'    => [
 					[
-						'period'         => 'month',
-						'interval'       => 1,
-						'trial_duration' => [
-							'length' => 14,
-							'unit'   => 'day',
-						],
+						'period'     => 'month',
+						'interval'   => 1,
+						'max_cycles' => null,
 					],
 					true,
 				],
 			]
-		);
-	}
-
-	public function test_validate_reports_the_cross_field_bound(): void {
-		$errors = BillingTerms::validate(
-			[
-				'period'     => 'month',
-				'interval'   => 1,
-				'min_cycles' => 5,
-				'max_cycles' => 2,
-			]
-		);
-
-		$this->assertSame(
-			[
-				'field'  => 'billing_policy.min_cycles',
-				'params' => [ 'max' => 2 ],
-			],
-			$errors->get_error_data( 'out_of_bounds' )
 		);
 	}
 
@@ -751,7 +502,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Must be one of day, week, month, and year.', $errors->get_error_message( 'not_in_enum' ) );
 	}
 
-	public function test_validate_names_the_cycle_bound_it_exceeds(): void {
+	public function test_validate_names_the_bound_it_exceeds(): void {
 		$translate = static function ( string $translation, string $text, string $domain ): string {
 			return 'woocommerce-subscriptions-lite' === $domain && 'Must not exceed %d.' === $text ? 'No more than %d.' : $translation;
 		};
@@ -760,17 +511,15 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		try {
 			$errors = BillingTerms::validate(
 				[
-					'period'     => 'month',
-					'interval'   => 1,
-					'min_cycles' => 5,
-					'max_cycles' => 2,
+					'period'   => 'year',
+					'interval' => 1001,
 				]
 			);
 		} finally {
 			remove_filter( 'gettext', $translate, 10 );
 		}
 
-		$this->assertSame( 'No more than 2.', $errors->get_error_message( 'out_of_bounds' ) );
+		$this->assertSame( 'No more than 1000.', $errors->get_error_message( 'out_of_bounds' ) );
 	}
 
 	public function test_validate_translates_its_own_messages(): void {
@@ -794,35 +543,9 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'Translated cycle limit' ], $errors->get_error_messages( 'out_of_bounds' ) );
 	}
 
-	public function test_get_first_renewal_from_applies_the_trial(): void {
-		$plan = $this->make_plan(
-			'month',
-			1,
-			null,
-			[
-				'billing_policy' => [
-					'period'         => 'month',
-					'interval'       => 1,
-					'trial_duration' => [
-						'length' => 14,
-						'unit'   => 'day',
-					],
-				],
-			]
-		);
-
-		$terms = BillingTerms::from_plan( $plan );
-		$this->assertInstanceOf( BillingTerms::class, $terms );
-
-		$next = $terms->get_first_renewal_from( new DateTimeImmutable( '2026-01-01 00:00:00', new DateTimeZone( 'UTC' ) ) );
-
-		$this->assertSame( '2026-01-15 00:00:00', $next->format( 'Y-m-d H:i:s' ) );
-	}
-
 	/**
-	 * First renewal dates for every cadence and trial unit, pinned: month and year steps clamp
-	 * to the end of a shorter month (31 Jan + 1 month = 28 Feb), a trial wins over the cadence,
-	 * and results are in UTC.
+	 * First renewal dates for every cadence, pinned: month and year steps clamp to the end of a
+	 * shorter month (31 Jan + 1 month = 28 Feb), and results are in UTC.
 	 *
 	 * @dataProvider provide_first_renewals
 	 *
@@ -839,22 +562,11 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_first_renewals(): array {
 		$start   = '2026-01-31 10:00:00';
-		$cadence = static function ( string $period, int $interval, ?array $trial = null ): array {
+		$cadence = static function ( string $period, int $interval ): array {
 			return [
-				'period'         => $period,
-				'interval'       => $interval,
-				'trial_duration' => $trial,
+				'period'   => $period,
+				'interval' => $interval,
 			];
-		};
-		$trial   = static function ( int $length, string $unit ) use ( $cadence ): array {
-			return $cadence(
-				'month',
-				1,
-				[
-					'length' => $length,
-					'unit'   => $unit,
-				]
-			);
 		};
 
 		return [
@@ -865,12 +577,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 			'every three months'         => [ $cadence( 'month', 3 ), $start, '2026-04-30 10:00:00' ],
 			'every year'                 => [ $cadence( 'year', 1 ), $start, '2027-01-31 10:00:00' ],
 			'every year from a leap day' => [ $cadence( 'year', 1 ), '2024-02-29 00:00:00', '2025-02-28 00:00:00' ],
-			'14 day trial'               => [ $trial( 14, 'day' ), $start, '2026-02-14 10:00:00' ],
-			'2 week trial'               => [ $trial( 2, 'week' ), $start, '2026-02-14 10:00:00' ],
-			'1 month trial'              => [ $trial( 1, 'month' ), $start, '2026-02-28 10:00:00' ],
-			'1 year trial'               => [ $trial( 1, 'year' ), $start, '2027-01-31 10:00:00' ],
 			'non-UTC start'              => [ $cadence( 'month', 1 ), '2026-01-31T23:30:00+02:00', '2026-02-28 21:30:00' ],
-			'non-UTC start with trial'   => [ $trial( 1, 'month' ), '2026-01-31T23:30:00+02:00', '2026-02-28 21:30:00' ],
 		];
 	}
 
@@ -1146,67 +853,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		];
 	}
 
-	/**
-	 * A trial in months or years keeps the start's day; a trial in days or weeks makes its end
-	 * the billing day. The renewal after the trial lands on that day.
-	 *
-	 * @dataProvider provide_trials
-	 *
-	 * @param string $period      Plan period.
-	 * @param string $start       Contract start.
-	 * @param int    $length      Trial length.
-	 * @param string $unit        Trial unit.
-	 * @param string $first       Expected first renewal.
-	 * @param int    $billing_day Expected billing day.
-	 * @param string $second      Expected renewal after the first.
-	 */
-	public function test_a_trial_sets_the_first_renewal_and_the_billing_day( string $period, string $start, int $length, string $unit, string $first, int $billing_day, string $second ): void {
-		$terms = BillingTerms::from_plan(
-			$this->make_plan(
-				$period,
-				1,
-				null,
-				[
-					'billing_policy' => [
-						'period'         => $period,
-						'interval'       => 1,
-						'trial_duration' => [
-							'length' => $length,
-							'unit'   => $unit,
-						],
-					],
-				]
-			)
-		);
-		$this->assertInstanceOf( BillingTerms::class, $terms );
-
-		$first_renewal = $terms->get_first_renewal_from( $this->utc( $start ) );
-		$day           = $terms->get_billing_day_from( $this->utc( $start ) );
-		$period_billed = $terms->with_billing_day( $day )->get_period_to_bill( $first_renewal, $first_renewal );
-
-		$this->assertSame( $first, $first_renewal->format( 'Y-m-d H:i:s' ) );
-		$this->assertSame( $billing_day, $day );
-		$this->assertSame( $second, $period_billed[1]->get_moment()->format( 'Y-m-d H:i:s' ) );
-	}
-
-	/**
-	 * @return array<string, array{0: string, 1: string, 2: int, 3: string, 4: string, 5: int, 6: string}>
-	 */
-	public function provide_trials(): array {
-		return [
-			'1 month trial from 31 Jan'      => [ 'month', '2026-01-31 10:00:00', 1, 'month', '2026-02-28 10:00:00', 31, '2026-03-31 10:00:00' ],
-			'1 month trial from 30 Jan'      => [ 'month', '2026-01-30 10:00:00', 1, 'month', '2026-02-28 10:00:00', 30, '2026-03-30 10:00:00' ],
-			'1 month trial from 29 Jan'      => [ 'month', '2026-01-29 10:00:00', 1, 'month', '2026-02-28 10:00:00', 29, '2026-03-29 10:00:00' ],
-			'1 month trial from 29 Jan 2028' => [ 'month', '2028-01-29 10:00:00', 1, 'month', '2028-02-29 10:00:00', 29, '2028-03-29 10:00:00' ],
-			'1 year trial from 29 Feb'       => [ 'month', '2024-02-29 10:00:00', 1, 'year', '2025-02-28 10:00:00', 29, '2025-03-29 10:00:00' ],
-			'1 year trial, yearly plan'      => [ 'year', '2024-02-29 10:00:00', 1, 'year', '2025-02-28 10:00:00', 29, '2026-02-28 10:00:00' ],
-			'1 year trial from 31 Jan'       => [ 'month', '2026-01-31 10:00:00', 1, 'year', '2027-01-31 10:00:00', 31, '2027-02-28 10:00:00' ],
-			'14 day trial ending on 31st'    => [ 'month', '2026-01-17 10:00:00', 14, 'day', '2026-01-31 10:00:00', 31, '2026-02-28 10:00:00' ],
-			'2 week trial ending on 2nd'     => [ 'month', '2026-02-16 10:00:00', 2, 'week', '2026-03-02 10:00:00', 2, '2026-04-02 10:00:00' ],
-		];
-	}
-
-	public function test_without_a_trial_the_billing_day_is_the_start_day(): void {
+	public function test_the_billing_day_is_the_start_day(): void {
 		$this->assertSame( 31, $this->terms()->get_billing_day_from( $this->utc( '2026-01-31 10:00:00' ) ) );
 	}
 
