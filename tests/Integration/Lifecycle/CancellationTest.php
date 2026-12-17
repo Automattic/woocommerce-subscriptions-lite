@@ -171,6 +171,29 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::CANCELLED, $cancelled->get_status() );
 	}
 
+	public function test_admin_can_still_end_a_winding_down_subscription_immediately(): void {
+		$contract_id = $this->seed_contract( [ 'status' => ContractStatus::PENDING_CANCELLATION ] );
+
+		$cancelled = ( new Cancellation() )->cancel( $contract_id, true );
+
+		$this->assertSame( ContractStatus::CANCELLED, $cancelled->get_status() );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_customer_cancellation_requires_permission_on_the_locked_contract(): void {
+		$contract_id = $this->seed_contract( [ 'customer_id' => $this->create_customer() ] );
+		wp_set_current_user( $this->create_customer() );
+		try {
+			$result = ( new Cancellation() )->cancel_for_customer( $contract_id, false );
+		} finally {
+			wp_set_current_user( 0 );
+		}
+
+		$this->assertNull( $result );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assert_lock_released( $contract_id );
+	}
+
 	/**
 	 * @dataProvider provide_cancellable_statuses
 	 *

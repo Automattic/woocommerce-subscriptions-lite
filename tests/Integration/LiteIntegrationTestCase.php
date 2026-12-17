@@ -49,6 +49,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
@@ -923,6 +924,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				'expected_status'       => $this->get_contract( $contract_id )->get_status(),
 				'expected_cycle_id'     => null === $head ? 0 : $head->get_id(),
 				'expected_cycle_status' => null === $head ? '' : $head->get_status(),
+				'expected_attempt'      => RenewalProcessor::get_next_manual_attempt( $contract_id ),
 			]
 		);
 	}

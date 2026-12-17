@@ -1138,6 +1138,42 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
 	}
 
+	/**
+	 * @testWith ["failed", "processing", "failed", "past-due"]
+	 *           ["cancelled", "processing", "failed", "past-due"]
+	 *           ["on-hold", "pending", "processing", "active"]
+	 *
+	 * @param string $order_status   Status reported by WooCommerce.
+	 * @param string $initial_cycle  Open cycle before settlement.
+	 * @param string $expected_cycle Cycle status after retry.
+	 * @param string $expected_status Contract status after retry.
+	 */
+	public function test_a_failed_head_read_leaves_the_cycle_open_for_retry( string $order_status, string $initial_cycle, string $expected_cycle, string $expected_status ): void {
+		[ $contract_id, $order ] = $this->seed_renewal( $order_status, $initial_cycle );
+		$settlement              = new Settlement();
+		$cycles                  = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
+		$this->fail_next_query( '/FROM ' . preg_quote( $cycles, '/' ) . ' WHERE contract_id = .* ORDER BY sequence_no DESC LIMIT 1 /' );
+
+		$settlement->handle_order( $order->get_id() );
+
+		$this->assertCount( 1, $this->pending_retries( $order->get_id() ) );
+		$this->assertSame( $initial_cycle, $this->head( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertNotNull( $this->get_contract( $contract_id )->get_next_payment_gmt() );
+		$this->assertSame( [ History::TYPE_CREATED ], $this->get_history_types( $contract_id ) );
+
+		$settlement->retry( $order->get_id() );
+
+		$this->assertSame( $expected_cycle, $this->head( $contract_id )->get_status() );
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( $expected_status, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+		if ( OrderStatus::FAILED === $order_status ) {
+			$this->assertSame( '1', wc_get_order( $order->get_id() )->get_meta( '_wcsl_renewal_failures' ) );
+			$this->assertNotNull( $contract->get_last_attempt_gmt() );
+		}
+	}
+
 	public function test_a_failed_order_whose_lookup_fails_is_marked_past_due_by_the_retry(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$order->update_status( OrderStatus::FAILED );

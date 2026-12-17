@@ -775,6 +775,9 @@ final class Settlement {
 			return;
 		}
 
+		// Check before changing the cycle so a failed read leaves the retry an open cycle.
+		$is_head = self::is_head( $cycle );
+
 		// Raised before the cycle write, so a run cut short after it never reuses an earlier
 		// failure's number; a lost compare-and-set only skips a number.
 		$attempt = self::raise_failure_count( $order );
@@ -787,7 +790,7 @@ final class Settlement {
 		self::record_failed_entry( $cycle, $order, $attempt );
 
 		$contract_id = $contract->get_id();
-		if ( self::is_head( $cycle ) ) {
+		if ( $is_head ) {
 			PastDue::mark( $lock, $contract, $cycle, PastDue::REASON_RENEWAL_FAILED, [ 'last_attempt_gmt' => $now ] );
 		}
 
@@ -822,6 +825,7 @@ final class Settlement {
 			return;
 		}
 
+		$clear_due  = ContractStatus::ACTIVE === $contract->get_status() && self::is_head( $cycle );
 		$processing = Contracts::transition_cycle(
 			$cycle->get_id(),
 			[
@@ -831,7 +835,7 @@ final class Settlement {
 			],
 			$lock
 		);
-		if ( $processing && ContractStatus::ACTIVE === $contract->get_status() && self::is_head( $cycle ) ) {
+		if ( $processing && $clear_due ) {
 			Contracts::update(
 				$contract->get_id(),
 				[
@@ -855,8 +859,10 @@ final class Settlement {
 		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			return;
 		}
-		$failed = self::fail_cycle( $cycle, self::REASON_ORDER_CANCELLED, $lock );
-		if ( $failed && self::is_head( $cycle ) ) {
+
+		$is_head = self::is_head( $cycle );
+		$failed  = self::fail_cycle( $cycle, self::REASON_ORDER_CANCELLED, $lock );
+		if ( $failed && $is_head ) {
 			PastDue::mark( $lock, $contract, $cycle, PastDue::REASON_RENEWAL_FAILED );
 		}
 	}

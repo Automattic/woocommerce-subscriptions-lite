@@ -67,6 +67,7 @@ final class RowActionController {
 			'expected_status'       => $this->get_posted_status( 'expected_status' ),
 			'expected_cycle_id'     => $this->get_posted_id( 'expected_cycle_id' ),
 			'expected_cycle_status' => $this->get_posted_status( 'expected_cycle_status' ),
+			'expected_attempt'      => $this->get_posted_id( 'expected_attempt' ),
 		];
 		check_admin_referer( PageController::get_renewal_nonce_action( $params ) );
 
@@ -127,7 +128,7 @@ final class RowActionController {
 	 * an error. A throwable is logged in full and surfaced as a generic error outcome
 	 * rather than a fatal or a leaked internal message.
 	 *
-	 * @param array<string, mixed> $params Contract id, expected status, cycle id and cycle status.
+	 * @param array<string, mixed> $params Contract id, expected status, cycle id, cycle status and manual attempt.
 	 * @return RowActionResult The outcome.
 	 */
 	public function handle_renew_now( array $params ): RowActionResult {
@@ -141,14 +142,16 @@ final class RowActionController {
 		$status       = $params['expected_status'] ?? null;
 		$cycle_id     = $params['expected_cycle_id'] ?? null;
 		$cycle_status = $params['expected_cycle_status'] ?? null;
+		$attempt      = $params['expected_attempt'] ?? null;
 		if ( ! is_string( $status ) || ! isset( SubscriptionStatuses::get_labels()[ $status ] )
+			|| ! is_int( $attempt ) || $attempt <= 0
 			|| ! is_int( $cycle_id ) || $cycle_id <= 0
 			|| ! is_string( $cycle_status ) || ! CycleStatus::is_registered( $cycle_status ) ) {
 			return RowActionResult::invalid_input( __( 'Invalid renewal details. Reload the subscription and try again.', 'woocommerce-subscriptions-lite' ) );
 		}
 
 		try {
-			$order = ( new RenewalProcessor() )->renew_now( $contract_id, $status, $cycle_id, $cycle_status );
+			$order = ( new RenewalProcessor() )->renew_now( $contract_id, $status, $cycle_id, $cycle_status, $attempt );
 		} catch ( ContractLockedException $e ) {
 			$order = HeldLocks::get_refused_conflict( $e );
 		} catch ( Throwable $e ) {

@@ -223,6 +223,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 					'expected_status'       => ContractStatus::ACTIVE,
 					'expected_cycle_id'     => null === $head ? 1 : $head->get_id(),
 					'expected_cycle_status' => CycleStatus::BILLED,
+					'expected_attempt'      => 1,
 				]
 			);
 			$this->assertFalse( $result->is_success() );
@@ -240,9 +241,10 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 			'expected_status'       => ContractStatus::ACTIVE,
 			'expected_cycle_id'     => Cycles::get_latest( $id )->get_id(),
 			'expected_cycle_status' => CycleStatus::BILLED,
+			'expected_attempt'      => 1,
 		];
 		$controller = new RowActionController();
-		foreach ( [ 'expected_status', 'expected_cycle_id', 'expected_cycle_status' ] as $key ) {
+		foreach ( [ 'expected_status', 'expected_cycle_id', 'expected_cycle_status', 'expected_attempt' ] as $key ) {
 			$params = $fields;
 			unset( $params[ $key ] );
 			$result = $controller->handle_renew_now( $params );
@@ -255,9 +257,38 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( 0, $this->charge_count() );
 	}
 
-	public function test_a_renewal_nonce_is_bound_to_the_displayed_status_and_cycle_and_replay_is_safe(): void {
+	public function test_an_invalid_stored_attempt_disables_the_form_and_blocks_a_direct_renewal(): void {
 		$this->support_engine_charges( 'cod' );
-		$id     = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		Contracts::update_meta( $id, Package::EXTENSION_SLUG, '_wcsl_manual_renewal_attempt', '1x' );
+		$this->assertSame( '', PageController::get_renewal_form( $this->get_contract( $id ) ) );
+
+		$result = ( new RowActionController() )->handle_renew_now(
+			[
+				'contract_id'           => $id,
+				'expected_status'       => ContractStatus::ACTIVE,
+				'expected_cycle_id'     => Cycles::get_latest( $id )->get_id(),
+				'expected_cycle_status' => CycleStatus::BILLED,
+				'expected_attempt'      => 1,
+			]
+		);
+		$this->assertSame( RowActionResult::ERROR, $result->type() );
+		$this->assertSame( 0, $this->charge_count() );
+	}
+
+	/**
+	 * @testWith ["paid"]
+	 *           ["none"]
+	 *
+	 * @param string $outcome Gateway outcome.
+	 */
+	public function test_a_renewal_nonce_is_bound_to_the_displayed_status_cycle_and_attempt( string $outcome ): void {
+		$this->support_engine_charges( 'cod', $outcome );
+		$id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		if ( 'none' === $outcome ) {
+			$this->renew_now_as_admin( $id );
+		}
+		$before = $this->charge_count();
 		$form   = new WP_HTML_Tag_Processor( PageController::get_renewal_form( $this->get_contract( $id ) ) );
 		$fields = [];
 		while ( $form->next_tag( 'input' ) ) {
@@ -267,9 +298,10 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$controller = new RowActionController();
 		$changes    = [
 			'contract_id'           => (string) ( $id + 1 ),
-			'expected_status'       => ContractStatus::PAST_DUE,
+			'expected_status'       => ContractStatus::SUSPENDED,
 			'expected_cycle_id'     => (string) ( (int) $fields['expected_cycle_id'] + 1 ),
 			'expected_cycle_status' => CycleStatus::FAILED,
+			'expected_attempt'      => '3',
 		];
 		// Catch the admin-post redirect before exit, including any unexpected accepted request.
 		add_filter(
@@ -286,7 +318,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 					$controller->renew_now_request();
 					$this->fail( 'The changed field must invalidate the nonce.' );
 				} catch ( WPDieException $e ) {
-					$this->assertSame( 0, $this->charge_count() );
+					$this->assertSame( $before, $this->charge_count() );
 				}
 			}
 
@@ -297,8 +329,10 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 				} catch ( RuntimeException $e ) {
 					$this->assertSame( 'redirect', $e->getMessage() );
 				}
-				$this->assertSame( 1, $this->charge_count(), 'Resubmitting the form cannot charge a second period.' );
+				$this->assertSame( $before + 1, $this->charge_count(), 'Resubmitting the form cannot charge twice.' );
 			}
+			$fresh = PageController::get_renewal_form( $this->get_contract( $id ) );
+			$this->assertStringContainsString( 'name="expected_attempt" value="' . ( $before + 2 ) . '"', $fresh );
 		} finally {
 			$_POST = [];
 			unset( $_REQUEST['_wpnonce'] );

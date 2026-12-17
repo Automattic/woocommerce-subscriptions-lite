@@ -3,9 +3,9 @@
  * My Account -> Cancel-subscription modal template (customer portal).
  *
  * A native `<dialog>` wired to the namespaced iAPI store. The body copy is
- * state-aware (seeded server-side from the view-model): an active subscription
- * cancels at period end. Suspended and past due subscriptions cancel
- * immediately. The error region is a live region (`role="alert"`,
+ * state-aware (seeded server-side from the view-model): only active subscriptions
+ * without a payable renewal cancel at period end. Other eligible subscriptions
+ * cancel immediately. The error region is a live region (`role="alert"`,
  * `aria-live="polite"`) the store populates on a failed submit.
  *
  * Rendered inside the detail page's interactivity root, so it shares the store

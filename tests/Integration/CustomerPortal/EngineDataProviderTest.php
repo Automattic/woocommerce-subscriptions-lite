@@ -225,6 +225,7 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 			]
 		);
 		$detail = ( new EngineDataProvider() )->get_contract( $id, $customer_id );
+		$this->assertTrue( $detail['needs_immediate_cancellation'] );
 		$this->assertTrue( $detail['has_unpaid_renewal'] );
 		$this->assertSame( '', $detail['unpaid_order_pay_url'] );
 	}

@@ -82,6 +82,8 @@ final class ViewModel {
 	public function build_detail( array $contract, array $related_orders = [] ): array {
 		$status         = (string) ( $contract['status'] ?? '' );
 		$payment_method = $this->normalize_payment_method( $contract['payment_method'] ?? [] );
+		$can_cancel     = CustomerActionRules::can_cancel( $status );
+		$at_period_end  = ContractStatus::ACTIVE === $status && empty( $contract['needs_immediate_cancellation'] );
 		$needs_payment  = ContractStatus::PAST_DUE === $status && ! empty( $contract['has_unpaid_renewal'] );
 
 		return [
@@ -95,13 +97,13 @@ final class ViewModel {
 			'date_row_value'         => $this->date_row_value( $status, $contract ),
 			'payment_method_title'   => $payment_method['title'],
 			'payment_method_expires' => $payment_method['expires'],
-			'cancel_visible'         => CustomerActionRules::can_cancel( $status ),
+			'cancel_visible'         => $can_cancel,
 			'needs_payment_notice'   => $needs_payment,
 			// An asynchronous charge still awaiting confirmation: nothing to pay or arrange yet.
 			'payment_in_flight'      => $needs_payment && ! empty( $contract['unpaid_renewal_in_flight'] ),
 			'pay_url'                => $needs_payment && empty( $contract['unpaid_renewal_in_flight'] ) ? $this->to_string( $contract['unpaid_order_pay_url'] ?? null ) : '',
-			'at_period_end'          => ContractStatus::ACTIVE === $status,
-			'cancel_modal_copy'      => $this->cancel_modal_copy( $status, $contract ),
+			'at_period_end'          => $at_period_end,
+			'cancel_modal_copy'      => $can_cancel ? $this->cancel_modal_copy( $at_period_end, $contract ) : '',
 			'related_orders'         => $this->build_related_orders( $related_orders ),
 			'items'                  => $this->build_items( $contract ),
 			'totals_rows'            => $this->build_totals_rows( $contract ),
@@ -331,38 +333,30 @@ final class ViewModel {
 	/**
 	 * State-aware cancel-modal body copy.
 	 *
-	 * Narrates the cancel endpoint's state-machine decision before the customer
-	 * confirms: active cancels at the end of the current cycle (with the date
-	 * when available). Suspended and past due subscriptions cancel immediately.
-	 *
-	 * @param string               $status   Status slug.
-	 * @param array<string, mixed> $contract Domain-ish contract array.
+	 * @param bool                 $at_period_end Whether cancellation is deferred until the current cycle ends.
+	 * @param array<string, mixed> $contract      Domain-ish contract array.
 	 */
-	private function cancel_modal_copy( string $status, array $contract ): string {
-		if ( ContractStatus::ACTIVE === $status ) {
-			$end_gmt = $this->to_string( $contract['end_gmt'] ?? null );
-			if ( '' === $end_gmt ) {
-				$end_gmt = $this->to_string( $contract['next_payment_gmt'] ?? null );
-			}
-			$end_date = $this->format_date( $end_gmt );
-			if ( '' !== $end_date ) {
-				return sprintf(
-					/* translators: %s: end-of-current-billing-cycle date */
-					__( 'Your subscription will be cancelled at the end of your current billing cycle (%s). You will continue to receive your orders until then.', 'woocommerce-subscriptions-lite' ),
-					$end_date
-				);
-			}
-			return __(
-				'Your subscription will be cancelled at the end of your current billing cycle. You will continue to receive your orders until then.',
-				'woocommerce-subscriptions-lite'
-			);
-		}
-
-		if ( CustomerActionRules::can_cancel( $status ) ) {
+	private function cancel_modal_copy( bool $at_period_end, array $contract ): string {
+		if ( ! $at_period_end ) {
 			return __( 'Your subscription will be cancelled immediately.', 'woocommerce-subscriptions-lite' );
 		}
 
-		return '';
+		$end_gmt = $this->to_string( $contract['end_gmt'] ?? null );
+		if ( '' === $end_gmt ) {
+			$end_gmt = $this->to_string( $contract['next_payment_gmt'] ?? null );
+		}
+		$end_date = $this->format_date( $end_gmt );
+		if ( '' !== $end_date ) {
+			return sprintf(
+				/* translators: %s: end-of-current-billing-cycle date */
+				__( 'Your subscription will be cancelled at the end of your current billing cycle (%s). You will continue to receive your orders until then.', 'woocommerce-subscriptions-lite' ),
+				$end_date
+			);
+		}
+		return __(
+			'Your subscription will be cancelled at the end of your current billing cycle. You will continue to receive your orders until then.',
+			'woocommerce-subscriptions-lite'
+		);
 	}
 
 	/**

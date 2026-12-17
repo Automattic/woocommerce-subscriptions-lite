@@ -368,7 +368,7 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 		try {
 			HeldLocks::register( $lock );
 			$head = $this->head( $contract_id );
-			( new RenewalProcessor() )->renew_now( $contract_id, $this->get_contract( $contract_id )->get_status(), $head->get_id(), $head->get_status() );
+			( new RenewalProcessor() )->renew_now( $contract_id, $this->get_contract( $contract_id )->get_status(), $head->get_id(), $head->get_status(), RenewalProcessor::get_next_manual_attempt( $contract_id ) );
 			$this->fail( 'Expected the request to die.' );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( 'The request died.', $e->getMessage() );

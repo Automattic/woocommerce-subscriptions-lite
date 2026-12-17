@@ -296,6 +296,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'name="expected_status" value="past-due"', $html );
 		$this->assertStringContainsString( 'name="expected_cycle_id" value="' . $head->get_id() . '"', $html );
 		$this->assertStringContainsString( 'name="expected_cycle_status" value="pending"', $html );
+		$this->assertStringContainsString( 'name="expected_attempt" value="1"', $html );
 		$this->assertStringNotContainsString( Formatting::date( '2099-01-01 00:00:00' ), $html );
 	}
 

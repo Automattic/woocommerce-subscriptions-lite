@@ -32,6 +32,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use DateTimeImmutable;
 use DateTimeZone;
+use RuntimeException;
 use WC_Order;
 use WP_Error;
 
@@ -46,6 +47,11 @@ final class RenewalProcessor {
 	 * Operation label of a Renew now run's contract lock.
 	 */
 	public const OPERATION = 'renewal';
+
+	/**
+	 * Last manual attempt claimed under this contract's lock.
+	 */
+	private const ATTEMPT_META_KEY = '_wcsl_manual_renewal_attempt';
 
 	/**
 	 * Failure reason recorded on a cycle whose renewal order could not be built.
@@ -115,6 +121,27 @@ final class RenewalProcessor {
 	}
 
 	/**
+	 * Forms share the same attempt until one submission consumes it.
+	 *
+	 * @param int $contract_id Contract id.
+	 * @throws RuntimeException If the stored attempt cannot be advanced safely.
+	 */
+	public static function get_next_manual_attempt( int $contract_id ): int {
+		$values = Contracts::get_meta( $contract_id, self::ATTEMPT_META_KEY );
+		if ( [] === $values ) {
+			return 1;
+		}
+
+		// Only a single canonical decimal value can identify the last attempt.
+		$value = $values[0] ?? null;
+		if ( 1 !== count( $values ) || ! is_string( $value ) || (string) (int) $value !== $value || (int) $value < 1 || PHP_INT_MAX === (int) $value ) {
+			throw new RuntimeException( 'Invalid manual renewal attempt.' );
+		}
+
+		return (int) $value + 1;
+	}
+
+	/**
 	 * Renew only the period the administrator saw. Settlement may have billed the
 	 * same cycle without changing the contract status while the form was open.
 	 *
@@ -122,10 +149,11 @@ final class RenewalProcessor {
 	 * @param string $expected_status       Displayed contract status.
 	 * @param int    $expected_cycle_id     Displayed newest cycle id.
 	 * @param string $expected_cycle_status Displayed newest cycle status.
+	 * @param int    $expected_attempt      Displayed manual attempt number.
 	 * @return WC_Order|WP_Error|null The renewal order; a lock conflict when another operation holds
 	 *                                the lock; null when the contract is not renewable now.
 	 */
-	public function renew_now( int $contract_id, string $expected_status, int $expected_cycle_id, string $expected_cycle_status ) {
+	public function renew_now( int $contract_id, string $expected_status, int $expected_cycle_id, string $expected_cycle_status, int $expected_attempt ) {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
@@ -144,6 +172,16 @@ final class RenewalProcessor {
 			$head = Cycles::get_latest( $contract_id );
 			if ( null === $head || $head->get_id() !== $expected_cycle_id || $head->get_status() !== $expected_cycle_status
 				|| ! self::can_renew_now( $contract, $head ) ) {
+				return null;
+			}
+
+			// An inconclusive charge can leave the contract and cycle unchanged.
+			// Consume this form before handing off, even if the gateway throws.
+			if ( self::get_next_manual_attempt( $contract_id ) !== $expected_attempt ) {
+				return null;
+			}
+			$claimed = Contracts::update_meta( $contract_id, Package::EXTENSION_SLUG, self::ATTEMPT_META_KEY, $expected_attempt, null, $lock );
+			if ( ! $claimed ) {
 				return null;
 			}
 

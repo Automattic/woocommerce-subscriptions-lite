@@ -37,6 +37,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\RelatedOrders;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -160,8 +161,8 @@ final class EngineDataProvider {
 	 * @return array<string, mixed>
 	 */
 	private function contract_to_detail( ContractView $contract ): array {
-		$latest_cycle  = ContractStatus::PAST_DUE === $contract->get_status() ? Cycles::get_latest( $contract->get_id() ) : null;
-		$needs_payment = Cycles::needs_payment( $latest_cycle );
+		$latest_cycle  = in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ? Cycles::get_latest( $contract->get_id() ) : null;
+		$needs_payment = ContractStatus::PAST_DUE === $contract->get_status() && Cycles::needs_payment( $latest_cycle );
 		$in_flight     = $needs_payment && CycleStatus::PROCESSING === $latest_cycle->get_status();
 		$order         = $needs_payment && ! $in_flight ? Cycles::get_payable_order( $latest_cycle ) : null;
 		$can_pay       = null !== $order && $order->get_customer_id() === $contract->get_customer_id() && $order->needs_payment();
@@ -169,17 +170,18 @@ final class EngineDataProvider {
 		return array_merge(
 			$this->contract_to_row( $contract ),
 			[
-				'start_gmt'                => $contract->get_start_gmt(),
-				'end_gmt'                  => $contract->get_end_gmt(),
-				'last_payment_gmt'         => $contract->get_last_payment_gmt(),
-				'discount_total'           => $contract->get_discount_total(),
-				'shipping_total'           => $contract->get_shipping_total(),
-				'tax_total'                => $contract->get_tax_total(),
-				'items'                    => $this->items( $contract ),
-				'addresses'                => $this->addresses( $contract ),
-				'has_unpaid_renewal'       => $needs_payment,
-				'unpaid_renewal_in_flight' => $in_flight,
-				'unpaid_order_pay_url'     => $can_pay ? $order->get_checkout_payment_url() : '',
+				'start_gmt'                    => $contract->get_start_gmt(),
+				'end_gmt'                      => $contract->get_end_gmt(),
+				'last_payment_gmt'             => $contract->get_last_payment_gmt(),
+				'discount_total'               => $contract->get_discount_total(),
+				'shipping_total'               => $contract->get_shipping_total(),
+				'tax_total'                    => $contract->get_tax_total(),
+				'items'                        => $this->items( $contract ),
+				'addresses'                    => $this->addresses( $contract ),
+				'needs_immediate_cancellation' => Cancellation::needs_immediate_cancellation( $contract, $latest_cycle ),
+				'has_unpaid_renewal'           => $needs_payment,
+				'unpaid_renewal_in_flight'     => $in_flight,
+				'unpaid_order_pay_url'         => $can_pay ? $order->get_checkout_payment_url() : '',
 			]
 		);
 	}

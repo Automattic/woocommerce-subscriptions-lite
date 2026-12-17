@@ -370,6 +370,10 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'end of your current billing cycle', $active['cancel_modal_copy'] );
 		$this->assertStringContainsString( $this->date( '2099-01-15 00:00:00' ), $active['cancel_modal_copy'] );
 
+		$interrupted = $view->build_detail( $this->contract( [ 'needs_immediate_cancellation' => true ] ) );
+		$this->assertFalse( $interrupted['at_period_end'] );
+		$this->assertStringContainsString( 'cancelled immediately', $interrupted['cancel_modal_copy'] );
+
 		$suspended = $view->build_detail(
 			$this->contract(
 				[

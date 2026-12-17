@@ -134,6 +134,7 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 			$this->assertStringContainsString( 'name="expected_status" value="' . $status . '"', $html );
 			$this->assertStringContainsString( 'name="expected_cycle_id" value="' . $head->get_id() . '"', $html );
 			$this->assertStringContainsString( 'name="expected_cycle_status" value="' . $cycle_status . '"', $html );
+			$this->assertStringContainsString( 'name="expected_attempt" value="1"', $html );
 		}
 	}
 

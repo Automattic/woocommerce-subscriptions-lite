@@ -191,6 +191,41 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 	}
 
+	/**
+	 * @testWith [true, "pending-cancellation", 409]
+	 *           [false, "pending-cancellation", 409]
+	 *           [true, "draft", 404]
+	 *           [false, "draft", 404]
+	 *
+	 * @param bool   $at_period_end Requested cancellation timing.
+	 * @param string $status        Status another operation sets before the lock.
+	 * @param int    $expected      Expected HTTP status.
+	 */
+	public function test_customer_cancellation_rechecks_availability_after_taking_the_lock( bool $at_period_end, string $status, int $expected ): void {
+		wp_set_current_user( $this->owner_id );
+		$contract_id = $this->seed_owned_contract();
+		$table       = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS );
+		$change      = function ( $query ) use ( $contract_id, $table, $status, &$change ) {
+			if ( is_string( $query ) && 0 === strpos( $query, "UPDATE {$table} SET lock_token = " ) ) {
+				remove_filter( 'query', $change );
+				$this->force_contract_status( $contract_id, $status );
+			}
+			return $query;
+		};
+		add_filter( 'query', $change );
+
+		try {
+			$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => $at_period_end ] );
+		} finally {
+			remove_filter( 'query', $change );
+		}
+
+		$this->assertSame( $expected, $response->get_status() );
+		$this->assertSame( $status, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( [], $this->get_history_types( $contract_id ) );
+		$this->assert_lock_released( $contract_id );
+	}
+
 	public function test_an_anonymous_request_is_unauthorized(): void {
 		$contract_id = $this->seed_owned_contract();
 

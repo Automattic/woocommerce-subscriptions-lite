@@ -217,6 +217,28 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertSame( Package::EXTENSION_SLUG, $state['extensionSlug'], 'Actions name Lite as the owner.' );
 	}
 
+	public function test_interrupted_active_renewal_cancels_immediately_without_a_pay_button(): void {
+		$id = $this->create_contract( $this->customer_id );
+		$this->create_renewal_order(
+			$id,
+			$this->customer_id,
+			[
+				'status'       => 'pending',
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+		$html = $this->capture(
+			static function () use ( $id ): void {
+				( new Endpoints() )->render_detail( $id );
+			}
+		);
+
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
+		$this->assertFalse( $this->seeded_state()['atPeriodEnd'] );
+		$this->assertStringContainsString( 'cancelled immediately', $this->seeded_state()['cancelCopy'] );
+		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
+	}
+
 	public function test_suspended_contract_allows_only_cancellation(): void {
 		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::SUSPENDED ] );
 		$endpoints   = new Endpoints();
@@ -473,7 +495,8 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$endpoints   = new Endpoints();
 		$this->capture_log();
 
-		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE contract_id/' );
+		// The first cycle read determines cancellation timing. The next loads the related orders.
+		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE contract_id/', 1 );
 		$html = $this->capture(
 			static function () use ( $endpoints, $contract_id ): void {
 				$endpoints->render_detail( $contract_id );

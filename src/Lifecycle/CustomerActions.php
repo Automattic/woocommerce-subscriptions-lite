@@ -29,7 +29,7 @@ final class CustomerActions {
 	/**
 	 * The engine capability for acting on one contract.
 	 */
-	private const MANAGE_CAPABILITY = 'manage_subscription_contract';
+	public const MANAGE_CAPABILITY = 'manage_subscription_contract';
 
 	/**
 	 * The engine capability for reading one contract.
@@ -56,7 +56,7 @@ final class CustomerActions {
 				'permission'   => self::MANAGE_CAPABILITY,
 				'args'         => [
 					'at_period_end' => [
-						'description' => __( 'Cancel at the end of the billing period if active. Suspended and past due subscriptions cancel immediately.', 'woocommerce-subscriptions-lite' ),
+						'description' => __( 'Cancel at the end of the billing period if active with no payable renewal. Suspended and past due subscriptions and those with a payable renewal cancel immediately.', 'woocommerce-subscriptions-lite' ),
 						'type'        => 'boolean',
 						'default'     => true,
 					],
@@ -65,12 +65,7 @@ final class CustomerActions {
 					return CustomerActionRules::can_cancel( $contract->get_status() );
 				},
 				'callback'     => static function ( ContractView $contract, array $action_args ) {
-					$cancellation = new Cancellation();
-					$cancel       = false === $action_args['at_period_end']
-						? [ $cancellation, 'cancel' ]
-						: [ $cancellation, 'cancel_at_period_end' ];
-
-					return self::run( $cancel, $contract->get_id() );
+					return self::cancel( $contract->get_id(), $action_args['at_period_end'] );
 				},
 			]
 		);
@@ -99,17 +94,16 @@ final class CustomerActions {
 	}
 
 	/**
-	 * Run a lifecycle flow and map its outcome: a missing contract is a 404, a status the flow
-	 * rejects a 409, and a lock conflict (lost acquire or refused write) a 409 the portal shows
-	 * (its retry advice comes from the portal's error suffix), with only its code and message.
+	 * Cancel through the customer action. A missing contract returns 404.
+	 * A status change or lock conflict returns 409 without exposing lock details.
 	 *
-	 * @param callable( int ): (ContractView|WP_Error|null) $flow        Lifecycle flow method.
-	 * @param int                                           $contract_id Contract id.
+	 * @param int  $contract_id   Contract id.
+	 * @param bool $at_period_end Whether to defer cancellation when possible.
 	 * @return ContractView|WP_Error
 	 */
-	private static function run( callable $flow, int $contract_id ) {
+	private static function cancel( int $contract_id, bool $at_period_end ) {
 		try {
-			$result = $flow( $contract_id );
+			$result = ( new Cancellation() )->cancel_for_customer( $contract_id, $at_period_end );
 		} catch ( LifecycleNotAllowedException $e ) {
 			return new WP_Error(
 				'woocommerce_subscriptions_lite_action_not_allowed',

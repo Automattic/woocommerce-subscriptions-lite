@@ -173,9 +173,14 @@ final class PageController {
 
 		try {
 			$head = Cycles::get_latest( $contract->get_id() );
+			if ( ! RenewalProcessor::can_renew_now( $contract, $head ) ) {
+				return '';
+			}
+
+			return self::action_form( self::ACTION_RENEW_NOW, $contract, __( 'Renew now', 'woocommerce-subscriptions-lite' ), 'button-link', '', $head );
 		} catch ( Throwable $e ) {
 			wc_get_logger()->error(
-				'Admin renewal cycle could not be loaded for #' . $contract->get_id() . ': ' . $e->getMessage(),
+				'Admin renewal form could not be loaded for #' . $contract->get_id() . ': ' . $e->getMessage(),
 				[
 					'source'    => Package::EXTENSION_SLUG,
 					'exception' => $e,
@@ -183,27 +188,22 @@ final class PageController {
 			);
 			return '';
 		}
-
-		if ( ! RenewalProcessor::can_renew_now( $contract, $head ) ) {
-			return '';
-		}
-
-		return self::action_form( self::ACTION_RENEW_NOW, $contract, __( 'Renew now', 'woocommerce-subscriptions-lite' ), 'button-link', '', $head );
 	}
 
 	/**
 	 * Bind the request to the exact subscription and billing cycle the merchant saw.
 	 *
-	 * @param array{contract_id: int, expected_status: string, expected_cycle_id: int, expected_cycle_status: string} $params Renewal form fields.
+	 * @param array{contract_id: int, expected_status: string, expected_cycle_id: int, expected_cycle_status: string, expected_attempt: int} $params Renewal form fields.
 	 */
 	public static function get_renewal_nonce_action( array $params ): string {
 		return sprintf(
-			'%s_%d:%s:%d:%s',
+			'%s_%d:%s:%d:%s:%d',
 			self::ACTION_RENEW_NOW,
 			$params['contract_id'],
 			$params['expected_status'],
 			$params['expected_cycle_id'],
-			$params['expected_cycle_status']
+			$params['expected_cycle_status'],
+			$params['expected_attempt']
 		);
 	}
 
@@ -228,6 +228,7 @@ final class PageController {
 			$fields['expected_status']       = $contract->get_status();
 			$fields['expected_cycle_id']     = $renewal_cycle->get_id();
 			$fields['expected_cycle_status'] = $renewal_cycle->get_status();
+			$fields['expected_attempt']      = RenewalProcessor::get_next_manual_attempt( $contract->get_id() );
 			$nonce_action                    = self::get_renewal_nonce_action( $fields );
 		}
 
