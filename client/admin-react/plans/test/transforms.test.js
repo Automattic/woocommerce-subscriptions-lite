@@ -19,9 +19,6 @@ const samplePlan = {
 	billing_policy: { period: 'month', interval: 2, max_cycles: 6 },
 	pricing_policy: {
 		discount: { type: 'percentage', value: 10 },
-		one_time_fees: [
-			{ kind: 'signup_fee', amount: 5, taxable: false, tax_class: null },
-		],
 	},
 	status: 'active',
 };
@@ -74,15 +71,6 @@ describe( 'registry transforms', () => {
 		expect( payload.status ).toBeUndefined();
 	} );
 
-	it( 'preserves engine data the registry does not own (one_time_fees)', () => {
-		const registry = buildFieldRegistry();
-		const formData = planToFormData( registry, samplePlan );
-		const payload = formDataToPayload( registry, formData, samplePlan );
-		expect( payload.pricing_policy.one_time_fees ).toEqual(
-			samplePlan.pricing_policy.one_time_fees
-		);
-	} );
-
 	it( 'keeps billing keys the form does not edit when editing', () => {
 		const registry = buildFieldRegistry();
 		const plan = {
@@ -116,6 +104,7 @@ describe( 'registry transforms', () => {
 			...samplePlan,
 			pricing_policy: {
 				...samplePlan.pricing_policy,
+				one_time_fees: [ { kind: 'setup', amount: 5 } ],
 				custom_key: { kept: true },
 			},
 		};
@@ -140,6 +129,23 @@ describe( 'registry transforms', () => {
 		expect(
 			formDataToPayload( registry, formData, plan ).billing_policy
 		).toEqual( samplePlan.billing_policy );
+	} );
+
+	it( 'does not send back a stored trial key the shape does not define', () => {
+		const registry = buildFieldRegistry();
+		const plan = {
+			...samplePlan,
+			billing_policy: {
+				...samplePlan.billing_policy,
+				trial_duration: { length: 7, unit: 'day', custom_key: 1 },
+			},
+		};
+		const formData = planToFormData( registry, plan );
+
+		expect(
+			formDataToPayload( registry, formData, plan ).billing_policy
+				.trial_duration
+		).toEqual( { length: 7, unit: 'day' } );
 	} );
 
 	it( 'sends only the edited billing keys for a new plan', () => {
@@ -248,13 +254,10 @@ describe( 'registry transforms', () => {
 		it( 'writes an emptied value as no discount', () => {
 			expect(
 				payloadFor( samplePlan, { pricingValue: '' } ).pricing_policy
-			).toEqual( {
-				discount: null,
-				one_time_fees: samplePlan.pricing_policy.one_time_fees,
-			} );
+			).toEqual( { discount: null } );
 		} );
 
-		it( 'keeps the stored fees when the discount is edited', () => {
+		it( 'writes an edited discount', () => {
 			expect(
 				payloadFor( samplePlan, {
 					pricingType: 'fixed_amount',
@@ -262,7 +265,6 @@ describe( 'registry transforms', () => {
 				} ).pricing_policy
 			).toEqual( {
 				discount: { type: 'fixed_amount', value: 2.5 },
-				one_time_fees: samplePlan.pricing_policy.one_time_fees,
 			} );
 		} );
 
@@ -270,7 +272,7 @@ describe( 'registry transforms', () => {
 			const registry = buildFieldRegistry();
 			const plan = {
 				...samplePlan,
-				pricing_policy: { discount: null, one_time_fees: [] },
+				pricing_policy: { discount: null },
 			};
 
 			expect( planToFormData( registry, plan ) ).toMatchObject( {
@@ -282,14 +284,13 @@ describe( 'registry transforms', () => {
 			);
 		} );
 
-		it( 'sends an empty fee list for a plan without stored pricing', () => {
+		it( 'writes a discount for a plan without stored pricing', () => {
 			const plan = { ...samplePlan, pricing_policy: null };
 
 			expect(
 				payloadFor( plan, { pricingValue: '5' } ).pricing_policy
 			).toEqual( {
 				discount: { type: 'percentage', value: 5 },
-				one_time_fees: [],
 			} );
 		} );
 

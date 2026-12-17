@@ -54,10 +54,6 @@ export const DEFAULT_DEFINITIONS = {
 			value: 'fixed_amount',
 			label: __( 'Fixed amount', 'woocommerce-subscriptions-lite' ),
 		},
-		{
-			value: 'price',
-			label: __( 'Fixed price', 'woocommerce-subscriptions-lite' ),
-		},
 	],
 };
 

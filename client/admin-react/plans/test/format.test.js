@@ -63,7 +63,7 @@ describe( 'formatCurrency', () => {
 
 describe( 'formatDiscount', () => {
 	const plan = ( discount ) => ( {
-		pricing_policy: { discount, one_time_fees: [] },
+		pricing_policy: { discount },
 	} );
 
 	it( 'renders a percentage discount', () => {
@@ -78,10 +78,10 @@ describe( 'formatDiscount', () => {
 		).toBe( '$10.00' );
 	} );
 
-	it( 'renders a fixed price as currency', () => {
+	it( 'renders the placeholder for a stored set price', () => {
 		expect(
 			formatDiscount( plan( { type: 'price', value: 5.5 } ), USD )
-		).toBe( '$5.50' );
+		).toBe( EMPTY_VALUE );
 	} );
 
 	it( 'renders the placeholder when there is no discount', () => {

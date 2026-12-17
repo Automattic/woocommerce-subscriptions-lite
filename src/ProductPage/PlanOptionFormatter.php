@@ -51,7 +51,7 @@ final class PlanOptionFormatter {
 		$terms    = PricingTerms::from_plan( $plan );
 		$price    = wc_price( ( new PriceCalculator( $terms ) )->unit_price( $base_price ) );
 		$cadence  = self::cadence_suffix( $plan );
-		$discount = self::format_adjustment( $terms->get_discount(), $base_price );
+		$discount = self::format_adjustment( $terms->get_discount() );
 		$text     = '' === $cadence ? $price : sprintf( '%s %s', $price, $cadence );
 
 		if ( '' === $discount ) {
@@ -105,19 +105,18 @@ final class PlanOptionFormatter {
 	 * Returns the placeholder when the plan carries no discount to show.
 	 * Carries wc_price() HTML for amount-based discounts.
 	 *
-	 * @param PlanView $plan       Plan being formatted.
-	 * @param float    $base_price Base price the plan applies to.
+	 * @param PlanView $plan Plan being formatted.
 	 * @return string Discount text; escape with wp_kses_post() when rendering.
 	 */
-	public static function format_discount( PlanView $plan, float $base_price ): string {
-		$suffix = self::format_adjustment( PricingTerms::from_plan( $plan )->get_discount(), $base_price );
+	public static function format_discount( PlanView $plan ): string {
+		$suffix = self::format_adjustment( PricingTerms::from_plan( $plan )->get_discount() );
 
 		return '' === $suffix ? Formatter::PLACEHOLDER : $suffix;
 	}
 
 	/**
-	 * Format the discount of saved terms for the admin subscription screen: `10% off`,
-	 * `$5.00 off`, or a fixed price as the amount alone. '' when there is no discount.
+	 * Format the discount of saved terms for the admin subscription screen: `10% off` or
+	 * `$5.00 off`. '' when there is no discount.
 	 * Carries wc_price() HTML for amounts.
 	 *
 	 * @param PricingTerms $terms    Saved pricing terms.
@@ -125,7 +124,7 @@ final class PlanOptionFormatter {
 	 * @return string Discount text; escape with wp_kses_post() when rendering.
 	 */
 	public static function format_terms_discount( PricingTerms $terms, string $currency ): string {
-		return self::format_adjustment( $terms->get_discount(), null, $currency );
+		return self::format_adjustment( $terms->get_discount(), $currency );
 	}
 
 	/**
@@ -159,15 +158,12 @@ final class PlanOptionFormatter {
 	}
 
 	/**
-	 * The discount: `10% off`, `$5.00 off`, or a fixed price. With a base price, a fixed
-	 * price reads as what it takes off the base (nothing for an increase); without one, as the
-	 * amount itself. '' for no discount or an adjustment of nothing.
+	 * The discount: `10% off` or `$5.00 off`. '' for no discount or an adjustment of nothing.
 	 *
-	 * @param array{type: string, value: float}|null $discount   The discount, or null for none.
-	 * @param float|null                             $base_price Base price it applies to, if known.
-	 * @param string                                 $currency   Currency code; '' for the store's.
+	 * @param array{type: string, value: float}|null $discount The discount, or null for none.
+	 * @param string                                 $currency Currency code; '' for the store's.
 	 */
-	private static function format_adjustment( ?array $discount, ?float $base_price, string $currency = '' ): string {
+	private static function format_adjustment( ?array $discount, string $currency = '' ): string {
 		if ( null === $discount ) {
 			return '';
 		}
@@ -177,10 +173,6 @@ final class PlanOptionFormatter {
 				return self::percentage_off( $discount['value'] );
 			case PricingTerms::TYPE_FIXED_AMOUNT:
 				return self::amount_off( $discount['value'], $currency );
-			case PricingTerms::TYPE_PRICE:
-				return null === $base_price
-					? wc_price( $discount['value'], [ 'currency' => $currency ] )
-					: self::amount_off( $base_price - $discount['value'], $currency );
 			default:
 				return '';
 		}

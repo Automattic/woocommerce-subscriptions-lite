@@ -22,7 +22,7 @@ import { useId } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { config } from '../../config';
 import { FormErrorMessage } from '../controls/form-error-message';
-import { useIgnoreWheel } from '../../utils/number-input';
+import { useIgnoreWheel } from '../../hooks/use-ignore-wheel';
 
 /**
  * Build the value input's affix props for the selected pricing type.

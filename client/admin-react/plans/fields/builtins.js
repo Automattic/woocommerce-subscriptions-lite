@@ -27,11 +27,11 @@
  * suggest the name.
  *
  * Pricing: the discount field writes the whole `pricing_policy`: its one
- * `discount` ({ type, value }, or null when the value is empty) and the
- * stored `one_time_fees`. Billing: the frequency and expiration fields start
- * from the stored `billing_policy` keys the shape defines. No other key is
- * sent back: plan writes refuse keys the shape does not define, so a field
- * from other code cannot keep its own data in either payload.
+ * `discount` ({ type, value }, or null when the value is empty). Billing:
+ * the frequency and expiration fields start from the stored `billing_policy`
+ * keys the shape defines, and its trial's `length` and `unit`. No other key
+ * is sent back: plan writes refuse keys the shape does not define, so a
+ * field from other code cannot keep its own data in either payload.
  */
 
 import { __ } from '@wordpress/i18n';
@@ -42,7 +42,9 @@ import { DiscountEdit } from '../components/fields/discount-field';
 import { formatFrequency, formatDiscount, formatExpiration } from '../format';
 
 /**
- * The `billing_policy` keys the shape defines.
+ * The `billing_policy` keys the shape defines. The server keeps the same list
+ * (`BillingTerms::KEYS` in `src/Pricing/BillingTerms.php`): change both
+ * together.
  */
 const BILLING_KEYS = [
 	'period',
@@ -53,20 +55,41 @@ const BILLING_KEYS = [
 ];
 
 /**
+ * The `trial_duration` keys the shape defines.
+ */
+const TRIAL_KEYS = [ 'length', 'unit' ];
+
+/**
+ * `object` with only the keys in `keys`.
+ *
+ * @param {Object}   object Source object.
+ * @param {string[]} keys   Keys to keep.
+ * @return {Object} Filtered copy.
+ */
+function pickKeys( object, keys ) {
+	return Object.fromEntries(
+		Object.entries( object ).filter( ( [ key ] ) => keys.includes( key ) )
+	);
+}
+
+/**
  * The billing payload an edit starts from: the one built so far, else the
- * stored one, with only the keys the shape defines.
+ * stored one, with only the keys the shape defines, in the trial too.
  *
  * @param {Object}      payload Payload built so far.
  * @param {Object|null} plan    Existing plan when editing, else null.
  * @return {Object} Billing payload to extend.
  */
 function baseBillingPolicy( payload, plan ) {
-	const billing = payload.billing_policy || plan?.billing_policy || {};
-	return Object.fromEntries(
-		Object.entries( billing ).filter( ( [ key ] ) =>
-			BILLING_KEYS.includes( key )
-		)
+	const billing = pickKeys(
+		payload.billing_policy || plan?.billing_policy || {},
+		BILLING_KEYS
 	);
+	const trial = billing.trial_duration;
+	if ( trial && typeof trial === 'object' && ! Array.isArray( trial ) ) {
+		billing.trial_duration = pickKeys( trial, TRIAL_KEYS );
+	}
+	return billing;
 }
 
 /**
@@ -147,24 +170,18 @@ export function builtInFields() {
 					pricingValue: discount?.value ?? '',
 				};
 			},
-			// A PATCH replaces the whole pricing_policy, so it carries the
-			// stored fees, which this form does not edit.
-			toPayload: ( formData, payload, plan ) => {
-				const fees = plan?.pricing_policy?.one_time_fees;
-				return {
-					...payload,
-					pricing_policy: {
-						discount:
-							formData.pricingValue === ''
-								? null
-								: {
-										type: formData.pricingType,
-										value: Number( formData.pricingValue ),
-								  },
-						one_time_fees: Array.isArray( fees ) ? fees : [],
-					},
-				};
-			},
+			toPayload: ( formData, payload ) => ( {
+				...payload,
+				pricing_policy: {
+					discount:
+						formData.pricingValue === ''
+							? null
+							: {
+									type: formData.pricingType,
+									value: Number( formData.pricingValue ),
+							  },
+				},
+			} ),
 			validate: ( formData ) => {
 				const errors = {};
 				if (

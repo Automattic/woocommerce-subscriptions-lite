@@ -13,7 +13,7 @@ import {
 	__experimentalInputControl as InputControl,
 } from '@wordpress/components';
 import { plus, reset } from '@wordpress/icons';
-import { useIgnoreWheel } from '../../utils/number-input';
+import { useIgnoreWheel } from '../../hooks/use-ignore-wheel';
 
 /**
  * NumberControl component with increment/decrement buttons.

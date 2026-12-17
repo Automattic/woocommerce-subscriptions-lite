@@ -487,21 +487,9 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				),
 				[ [ 'invalid_type', 'billing_policy.trial_duration.unit', [ 'type' => 'string' ] ] ],
 			],
-			'undefined key'                  => [
-				self::month_with( [ 'sync_day' => 1 ] ),
-				[ [ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ] ],
-			],
-			'undefined trial key'            => [
-				self::month_with(
-					[
-						'trial_duration' => [
-							'length' => 7,
-							'unit'   => 'day',
-							'starts' => 'signup',
-						],
-					]
-				),
-				[ [ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ] ],
+			'list trial'                     => [
+				self::month_with( [ 'trial_duration' => [ 7, 'day' ] ] ),
+				[ [ 'invalid_type', 'billing_policy.trial_duration', [ 'type' => 'object' ] ] ],
 			],
 			'undefined keys and a bad count' => [
 				self::month_with(
@@ -541,7 +529,76 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * `is_billable()` and `validate()` apply one rule.
+	 * A key the shape does not define is refused on write, and a stored payload that carries
+	 * one still reads its terms: reads check only the fields billing uses.
+	 *
+	 * @dataProvider provide_payloads_with_undefined_keys
+	 *
+	 * @param array<string, mixed>                                       $policy   Billing payload.
+	 * @param list<array{0: string, 1: string, 2: array<string, mixed>}> $expected Every error as code, field and params.
+	 */
+	public function test_an_undefined_key_is_refused_on_write_and_ignored_on_read( array $policy, array $expected ): void {
+		$this->assertSame( $expected, $this->get_validation_errors( BillingTerms::validate( $policy ) ) );
+		$this->assertTrue( BillingTerms::is_billable( $policy ) );
+
+		$terms = BillingTerms::from_policy( $policy );
+		$this->assertNotNull( $terms );
+		$this->assertSame( 'month', $terms->get_period() );
+		$this->assertSame( 2, $terms->get_interval() );
+		$this->assertSame( 6, $terms->get_max_cycles() );
+		$this->assertSame(
+			[
+				'length' => 7,
+				'unit'   => 'day',
+			],
+			$terms->get_trial_duration()
+		);
+	}
+
+	/**
+	 * @return array<string, array{0: array<string, mixed>, 1: list<array{0: string, 1: string, 2: array<string, mixed>}>}>
+	 */
+	public function provide_payloads_with_undefined_keys(): array {
+		$policy = static function ( array $extra, array $trial_extra = [] ): array {
+			return array_merge(
+				[
+					'period'         => 'month',
+					'interval'       => 2,
+					'max_cycles'     => 6,
+					'trial_duration' => array_merge(
+						[
+							'length' => 7,
+							'unit'   => 'day',
+						],
+						$trial_extra
+					),
+				],
+				$extra
+			);
+		};
+
+		return [
+			'undefined key'       => [
+				$policy( [ 'sync_day' => 1 ] ),
+				[ [ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ] ],
+			],
+			'undefined trial key' => [
+				$policy( [], [ 'starts' => 'signup' ] ),
+				[ [ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ] ],
+			],
+			'both'                => [
+				$policy( [ 'sync_day' => 1 ], [ 'starts' => 'signup' ] ),
+				[
+					[ 'additional_properties_forbidden', 'billing_policy.trial_duration.starts', [] ],
+					[ 'additional_properties_forbidden', 'billing_policy.sync_day', [] ],
+				],
+			],
+		];
+	}
+
+	/**
+	 * `is_billable()` and `validate()` agree on payloads whose keys the shape defines, and
+	 * on any payload with a field error.
 	 *
 	 * @dataProvider provide_billability_payloads
 	 *
@@ -714,12 +771,6 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		}
 
 		$this->assertSame( 'No more than 2.', $errors->get_error_message( 'out_of_bounds' ) );
-	}
-
-	public function test_an_undefined_key_gets_the_shared_message(): void {
-		$errors = BillingTerms::validate( self::month_with( [ 'sync_day' => 1 ] ) );
-
-		$this->assertSame( [ 'Not a supported field.' ], $errors->get_error_messages() );
 	}
 
 	public function test_validate_translates_its_own_messages(): void {

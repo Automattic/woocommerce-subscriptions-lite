@@ -53,10 +53,6 @@ final class PriceCalculatorTest extends LiteIntegrationTestCase {
 		$this->assertSame( 0.0, self::calculator( 'fixed_amount', 30 )->unit_price( 20.0 ) );
 	}
 
-	public function test_price_replaces_the_base_price(): void {
-		$this->assertSame( 5.0, self::calculator( 'price', 5 )->unit_price( 50.0 ) );
-	}
-
 	public function test_for_plan_without_payload_returns_base_price(): void {
 		$this->assertSame( 42.0, PriceCalculator::for_plan( $this->make_plan() )->unit_price( 42.0 ) );
 	}
@@ -131,10 +127,10 @@ final class PriceCalculatorTest extends LiteIntegrationTestCase {
 					'value' => -5,
 				],
 			],
-			'negative price'        => [
+			'set price'             => [
 				[
 					'type'  => 'price',
-					'value' => -1,
+					'value' => 5,
 				],
 			],
 		];

@@ -7,7 +7,7 @@ import { findDuplicatePlan, planSignature } from '../utils/validation';
 const plan = ( overrides = {} ) => ( {
 	id: 1,
 	billing_policy: { period: 'month', interval: 1, max_cycles: null },
-	pricing_policy: { discount: null, one_time_fees: [] },
+	pricing_policy: { discount: null },
 	...overrides,
 } );
 

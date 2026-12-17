@@ -30,15 +30,6 @@ export function planSignature( planOrPayload = {} ) {
 			  }
 			: null;
 
-	const fees = (
-		Array.isArray( pricing.one_time_fees ) ? pricing.one_time_fees : []
-	).map( ( fee ) => ( {
-		kind: fee.kind ?? null,
-		amount: num( fee.amount ),
-		taxable: Boolean( fee.taxable ),
-		tax_class: fee.tax_class ?? null,
-	} ) );
-
 	return JSON.stringify( {
 		period: billing.period ?? null,
 		interval: num( billing.interval ),
@@ -46,7 +37,6 @@ export function planSignature( planOrPayload = {} ) {
 		max_cycles: num( billing.max_cycles ),
 		trial_duration: billing.trial_duration ?? null,
 		discount,
-		fees,
 	} );
 }
 

@@ -135,7 +135,7 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 		$this->assertLessThan( strpos( $text, 'Start date' ), strpos( $text, 'Discount' ) );
 	}
 
-	public function test_a_fixed_price_is_labelled_as_a_price_not_a_discount(): void {
+	public function test_a_stored_set_price_shows_no_discount_row(): void {
 		[ $id ] = $this->create_discounted_contract(
 			[
 				'type'  => 'price',
@@ -145,11 +145,8 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 
 		$text = html_entity_decode( wp_strip_all_tags( $this->render( $id ) ), ENT_QUOTES );
 
-		$this->assertStringContainsString( 'Fixed price', $text );
-		$this->assertStringContainsString( '$90.00', $text );
-		$this->assertStringNotContainsString( '$90.00 (', $text );
-		$this->assertStringNotContainsString( 'off', $text );
 		$this->assertStringNotContainsString( 'Discount', $text );
+		$this->assertStringNotContainsString( '$90.00', $text );
 	}
 
 	public function test_an_amount_discount_is_in_the_contract_currency(): void {

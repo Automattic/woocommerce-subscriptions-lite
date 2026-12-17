@@ -230,10 +230,6 @@ final class SettingsPage {
 					'value' => PricingTerms::TYPE_FIXED_AMOUNT,
 					'label' => __( 'Fixed amount', 'woocommerce-subscriptions-lite' ),
 				],
-				[
-					'value' => PricingTerms::TYPE_PRICE,
-					'label' => __( 'Fixed price', 'woocommerce-subscriptions-lite' ),
-				],
 			],
 		];
 	}

@@ -7,14 +7,14 @@
  *   { period: day|week|month|year, interval: int, min_cycles: ?int, max_cycles: ?int,
  *     trial_duration: { length: int, unit: day|week|month|year } | null }
  * Counts are real integers, never numeric strings; a null or absent cycle bound means no limit.
- * The payload and its trial carry no key the shape does not define.
  *
- * {@see self::validate()} is the one rule for that payload and reports every problem at once;
- * {@see self::is_billable()} is true exactly when it reports no errors. Payloads are read
- * strictly: {@see self::from_policy()} returns terms only when the payload is billable. The
- * storefront, the cart and checkout read the plan ({@see self::from_plan()}), contract creation
- * and renewal the saved terms, all with that one rule. A missing payload reads as no terms
- * (null). Reads never throw.
+ * {@see self::validate()} is the write rule and reports every problem at once: the field
+ * checks, then any key the payload or its trial does not define. Reads use the field checks
+ * only: {@see self::is_billable()} is true when they pass, so a stored payload with an extra
+ * key still reads its terms, and {@see self::from_policy()} returns terms only for a billable
+ * payload. The storefront, the cart and checkout read the plan ({@see self::from_plan()}),
+ * contract creation and renewal the saved terms. A missing payload reads as no terms (null).
+ * Reads never throw.
  *
  * It also turns the cadence into dates: the first renewal of a new contract, the period a
  * renewal bills and the next due moment after it. Day and week steps are UTC instant
@@ -56,6 +56,10 @@ final class BillingTerms {
 
 	private const FIELD = 'billing_policy';
 
+	/**
+	 * Keys the payload defines. The plans editor keeps the same list (`BILLING_KEYS` in
+	 * `client/admin-react/plans/fields/builtins.js`): change both together.
+	 */
 	private const KEYS = [ 'period', 'interval', 'min_cycles', 'max_cycles', 'trial_duration' ];
 
 	private const TRIAL_KEYS = [ 'length', 'unit' ];
@@ -192,28 +196,53 @@ final class BillingTerms {
 	}
 
 	/**
-	 * Whether a `billing_policy` payload can be billed: {@see self::validate()} reports no errors.
+	 * Whether a `billing_policy` payload can be billed: the fields billing uses pass their
+	 * checks. Keys the shape does not define are not read, so they do not count here.
 	 *
 	 * @param array<string, mixed>|null $policy Billing payload.
 	 */
 	public static function is_billable( ?array $policy ): bool {
-		return ! self::validate( $policy )->has_errors();
+		$errors = new WP_Error();
+		self::validate_fields( $errors, $policy );
+
+		return ! $errors->has_errors();
 	}
 
 	/**
-	 * Problems that keep a `billing_policy` payload from being billed, every one at once, in
-	 * field order. Each error carries a validation error code, a translated field-free
-	 * message and `field` (dot path, such as `billing_policy.trial_duration.unit`) / `params` data.
+	 * Write check of a `billing_policy` payload, every problem at once: field checks in field
+	 * order, then keys the shape does not define. Each error carries a validation error code, a
+	 * translated field-free message and `field` (dot path, such as
+	 * `billing_policy.trial_duration.unit`) / `params` data.
 	 *
 	 * @param array<string, mixed>|null $policy Billing payload.
-	 * @return WP_Error Validation errors; none when billable.
+	 * @return WP_Error Validation errors; none when valid.
 	 */
 	public static function validate( ?array $policy ): WP_Error {
 		$errors = new WP_Error();
+		self::validate_fields( $errors, $policy );
+		if ( null === $policy ) {
+			return $errors;
+		}
 
+		$trial = $policy['trial_duration'] ?? null;
+		if ( ValidationErrors::is_json_object( $trial ) ) {
+			ValidationErrors::validate_additional_properties( $errors, self::FIELD . '.trial_duration', $trial, self::TRIAL_KEYS );
+		}
+		ValidationErrors::validate_additional_properties( $errors, self::FIELD, $policy, self::KEYS );
+
+		return $errors;
+	}
+
+	/**
+	 * Add the errors of the fields billing uses, in field order; a missing payload is `required`.
+	 *
+	 * @param WP_Error                  $errors Error collector.
+	 * @param array<string, mixed>|null $policy Billing payload.
+	 */
+	private static function validate_fields( WP_Error $errors, ?array $policy ): void {
 		if ( null === $policy ) {
 			ValidationErrors::add_required( $errors, self::FIELD );
-			return $errors;
+			return;
 		}
 
 		self::validate_unit( $errors, $policy, 'period', self::FIELD . '.period' );
@@ -221,23 +250,16 @@ final class BillingTerms {
 		self::validate_cycle_bounds( $errors, $policy );
 
 		$trial = $policy['trial_duration'] ?? null;
-		if ( null !== $trial && ! is_array( $trial ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				self::FIELD . '.trial_duration',
-				__( 'Must be an object or null.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'object' ]
-			);
-		} elseif ( is_array( $trial ) ) {
-			self::validate_count( $errors, $trial, 'length', self::FIELD . '.trial_duration.length' );
-			self::validate_unit( $errors, $trial, 'unit', self::FIELD . '.trial_duration.unit' );
-			ValidationErrors::validate_additional_properties( $errors, self::FIELD . '.trial_duration', $trial, self::TRIAL_KEYS );
+		if ( null === $trial ) {
+			return;
+		}
+		if ( ! ValidationErrors::is_json_object( $trial ) ) {
+			ValidationErrors::add_not_object_or_null( $errors, self::FIELD . '.trial_duration' );
+			return;
 		}
 
-		ValidationErrors::validate_additional_properties( $errors, self::FIELD, $policy, self::KEYS );
-
-		return $errors;
+		self::validate_count( $errors, $trial, 'length', self::FIELD . '.trial_duration.length' );
+		self::validate_unit( $errors, $trial, 'unit', self::FIELD . '.trial_duration.unit' );
 	}
 
 	/**

@@ -48,6 +48,17 @@ final class ValidationErrors {
 	}
 
 	/**
+	 * Whether a decoded JSON value is an object: an array that is not a non-empty list
+	 * (`{}` decodes to an empty array).
+	 *
+	 * @param mixed $value Raw value.
+	 * @phpstan-assert-if-true array<array-key, mixed> $value
+	 */
+	public static function is_json_object( $value ): bool {
+		return is_array( $value ) && ( [] === $value || ! array_is_list( $value ) );
+	}
+
+	/**
 	 * Add a `required` error.
 	 *
 	 * @param WP_Error $errors Error collector.
@@ -87,6 +98,22 @@ final class ValidationErrors {
 			$field,
 			__( 'Must be a string.', 'woocommerce-subscriptions-lite' ),
 			[ 'type' => 'string' ]
+		);
+	}
+
+	/**
+	 * Add an `invalid_type` error for a value that is neither an object nor null.
+	 *
+	 * @param WP_Error $errors Error collector.
+	 * @param string   $field  Field path.
+	 */
+	public static function add_not_object_or_null( WP_Error $errors, string $field ): void {
+		self::add(
+			$errors,
+			ValidationErrorCode::INVALID_TYPE,
+			$field,
+			__( 'Must be an object or null.', 'woocommerce-subscriptions-lite' ),
+			[ 'type' => 'object' ]
 		);
 	}
 

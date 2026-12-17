@@ -5,9 +5,6 @@
  * Applies a plan's one {@see PricingTerms} discount, the same on every payment:
  *  - `percentage`   -> `price * (100 - value) / 100`
  *  - `fixed_amount` -> `max(0, price - value)`
- *  - `price`        -> `value` (replaces the price)
- *
- * One-time fees are not applied here.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Pricing
  */
@@ -66,8 +63,6 @@ final class PriceCalculator {
 				return $base_price * ( 100 - $discount['value'] ) / 100;
 			case PricingTerms::TYPE_FIXED_AMOUNT:
 				return max( 0.0, $base_price - $discount['value'] );
-			case PricingTerms::TYPE_PRICE:
-				return $discount['value'];
 		}
 
 		return $base_price;

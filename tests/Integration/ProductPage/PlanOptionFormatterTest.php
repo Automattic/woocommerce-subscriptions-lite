@@ -41,8 +41,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'pricing_policy' => null === $discount ? null : [
-					'discount'      => $discount,
-					'one_time_fees' => [],
+					'discount' => $discount,
 				],
 			]
 		);
@@ -97,7 +96,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		$this->assertSame( '$15.00 / month ($5.00 off)', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
 	}
 
-	public function test_price_replacement_below_base_shows_the_difference(): void {
+	public function test_a_stored_set_price_reads_as_no_discount(): void {
 		$plan = $this->make_priced_plan(
 			[
 				'type'  => 'price',
@@ -105,18 +104,8 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$12.00 / month ($8.00 off)', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
-	}
-
-	public function test_price_replacement_increase_gets_no_suffix(): void {
-		$plan = $this->make_priced_plan(
-			[
-				'type'  => 'price',
-				'value' => 15.0,
-			]
-		);
-
-		$this->assertSame( '$15.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 10.0 ) ) );
+		$this->assertSame( '$20.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan ) );
 	}
 
 	public function test_an_unknown_discount_type_renders_price_and_frequency_only(): void {
@@ -128,7 +117,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
-		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan, 24.0 ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan ) );
 	}
 
 	public function test_no_pricing_policy_renders_price_and_frequency_only(): void {
@@ -189,8 +178,8 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_format_discount_returns_the_placeholder_when_there_is_nothing_to_show(): void {
-		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( null ), 24.0 ) );
-		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( [] ), 24.0 ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( null ) ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( [] ) ) );
 	}
 
 	public function test_format_discount_returns_the_discount_string(): void {
@@ -201,7 +190,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '10% off', PlanOptionFormatter::format_discount( $plan, 24.0 ) );
+		$this->assertSame( '10% off', PlanOptionFormatter::format_discount( $plan ) );
 	}
 
 	public function test_a_plan_without_usable_billing_formats_the_price_only(): void {
@@ -243,29 +232,29 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_saved_discounts(): array {
 		return [
-			'percentage'      => [
+			'percentage'       => [
 				[
 					'type'  => 'percentage',
 					'value' => 10,
 				],
 				'10% off',
 			],
-			'amount'          => [
+			'amount'           => [
 				[
 					'type'  => 'fixed_amount',
 					'value' => 5,
 				],
 				'$5.00 off',
 			],
-			'fixed price'     => [
+			'stored set price' => [
 				[
 					'type'  => 'price',
 					'value' => 8,
 				],
-				'$8.00',
+				'',
 			],
-			'no discount'     => [ null, '' ],
-			'a zero discount' => [
+			'no discount'      => [ null, '' ],
+			'a zero discount'  => [
 				[
 					'type'  => 'percentage',
 					'value' => 0,

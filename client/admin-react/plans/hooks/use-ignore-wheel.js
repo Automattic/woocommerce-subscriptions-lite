@@ -1,5 +1,5 @@
 /**
- * Number input helpers.
+ * useIgnoreWheel - keeps the mouse wheel from changing a focused number input.
  */
 
 import { useEffect, useRef } from '@wordpress/element';

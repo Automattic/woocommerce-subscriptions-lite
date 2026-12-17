@@ -1,6 +1,6 @@
 <?php
 /**
- * Test helper: `pricing_policy` discount and fee entries.
+ * Test helper: `pricing_policy` discount entries.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -12,7 +12,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Pricing;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Builds the discount and fee entries of a `pricing_policy` payload.
+ * Builds the discount entry of a `pricing_policy` payload.
  */
 trait BuildsPricingPolicies {
 
@@ -32,36 +32,5 @@ trait BuildsPricingPolicies {
 			],
 			$extra
 		);
-	}
-
-	/**
-	 * A fee with every key, as the editor writes it.
-	 *
-	 * @param array<string, mixed> $overrides Keys to replace or add.
-	 * @return array<string, mixed>
-	 */
-	private static function fee( array $overrides = [] ): array {
-		return array_merge(
-			[
-				'kind'      => 'setup',
-				'amount'    => 5,
-				'taxable'   => true,
-				'tax_class' => '',
-			],
-			$overrides
-		);
-	}
-
-	/**
-	 * A fee without one of its keys.
-	 *
-	 * @param string $key Key to drop.
-	 * @return array<string, mixed>
-	 */
-	private static function fee_without( string $key ): array {
-		$fee = self::fee();
-		unset( $fee[ $key ] );
-
-		return $fee;
 	}
 }

@@ -88,7 +88,7 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'day', $config['definitions']['billing_units'][0]['value'] );
 
 		// One discount per plan: no Buy one, get one type and no "Applies to" scopes.
-		$this->assertSame( [ 'percentage', 'fixed_amount', 'price' ], array_column( $config['definitions']['pricing_types'], 'value' ) );
+		$this->assertSame( [ 'percentage', 'fixed_amount' ], array_column( $config['definitions']['pricing_types'], 'value' ) );
 		$this->assertArrayNotHasKey( 'pricing_scopes', $config['definitions'] );
 
 		// Currency is no longer duplicated here: the client reads WooCommerce's

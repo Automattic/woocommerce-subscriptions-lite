@@ -118,16 +118,14 @@ final class Schedule {
 	}
 
 	/**
-	 * The discount row, labelled "Fixed price" for a fixed price so its amount does not read as
-	 * money off; none when there is no discount to show.
+	 * The discount row; none when there is no discount to show.
 	 *
 	 * @param PricingTerms $terms    The contract's saved pricing terms.
 	 * @param string       $currency The contract's currency code.
 	 * @return array<int, array{label: string, value: string}>
 	 */
 	private static function discount_rows( PricingTerms $terms, string $currency ): array {
-		$saved = $terms->get_discount();
-		if ( null === $saved ) {
+		if ( null === $terms->get_discount() ) {
 			return [];
 		}
 
@@ -138,7 +136,7 @@ final class Schedule {
 
 		return [
 			[
-				'label' => PricingTerms::TYPE_PRICE === $saved['type'] ? __( 'Fixed price', 'woocommerce-subscriptions-lite' ) : __( 'Discount', 'woocommerce-subscriptions-lite' ),
+				'label' => __( 'Discount', 'woocommerce-subscriptions-lite' ),
 				'value' => wp_kses_post( $text ),
 			],
 		];

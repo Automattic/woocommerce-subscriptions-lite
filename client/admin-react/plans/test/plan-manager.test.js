@@ -76,7 +76,7 @@ const PLAN = { id: 7, name: 'Monthly', status: 'archived' };
 
 const POLICIES = {
 	billing_policy: { period: 'month', interval: 1 },
-	pricing_policy: { discount: null, one_time_fees: [] },
+	pricing_policy: { discount: null },
 };
 
 const ARCHIVED_TWIN = {

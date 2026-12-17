@@ -17,7 +17,7 @@ describe( 'getSaveErrorMessages', () => {
 					billing_policy:
 						'billing_policy.min_cycles: Must be less than or equal to 2.',
 					pricing_policy:
-						'pricing_policy.discount.value: Must not be negative. pricing_policy.one_time_fees.0.amount: Must not be negative.',
+						'pricing_policy.discount.value: Must not be negative. pricing_policy.discount.custom_key: Not a supported field.',
 				},
 				errors: {
 					'billing_policy.min_cycles': [
@@ -34,11 +34,11 @@ describe( 'getSaveErrorMessages', () => {
 							params: { min: 0 },
 						},
 					],
-					'pricing_policy.one_time_fees.0.amount': [
+					'pricing_policy.discount.custom_key': [
 						{
-							code: 'out_of_bounds',
-							message: 'Must not be negative.',
-							params: { min: 0 },
+							code: 'additional_properties_forbidden',
+							message: 'Not a supported field.',
+							params: {},
 						},
 					],
 				},
@@ -48,7 +48,7 @@ describe( 'getSaveErrorMessages', () => {
 		expect( getSaveErrorMessages( error, FALLBACK ) ).toEqual( [
 			'billing_policy.min_cycles: Must be less than or equal to 2.',
 			'pricing_policy.discount.value: Must not be negative.',
-			'pricing_policy.one_time_fees.0.amount: Must not be negative.',
+			'pricing_policy.discount.custom_key: Not a supported field.',
 		] );
 	} );
 

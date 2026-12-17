@@ -101,7 +101,7 @@ export function formatDiscount( plan, currency = config.currency ) {
 			value
 		);
 	}
-	if ( discount.type === 'fixed_amount' || discount.type === 'price' ) {
+	if ( discount.type === 'fixed_amount' ) {
 		return formatCurrency( value, currency );
 	}
 
