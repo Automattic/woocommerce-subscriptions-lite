@@ -83,8 +83,10 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 		$this->assertSame( '/wc/v3/subscriptions-engine/plans', $config['restBase'] );
 		$this->assertSame( 'woocommerce-subscriptions-lite', $config['extensionSlug'] );
 		$this->assertSame( '/wc/v3/subscriptions-lite/plans/reorder', $config['orderPath'] );
+		$this->assertSame( '/wc/v3/subscriptions-lite/plans/{id}/off-sale-products', $config['offSaleProductsPath'] );
 		$this->assertSame( [ 7, 3 ], $config['planOrder'] );
-		$this->assertSame( [ 'active', 'archived' ], array_column( $config['definitions']['statuses'], 'value' ) );
+		$this->assertArrayNotHasKey( 'defaultStatus', $config, 'Lite never sends a plan status.' );
+		$this->assertArrayNotHasKey( 'statuses', $config['definitions'] );
 		$this->assertSame( 'day', $config['definitions']['billing_units'][0]['value'] );
 
 		// A plan has one discount, a percentage or a fixed amount, and it applies to every payment.

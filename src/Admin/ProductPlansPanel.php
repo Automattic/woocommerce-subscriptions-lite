@@ -30,7 +30,6 @@ use RuntimeException;
 use WC_Admin_Meta_Boxes;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
@@ -149,13 +148,8 @@ final class ProductPlansPanel {
 		$plans         = [];
 		$plans_failed  = false;
 		try {
-			$active_plans = Plans::list(
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ACTIVE,
-				]
-			);
-			$plans        = ( new PlanOrder() )->sort( $active_plans );
+			$lite_plans = Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
+			$plans      = ( new PlanOrder() )->sort( $lite_plans );
 		} catch ( RuntimeException $e ) {
 			$plans_failed = true;
 			self::log_read_failure( sprintf( 'failed to read the plans for the panel of product %d', $product_id ), $e );
