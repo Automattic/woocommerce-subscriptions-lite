@@ -173,7 +173,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '2026-02-27 21:00:00', $contracts[0]->get_next_payment_gmt(), '28 Feb 08:00 in Sydney.' );
 	}
 
-	public function test_a_stored_trial_does_not_delay_the_first_renewal(): void {
+	public function test_a_stored_trial_and_minimum_are_ignored_at_checkout(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_unvalidated_plan(
 			'month',
@@ -187,6 +187,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 						'length' => 14,
 						'unit'   => 'day',
 					],
+					'min_cycles'     => 2,
 				],
 			]
 		);

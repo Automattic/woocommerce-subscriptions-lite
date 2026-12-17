@@ -16,8 +16,8 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Adds an error with the `field` and `params` data the engine's errors carry, so the
- * plans REST route reports Lite's errors and the engine's the same way. The errors the
- * billing and pricing checks share have one builder each, so each message has one string.
+ * plans REST route reports Lite's errors and the engine's the same way. Each error the
+ * billing or pricing checks add has one builder here, so each message has one string.
  */
 final class ValidationErrors {
 

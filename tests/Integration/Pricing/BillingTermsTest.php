@@ -10,7 +10,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Pricing;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Support\ValidationErrorCode;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDate;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -95,43 +94,14 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Plans are read strictly: a payload contract creation cannot parse is not billable.
+	 * A cycle limit that is not a real integer from 1 is not billable, so the plan reads as no terms.
 	 *
 	 * @dataProvider provide_unbillable_cycle_limits
 	 *
-	 * @param array<string, mixed> $billing_policy Plan billing payload.
-	 */
-	public function test_an_unbillable_cycle_limit_reads_as_no_terms( array $billing_policy ): void {
-		$this->assertNull( BillingTerms::from_plan( $this->foreign_plan( $billing_policy ) ) );
-	}
-
-	/**
-	 * @return array<string, array{0: array<string, mixed>}>
-	 */
-	public function provide_unbillable_cycle_limits(): array {
-		return [
-			'zero max cycles'     => [ self::month_with( [ 'max_cycles' => 0 ] ) ],
-			'negative max cycles' => [ self::month_with( [ 'max_cycles' => -1 ] ) ],
-		];
-	}
-
-	/**
-	 * A cycle limit that is not a real integer is not billable, so the plan reads as no terms.
-	 *
-	 * @dataProvider provide_non_integer_cycle_limits
-	 *
 	 * @param mixed $max_cycles Stored cycle limit.
 	 */
-	public function test_a_non_integer_cycle_limit_reads_as_no_terms( $max_cycles ): void {
-		$terms = BillingTerms::from_plan(
-			$this->foreign_plan(
-				[
-					'period'     => 'month',
-					'interval'   => 1,
-					'max_cycles' => $max_cycles,
-				]
-			)
-		);
+	public function test_an_unbillable_cycle_limit_reads_as_no_terms( $max_cycles ): void {
+		$terms = BillingTerms::from_plan( $this->foreign_plan( self::month_with( [ 'max_cycles' => $max_cycles ] ) ) );
 
 		$this->assertNull( $terms );
 	}
@@ -139,8 +109,10 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	/**
 	 * @return array<string, array{0: mixed}>
 	 */
-	public function provide_non_integer_cycle_limits(): array {
+	public function provide_unbillable_cycle_limits(): array {
 		return [
+			'zero'         => [ 0 ],
+			'negative'     => [ -1 ],
 			'digits'       => [ '6' ],
 			'plus sign'    => [ '+6' ],
 			'leading zero' => [ '06' ],

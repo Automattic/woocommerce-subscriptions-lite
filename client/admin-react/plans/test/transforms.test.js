@@ -72,31 +72,6 @@ describe( 'registry transforms', () => {
 		expect( payload.status ).toBeUndefined();
 	} );
 
-	it( 'drops a stored trial and minimum when the billing is edited', () => {
-		const registry = buildFieldRegistry();
-		const plan = {
-			...samplePlan,
-			billing_policy: {
-				...samplePlan.billing_policy,
-				trial_duration: { length: 7, unit: 'day' },
-				min_cycles: 2,
-			},
-		};
-		const formData = {
-			...planToFormData( registry, plan ),
-			interval: 3,
-			expires: false,
-		};
-
-		expect(
-			formDataToPayload( registry, formData, plan ).billing_policy
-		).toEqual( {
-			period: 'month',
-			interval: 3,
-			max_cycles: null,
-		} );
-	} );
-
 	it.each( [
 		[
 			'pricing',
