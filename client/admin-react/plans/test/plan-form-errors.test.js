@@ -22,7 +22,6 @@ jest.mock( '../config', () => ( {
 	config: {
 		restBase: '/wc/v3/subscriptions-engine/plans',
 		extensionSlug: 'woocommerce-subscriptions-lite',
-		defaultStatus: 'active',
 		currency: {
 			code: 'USD',
 			symbol: '$',

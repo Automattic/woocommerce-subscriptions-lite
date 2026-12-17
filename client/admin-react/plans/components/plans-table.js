@@ -24,12 +24,12 @@ import {
 	dragHandle,
 	pencil,
 	trash,
-	undo,
 } from '@wordpress/icons';
+import { DeletePlanModal } from './delete-plan-modal';
 
 /**
- * Build DataViews fields from the registry's list columns plus status,
- * prefixed with a synthetic drag-handle (grip) column.
+ * Build DataViews fields from the registry's list columns, prefixed with a
+ * synthetic drag-handle (grip) column.
  *
  * All columns are plain: no sorting, hiding, or filtering affordances -
  * the Lite plan display order is the only ordering.
@@ -80,18 +80,6 @@ function useTableFields( registry, definitions ) {
 				} );
 			} );
 
-		fields.push( {
-			id: 'status',
-			label: __( 'Status', 'woocommerce-subscriptions-lite' ),
-			getValue: ( { item } ) =>
-				definitions.statuses.find(
-					( status ) => status.value === item.status
-				)?.label || item.status,
-			enableSorting: false,
-			enableHiding: false,
-			filterBy: false,
-		} );
-
 		const columnIds = fields.map( ( field ) => field.id );
 
 		return { fields, columnIds };
@@ -108,8 +96,7 @@ function useTableFields( registry, definitions ) {
  * @param {Object}        props.paginationInfo Pagination info.
  * @param {boolean}       props.isLoading      Whether the list is loading.
  * @param {Function}      props.onEdit         Edit callback.
- * @param {Function}      props.onArchive      Archive callback.
- * @param {Function}      props.onRestore      Restore callback.
+ * @param {Function}      props.onDelete       Delete callback; the confirmation awaits it.
  * @param {Function}      props.onReorder      Reorder callback, receives id array.
  * @return {Object} PlansTable component.
  */
@@ -122,8 +109,7 @@ export function PlansTable( {
 	paginationInfo,
 	isLoading,
 	onEdit,
-	onArchive,
-	onRestore,
+	onDelete,
 	onReorder,
 } ) {
 	const { fields, columnIds } = useTableFields( registry, definitions );
@@ -178,18 +164,21 @@ export function PlansTable( {
 				callback: ( items ) => onEdit( items[ 0 ] ),
 			},
 			{
-				id: 'archive',
-				label: __( 'Archive', 'woocommerce-subscriptions-lite' ),
+				id: 'delete',
+				label: __( 'Delete', 'woocommerce-subscriptions-lite' ),
 				icon: <Icon icon={ trash } />,
-				isEligible: ( item ) => item.status !== 'archived',
-				callback: ( items ) => onArchive( items[ 0 ] ),
-			},
-			{
-				id: 'restore',
-				label: __( 'Restore', 'woocommerce-subscriptions-lite' ),
-				icon: <Icon icon={ undo } />,
-				isEligible: ( item ) => item.status === 'archived',
-				callback: ( items ) => onRestore( items[ 0 ] ),
+				isDestructive: true,
+				modalHeader: __(
+					'Delete plan?',
+					'woocommerce-subscriptions-lite'
+				),
+				RenderModal: ( { items, closeModal } ) => (
+					<DeletePlanModal
+						items={ items }
+						closeModal={ closeModal }
+						onDelete={ onDelete }
+					/>
+				),
 			},
 			{
 				id: 'move-up',
@@ -215,7 +204,7 @@ export function PlansTable( {
 				callback: ( items ) => move( items[ 0 ], 'down' ),
 			},
 		],
-		[ move, onArchive, onEdit, onRestore, localPlans ]
+		[ move, onDelete, onEdit, localPlans ]
 	);
 
 	// HTML5 drag-and-drop, wired outside JSX because DataViews owns its DOM.

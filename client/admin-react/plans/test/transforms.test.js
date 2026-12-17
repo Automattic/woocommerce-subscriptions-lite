@@ -21,7 +21,6 @@ const samplePlan = {
 	pricing_policy: {
 		discount: { type: 'percentage', value: 10 },
 	},
-	status: 'active',
 };
 
 describe( 'registry transforms', () => {
@@ -132,11 +131,11 @@ describe( 'registry transforms', () => {
 		} );
 	} );
 
-	it( 'sets the default status when creating', () => {
+	it( 'sends no status when creating', () => {
 		const registry = buildFieldRegistry();
 		const formData = makeDefaultFormData( registry );
 		const payload = formDataToPayload( registry, formData, null );
-		expect( payload.status ).toBe( 'active' );
+		expect( payload.status ).toBeUndefined();
 	} );
 
 	it( 'reports validation errors from descriptors', () => {

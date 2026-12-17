@@ -22,7 +22,6 @@ jest.mock( '../config', () => ( {
 	config: {
 		restBase: '/wc/v3/subscriptions-engine/plans',
 		extensionSlug: 'woocommerce-subscriptions-lite',
-		defaultStatus: 'active',
 		currency: {
 			code: 'USD',
 			symbol: '$',
@@ -41,7 +40,6 @@ const storedPlan = {
 	pricing_policy: {
 		discount: { type: 'percentage', value: 10 },
 	},
-	status: 'active',
 };
 
 describe( 'PlanForm name field', () => {
