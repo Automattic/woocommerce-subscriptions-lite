@@ -432,7 +432,23 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 		$this->add_product_on_five_off_plan();
 
+		// Registered after CartPlanHooks at the same priority, so it runs after the plan is attached.
 		$this->assertSame( 15.0, $read, 'Read after the line is put on its plan, before the totals.' );
+	}
+
+	public function test_a_line_is_not_on_its_plan_before_the_add_to_cart_attach_point(): void {
+		$read = null;
+		add_action(
+			'woocommerce_add_to_cart',
+			static function ( $cart_item_key ) use ( &$read ): void {
+				$read = (float) WC()->cart->get_cart_contents()[ $cart_item_key ]['data']->get_price();
+			},
+			18
+		);
+
+		$this->add_product_on_five_off_plan();
+
+		$this->assertSame( 20.0, $read, 'The plan is attached at priority 19, not earlier.' );
 	}
 
 	public function test_a_price_a_per_item_filter_sets_on_add_is_the_base_of_the_plan(): void {
@@ -448,6 +464,23 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$key = $this->add_product_on_five_off_plan();
 		WC()->cart->calculate_totals();
 
+		$this->assertSame( 17.0, self::line_price( $key ), '$5 off $20 plus $2, the plan applied once.' );
+	}
+
+	public function test_a_price_a_per_item_filter_sets_on_session_load_is_the_base_of_the_plan(): void {
+		$key = $this->add_product_on_five_off_plan();
+		add_filter(
+			'woocommerce_get_cart_item_from_session',
+			static function ( $cart_item ) {
+				$cart_item['data']->set_price( (float) $cart_item['data']->get_price() + 2 );
+				return $cart_item;
+			}
+		);
+		$totals_so_far = did_action( 'woocommerce_before_calculate_totals' );
+
+		( new WC_Cart_Session( WC()->cart ) )->get_cart_from_session();
+
+		$this->assertSame( $totals_so_far, did_action( 'woocommerce_before_calculate_totals' ), 'The totals did not run.' );
 		$this->assertSame( 17.0, self::line_price( $key ), '$5 off $20 plus $2, the plan applied once.' );
 	}
 
@@ -580,28 +613,10 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 		$this->assertNotFalse( has_filter( 'woocommerce_add_to_cart_validation' ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_add_cart_item_data' ) );
-		$this->assertTrue( self::is_hooked_at( 'woocommerce_add_to_cart', 19 ) );
-		$this->assertTrue( self::is_hooked_at( 'woocommerce_cart_loaded_from_session', 5 ) );
+		$this->assertSame( 19, $this->get_hook_priority( 'woocommerce_add_to_cart', CartPlanHooks::class ) );
+		$this->assertSame( 5, $this->get_hook_priority( 'woocommerce_cart_loaded_from_session', CartPlanHooks::class ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_before_calculate_totals' ) );
 		$this->assertNotFalse( has_action( 'woocommerce_checkout_create_order_line_item' ) );
-	}
-
-	/**
-	 * Whether a `CartPlanHooks` method is hooked to a hook at a priority.
-	 *
-	 * @param string $hook     Hook name.
-	 * @param int    $priority Priority.
-	 */
-	private static function is_hooked_at( string $hook, int $priority ): bool {
-		global $wp_filter;
-
-		foreach ( $wp_filter[ $hook ]->callbacks[ $priority ] ?? [] as $callback ) {
-			if ( is_array( $callback['function'] ) && $callback['function'][0] instanceof CartPlanHooks ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 
 	public function test_the_saved_terms_are_not_shown_with_the_order_line(): void {

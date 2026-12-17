@@ -69,7 +69,7 @@ final class Bootstrap {
 		ProductPage\CatalogButton::register();
 
 		// Product lists and other price HTML: a simple product with plans shows its plan prices,
-		// except where a grouped, bundle, composite or Mix and Match product renders its items.
+		// except where a supported container product renders its items (ContainerProducts).
 		ProductPage\CatalogPrice::register();
 		Compatibility\ContainerProducts::register();
 

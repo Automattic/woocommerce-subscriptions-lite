@@ -124,6 +124,26 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	protected $logged_sources = [];
 
 	/**
+	 * The priority at which a method of a class is hooked to a hook, or null when none is.
+	 *
+	 * @param string $hook  Hook name.
+	 * @param string $class Class name of the callback's object or static class.
+	 */
+	protected function get_hook_priority( string $hook, string $class ): ?int {
+		global $wp_filter;
+
+		foreach ( $wp_filter[ $hook ]->callbacks ?? [] as $priority => $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( is_array( $callback['function'] ) && is_a( $callback['function'][0], $class, true ) ) {
+					return (int) $priority;
+				}
+			}
+		}
+
+		return null;
+	}
+
+	/**
 	 * Record every message the WooCommerce logger receives from now on into
 	 * {@see self::$logged_messages}, and its source into {@see self::$logged_sources}. The filter
 	 * runs once per log handler, so only the first handler class's pass is recorded: one entry per log call.

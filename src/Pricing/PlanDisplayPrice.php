@@ -127,8 +127,7 @@ final class PlanDisplayPrice {
 	}
 
 	/**
-	 * The base plan's saving at the tax display price. When every plan is a discount, the
-	 * cheapest plan saves the most.
+	 * The base plan's saving at the tax display price.
 	 */
 	public function get_base_plan_saving(): float {
 		return $this->to_display( $this->savings[ $this->base_key ] );

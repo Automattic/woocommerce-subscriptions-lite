@@ -64,15 +64,7 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_register_wires_the_filter_at_priority_9999(): void {
-		global $wp_filter;
-
-		$callbacks = $wp_filter['woocommerce_get_price_html']->callbacks[9999] ?? [];
-		$found     = false;
-		foreach ( $callbacks as $callback ) {
-			$found = $found || ( is_array( $callback['function'] ) && $callback['function'][0] instanceof CatalogPrice );
-		}
-
-		$this->assertTrue( $found );
+		$this->assertSame( 9999, $this->get_hook_priority( 'woocommerce_get_price_html', CatalogPrice::class ) );
 	}
 
 	public function test_a_subscription_only_product_with_one_plan_shows_the_plan_price(): void {
@@ -187,6 +179,8 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		ob_start();
 		woocommerce_grouped_add_to_cart();
 		$list = (string) ob_get_clean();
+
+		unset( $GLOBALS['product'] );
 
 		$this->assertStringContainsString( self::woocommerce_price_html( $child ), $list );
 		$this->assertStringNotContainsString( '/ month', self::as_text( $list ) );

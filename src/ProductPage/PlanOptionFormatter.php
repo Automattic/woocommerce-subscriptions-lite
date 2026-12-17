@@ -86,8 +86,8 @@ final class PlanOptionFormatter {
 	/**
 	 * Catalog suffix of a product sold both ways, after WooCommerce's own price. With two or
 	 * more plans that are all discounts: `or subscribe to save 10%` (`up to` when the savings
-	 * differ, with the base plan's saving, the largest). Otherwise `or $18.00 / month` with one plan, or
-	 * `available on subscription from $15.00 / month` with several. Carries wc_price() HTML.
+	 * differ). Otherwise `or $18.00 / month` with one plan, or `available on subscription
+	 * from $15.00 / month` with several. Carries wc_price() HTML.
 	 *
 	 * @param array<int, PlanView> $plans   The product's plans in display order; not empty.
 	 * @param WC_Product           $product Product the plans apply to.
@@ -111,8 +111,8 @@ final class PlanOptionFormatter {
 
 	/**
 	 * `or subscribe to save X`, with `up to` when the savings differ. X is the base plan's
-	 * saving, the largest when every plan is a discount: the percentage of a percentage plan,
-	 * or the saved amount of a fixed amount plan.
+	 * saving: the percentage of a percentage plan, or the saved amount of a fixed amount plan.
+	 * When every plan is a discount, the base (cheapest) plan saves the most, so X is the largest.
 	 *
 	 * @param PlanDisplayPrice $prices The product's plans, all of them discounts.
 	 */

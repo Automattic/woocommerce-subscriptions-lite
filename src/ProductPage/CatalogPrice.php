@@ -6,7 +6,7 @@
  * A product sold only on plans shows its cheapest plan's price instead of WooCommerce's
  * price; a product sold both ways keeps WooCommerce's price and gains a plan suffix. The
  * wording comes from {@see PlanOptionFormatter}. The product's own page, and the items a
- * grouped, bundle, composite or Mix and Match product renders, keep WooCommerce's price.
+ * container product renders ({@see ContainerProducts}), keep WooCommerce's price.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
  */
