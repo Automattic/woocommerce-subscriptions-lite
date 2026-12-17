@@ -22,7 +22,7 @@ import { useId } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { config } from '../../config';
 import { FormErrorMessage } from '../controls/form-error-message';
-import { blurOnWheel } from '../../utils/number-input';
+import { useIgnoreWheel } from '../../utils/number-input';
 
 /**
  * Build the value input's affix props for the selected pricing type.
@@ -79,6 +79,7 @@ export function DiscountEdit( {
 	definitions,
 } ) {
 	const errorIdBase = useId();
+	const valueRef = useIgnoreWheel();
 	const valueErrorId = `${ errorIdBase }-value-error`;
 	const typeOptions = definitions.pricingTypes.map( ( type ) => ( {
 		label: type.label,
@@ -90,6 +91,7 @@ export function DiscountEdit( {
 			<div className="wc-subscriptions-lite-plans__field-row">
 				<InputControl
 					__next40pxDefaultSize
+					ref={ valueRef }
 					type="number"
 					label={ __( 'Discount', 'woocommerce-subscriptions-lite' ) }
 					aria-label={ sprintf(
@@ -104,7 +106,6 @@ export function DiscountEdit( {
 						onChange( { pricingValue: value ?? '' } )
 					}
 					onBlur={ onBlur }
-					onWheel={ blurOnWheel }
 					min={ 0 }
 					max={ data.pricingType === 'percentage' ? 100 : undefined }
 					step={ 0.01 }

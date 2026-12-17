@@ -3,7 +3,7 @@
  *
  * Browsers step a focused number input when the wheel turns over it, so a
  * merchant scrolling the page would change the value without noticing. The
- * plan editor's number inputs drop focus on wheel instead.
+ * plan editor's number inputs cancel the wheel while focused, and keep focus.
  */
 
 // React.act is test-only and not re-exported by @wordpress/element; react
@@ -53,15 +53,20 @@ describe( 'number inputs on wheel', () => {
 		return container.querySelector( 'input[type="number"]' );
 	};
 
+	// Returns whether the wheel was cancelled.
 	const wheel = ( input ) => {
-		act( () => {
-			input.dispatchEvent(
-				new window.WheelEvent( 'wheel', { bubbles: true, deltaY: 100 } )
-			);
+		const event = new window.WheelEvent( 'wheel', {
+			bubbles: true,
+			cancelable: true,
+			deltaY: 100,
 		} );
+		act( () => {
+			input.dispatchEvent( event );
+		} );
+		return event.defaultPrevented;
 	};
 
-	it( 'drops focus from the focused discount value', () => {
+	it( 'cancels the wheel on the focused discount value', () => {
 		const onChange = jest.fn();
 		const input = render(
 			<DiscountEdit
@@ -75,26 +80,24 @@ describe( 'number inputs on wheel', () => {
 		act( () => input.focus() );
 		expect( document.activeElement ).toBe( input );
 
-		wheel( input );
-
-		expect( document.activeElement ).not.toBe( input );
+		expect( wheel( input ) ).toBe( true );
+		expect( document.activeElement ).toBe( input );
 		expect( input.value ).toBe( '10' );
 		expect( onChange ).not.toHaveBeenCalled();
 	} );
 
-	it( 'drops focus from a focused number control', () => {
+	it( 'cancels the wheel on a focused number control', () => {
 		const input = render(
 			<NumberControl label="Frequency" value="2" onChange={ () => {} } />
 		);
 		act( () => input.focus() );
 
-		wheel( input );
-
-		expect( document.activeElement ).not.toBe( input );
+		expect( wheel( input ) ).toBe( true );
+		expect( document.activeElement ).toBe( input );
 		expect( input.value ).toBe( '2' );
 	} );
 
-	it( 'leaves focus elsewhere untouched', () => {
+	it( 'lets the wheel scroll when the input is not focused', () => {
 		const input = render(
 			<NumberControl label="Frequency" value="2" onChange={ () => {} } />
 		);
@@ -102,8 +105,7 @@ describe( 'number inputs on wheel', () => {
 		document.body.appendChild( other );
 		other.focus();
 
-		wheel( input );
-
+		expect( wheel( input ) ).toBe( false );
 		expect( document.activeElement ).toBe( other );
 		other.remove();
 	} );

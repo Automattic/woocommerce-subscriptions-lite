@@ -13,7 +13,7 @@ import {
 	__experimentalInputControl as InputControl,
 } from '@wordpress/components';
 import { plus, reset } from '@wordpress/icons';
-import { blurOnWheel } from '../../utils/number-input';
+import { useIgnoreWheel } from '../../utils/number-input';
 
 /**
  * NumberControl component with increment/decrement buttons.
@@ -49,6 +49,7 @@ export function NumberControl( props ) {
 		'aria-invalid': ariaInvalid,
 	} = props;
 	const helpId = useId();
+	const inputRef = useIgnoreWheel();
 	const [ increment, setIncrement ] = useState( 0 );
 	const timeoutRef = useRef( null );
 	const isInitialClick = useRef( false );
@@ -114,13 +115,13 @@ export function NumberControl( props ) {
 		<>
 			<InputControl
 				__next40pxDefaultSize
+				ref={ inputRef }
 				className="wc-subscriptions-lite-plans__number-control"
 				type="number"
 				label={ label }
 				value={ value }
 				onChange={ onChange }
 				onBlur={ onBlur }
-				onWheel={ blurOnWheel }
 				min={ min }
 				max={ max }
 				step={ step }
