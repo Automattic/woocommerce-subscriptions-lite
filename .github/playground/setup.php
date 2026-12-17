@@ -35,12 +35,9 @@ try {
 				'max_cycles' => null,
 			],
 			'pricing_policy' => [
-				'policies' => [
-					[
-						'field' => 'discount',
-						'type'  => 'percentage',
-						'value' => 10,
-					],
+				'discount' => [
+					'type'  => 'percentage',
+					'value' => 10,
 				],
 			],
 		]

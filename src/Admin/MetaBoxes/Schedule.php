@@ -3,7 +3,7 @@
  * Schedule meta box - the contract's billing cadence and schedule dates.
  *
  * A side-column box gathering the "when" of a subscription: the billing cadence,
- * fixed length, native trial and discount read off the contract's saved terms,
+ * fixed length and discount read off the contract's saved terms,
  * followed by the start, next-payment, last-payment and end dates. Kept beside
  * the main detail so the {@see SubscriptionData} box stays a compact status
  * summary, mirroring how the order edit screen keeps schedule-like facts out of
@@ -74,8 +74,8 @@ final class Schedule {
 	}
 
 	/**
-	 * Billing rows: the cadence, the fixed length when the subscription is close-ended, and a
-	 * native trial when present. Empty without valid billing terms.
+	 * Billing rows: the cadence, and the fixed length when the subscription is close-ended.
+	 * Empty without valid billing terms.
 	 *
 	 * @param BillingTerms|null $terms The contract's saved billing terms.
 	 * @return array<int, array{label: string, value: string}>
@@ -106,37 +106,30 @@ final class Schedule {
 			];
 		}
 
-		$trial = $terms->get_trial_duration();
-		if ( null !== $trial ) {
-			$rows[] = [
-				'label' => __( 'Free trial', 'woocommerce-subscriptions-lite' ),
-				'value' => esc_html( Formatting::trial_duration( $trial['length'], $trial['unit'] ) ),
-			];
-		}
-
 		return $rows;
 	}
 
 	/**
-	 * The discount row, labelled "Fixed price" for a fixed price so its amount does not read as
-	 * money off; none when there is no discount to show.
+	 * The discount row; none when there is no discount to show.
 	 *
 	 * @param PricingTerms $terms    The contract's saved pricing terms.
 	 * @param string       $currency The contract's currency code.
 	 * @return array<int, array{label: string, value: string}>
 	 */
 	private static function discount_rows( PricingTerms $terms, string $currency ): array {
-		$discount = PlanOptionFormatter::format_terms_discount( $terms, $currency );
-		if ( '' === $discount ) {
+		if ( null === $terms->get_discount() ) {
 			return [];
 		}
 
-		$is_fixed_price = PricingTerms::TYPE_PRICE === ( $terms->get_policies()[0]['type'] );
+		$text = PlanOptionFormatter::format_terms_discount( $terms, $currency );
+		if ( '' === $text ) {
+			return [];
+		}
 
 		return [
 			[
-				'label' => $is_fixed_price ? __( 'Fixed price', 'woocommerce-subscriptions-lite' ) : __( 'Discount', 'woocommerce-subscriptions-lite' ),
-				'value' => wp_kses_post( $discount ),
+				'label' => __( 'Discount', 'woocommerce-subscriptions-lite' ),
+				'value' => wp_kses_post( $text ),
 			],
 		];
 	}

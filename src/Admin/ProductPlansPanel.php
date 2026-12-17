@@ -167,11 +167,6 @@ final class ProductPlansPanel {
 		$current_mode  = $is_plans_mode ? self::MODE_PLANS : self::MODE_ONE_TIME;
 		$mode_options  = self::mode_options();
 
-		// Base price for the Discount column; a variable product reports its
-		// minimum variation price, matching the PDP picker's seed price.
-		$product    = wc_get_product( $product_id );
-		$base_price = $product instanceof WC_Product ? (float) $product->get_price() : 0.0;
-
 		?>
 		<div id="<?php echo esc_attr( self::PANEL_ID ); ?>" class="panel woocommerce_options_panel hidden">
 			<?php wp_nonce_field( self::NONCE_ACTION, self::NONCE_FIELD ); ?>
@@ -305,7 +300,7 @@ final class ProductPlansPanel {
 											</label>
 										</td>
 										<td><?php echo esc_html( PlanOptionFormatter::format_frequency( $plan ) ); ?></td>
-										<td><?php echo wp_kses_post( PlanOptionFormatter::format_discount( $plan, $base_price ) ); ?></td>
+										<td><?php echo wp_kses_post( PlanOptionFormatter::format_discount( $plan ) ); ?></td>
 									</tr>
 								<?php endforeach; ?>
 							</tbody>

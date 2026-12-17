@@ -27,22 +27,21 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 
 	/**
-	 * Create a plan with the given pricing policies and cadence, unvalidated:
+	 * Create a plan with the given discount and cadence, unvalidated:
 	 * the formatter reads whatever a plan stores.
 	 *
-	 * @param array<int, array<string, mixed>>|null $policies Pricing-policy entries, or null for no pricing policy.
-	 * @param string                                $period   Billing period unit.
-	 * @param int                                   $interval Billing interval count.
+	 * @param array<string, mixed>|null $discount Discount, or null for no pricing policy.
+	 * @param string                    $period   Billing period unit.
+	 * @param int                       $interval Billing interval count.
 	 */
-	private function make_priced_plan( ?array $policies = null, string $period = 'month', int $interval = 1 ): PlanView {
+	private function make_priced_plan( ?array $discount = null, string $period = 'month', int $interval = 1 ): PlanView {
 		return $this->make_unvalidated_plan(
 			$period,
 			$interval,
 			null,
 			[
-				'pricing_policy' => null === $policies ? null : [
-					'policies'      => $policies,
-					'one_time_fees' => [],
+				'pricing_policy' => null === $discount ? null : [
+					'discount' => $discount,
 				],
 			]
 		);
@@ -61,10 +60,8 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	public function test_percentage_discount_matches_the_spec_example_shape(): void {
 		$plan = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'percentage',
-					'value' => 10.0,
-				],
+				'type'  => 'percentage',
+				'value' => 10.0,
 			]
 		);
 
@@ -80,10 +77,8 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	public function test_non_whole_percentage_keeps_its_precision(): void {
 		$plan = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'percentage',
-					'value' => 12.5,
-				],
+				'type'  => 'percentage',
+				'value' => 12.5,
 			]
 		);
 
@@ -93,58 +88,36 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	public function test_fixed_amount_discount(): void {
 		$plan = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'fixed_amount',
-					'value' => 5.0,
-				],
+				'type'  => 'fixed_amount',
+				'value' => 5.0,
 			]
 		);
 
 		$this->assertSame( '$15.00 / month ($5.00 off)', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
 	}
 
-	public function test_price_replacement_below_base_shows_the_difference(): void {
+	public function test_a_stored_set_price_reads_as_no_discount(): void {
 		$plan = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'price',
-					'value' => 12.0,
-				],
+				'type'  => 'price',
+				'value' => 12.0,
 			]
 		);
 
-		$this->assertSame( '$12.00 / month ($8.00 off)', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
+		$this->assertSame( '$20.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan ) );
 	}
 
-	public function test_price_replacement_increase_gets_no_suffix(): void {
+	public function test_an_unknown_discount_type_renders_price_and_frequency_only(): void {
 		$plan = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'price',
-					'value' => 15.0,
-				],
+				'type'  => 'tiered',
+				'value' => 50.0,
 			]
 		);
 
-		$this->assertSame( '$15.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 10.0 ) ) );
-	}
-
-	public function test_an_unknown_lead_entry_is_skipped_and_the_next_valid_entry_leads(): void {
-		$plan = $this->make_priced_plan(
-			[
-				[
-					'type'  => 'tiered',
-					'value' => 50.0,
-				],
-				[
-					'type'  => 'percentage',
-					'value' => 10.0,
-				],
-			]
-		);
-
-		$this->assertSame( '$21.60 / month (10% off)', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
-		$this->assertSame( '10% off', self::as_text( PlanOptionFormatter::format_discount( $plan, 24.0 ) ) );
+		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan ) );
 	}
 
 	public function test_no_pricing_policy_renders_price_and_frequency_only(): void {
@@ -156,38 +129,19 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	public function test_zero_value_adjustments_produce_no_suffix(): void {
 		$percentage = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'percentage',
-					'value' => 0.0,
-				],
+				'type'  => 'percentage',
+				'value' => 0.0,
 			]
 		);
 		$fixed      = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'fixed_amount',
-					'value' => 0.0,
-				],
+				'type'  => 'fixed_amount',
+				'value' => 0.0,
 			]
 		);
 
 		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $percentage, 24.0 ) ) );
 		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $fixed, 24.0 ) ) );
-	}
-
-	public function test_starting_cycle_above_one_appends_the_from_cycle_qualifier(): void {
-		$plan = $this->make_priced_plan(
-			[
-				[
-					'type'           => 'fixed_amount',
-					'value'          => 5.0,
-					'starting_cycle' => 2,
-				],
-			]
-		);
-
-		// Cycle 1 is unaffected by the later-starting policy, so the price is the base.
-		$this->assertSame( '$20.00 / month ($5.00 off (from cycle 2))', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
 	}
 
 	public function test_plural_frequency(): void {
@@ -224,21 +178,19 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_format_discount_returns_the_placeholder_when_there_is_nothing_to_show(): void {
-		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( null ), 24.0 ) );
-		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( [] ), 24.0 ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( null ) ) );
+		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $this->make_priced_plan( [] ) ) );
 	}
 
 	public function test_format_discount_returns_the_discount_string(): void {
 		$plan = $this->make_priced_plan(
 			[
-				[
-					'type'  => 'percentage',
-					'value' => 10.0,
-				],
+				'type'  => 'percentage',
+				'value' => 10.0,
 			]
 		);
 
-		$this->assertSame( '10% off', PlanOptionFormatter::format_discount( $plan, 24.0 ) );
+		$this->assertSame( '10% off', PlanOptionFormatter::format_discount( $plan ) );
 	}
 
 	public function test_a_plan_without_usable_billing_formats_the_price_only(): void {
@@ -249,11 +201,9 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			[
 				'billing_policy' => null,
 				'pricing_policy' => [
-					'policies' => [
-						[
-							'type'  => 'percentage',
-							'value' => 10.0,
-						],
+					'discount' => [
+						'type'  => 'percentage',
+						'value' => 10.0,
 					],
 				],
 			]
@@ -268,76 +218,58 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	/**
 	 * @dataProvider provide_saved_discounts
 	 *
-	 * @param array<int, array<string, mixed>> $policies Pricing entries.
-	 * @param string                           $expected Discount text.
+	 * @param array<string, mixed>|null $discount Stored discount.
+	 * @param string                    $expected Discount text.
 	 */
-	public function test_format_terms_discount( array $policies, string $expected ): void {
-		$terms = PricingTerms::from_array( [ 'policies' => $policies ] );
+	public function test_format_terms_discount( ?array $discount, string $expected ): void {
+		$terms = PricingTerms::from_array( [ 'discount' => $discount ] );
 
 		$this->assertSame( $expected, self::as_text( PlanOptionFormatter::format_terms_discount( $terms, 'USD' ) ) );
 	}
 
 	/**
-	 * @return array<string, array{0: array<int, array<string, mixed>>, 1: string}>
+	 * @return array<string, array{0: array<string, mixed>|null, 1: string}>
 	 */
 	public function provide_saved_discounts(): array {
-		$percentage = [
-			'type'  => 'percentage',
-			'value' => 10,
-		];
-		$amount     = [
-			'type'  => 'fixed_amount',
-			'value' => 5,
-		];
-
 		return [
-			'percentage'                  => [ [ $percentage ], '10% off' ],
-			'amount'                      => [ [ $amount ], '$5.00 off' ],
-			'fixed price'                 => [
+			'percentage'       => [
 				[
-					[
-						'type'  => 'price',
-						'value' => 8,
-					],
+					'type'  => 'percentage',
+					'value' => 10,
 				],
-				'$8.00',
+				'10% off',
 			],
-			'first cycle'                 => [ [ $percentage + [ 'duration_cycles' => 1 ] ], '10% off (first cycle)' ],
-			'several cycles'              => [ [ $amount + [ 'duration_cycles' => 3 ] ], '$5.00 off (3 cycles)' ],
-			'a later start'               => [ [ $percentage + [ 'starting_cycle' => 2 ] ], '10% off (from cycle 2)' ],
-			'limit and start'             => [
+			'amount'           => [
 				[
-					$percentage + [
-						'duration_cycles' => 3,
-						'starting_cycle'  => 2,
-					],
+					'type'  => 'fixed_amount',
+					'value' => 5,
 				],
-				'10% off (3 cycles) (from cycle 2)',
+				'$5.00 off',
 			],
-			'one cycle with a late start' => [
+			'stored set price' => [
 				[
-					$percentage + [
-						'duration_cycles' => 1,
-						'starting_cycle'  => 2,
-					],
+					'type'  => 'price',
+					'value' => 8,
 				],
-				'10% off (1 cycle) (from cycle 2)',
+				'',
 			],
-			'the first entry only'        => [ [ $amount, $percentage ], '$5.00 off' ],
-			'no discount'                 => [ [], '' ],
-			'a zero discount'             => [ [ [ 'value' => 0 ] + $percentage ], '' ],
-			'BOGO'                        => [ [ [ 'type' => 'bogo' ] ], '' ],
+			'no discount'      => [ null, '' ],
+			'a zero discount'  => [
+				[
+					'type'  => 'percentage',
+					'value' => 0,
+				],
+				'',
+			],
 		];
 	}
 
 	public function test_format_terms_discount_uses_the_given_currency(): void {
 		$terms = PricingTerms::from_array(
 			[
-				'policies' => [
-					[
-						'type'  => 'fixed_amount',
-						'value' => 5,
-					],
+				'discount' => [
+					'type'  => 'fixed_amount',
+					'value' => 5,
 				],
 			]
 		);

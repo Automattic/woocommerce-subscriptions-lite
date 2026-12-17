@@ -1282,14 +1282,12 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Build a cycle's renewal order from the items it bills, as the renewal does.
+	 * Build a cycle's renewal order from the contract's items, as the renewal does.
 	 *
 	 * @param ContractView $contract The contract (read with its items and addresses).
 	 * @param CycleView    $cycle    The cycle the order bills.
 	 */
 	protected function build_renewal_order( ContractView $contract, CycleView $cycle ): ?WC_Order {
-		$builder = new RenewalOrderBuilder();
-
-		return $builder->build( $contract, $cycle, $builder->get_billed_items( $contract, $cycle ) );
+		return ( new RenewalOrderBuilder() )->build( $contract, $cycle );
 	}
 }

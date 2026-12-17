@@ -633,7 +633,7 @@ final class ContractCreationHandler {
 			}
 		}
 
-		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $contract->get_items() ?? [] );
+		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract );
 
 		// Null when cycle 1 exists: a resumed draft whose creation was cut short after it.
 		Contracts::add_cycle(

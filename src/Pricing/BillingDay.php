@@ -3,7 +3,7 @@
  * BillingDay - the day of the month a contract's month and year renewals land on, kept in
  * contract meta.
  *
- * Contract creation stores it from the start (or a trial in days or weeks, from its end);
+ * Contract creation stores it from the start;
  * {@see \Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms::get_billing_terms_for()}
  * applies it to the contract's billing terms, so every renewal returns to it in months that
  * have it. A renewal, settlement or reactivation whose due date is more than a day off that

@@ -3,7 +3,7 @@
  * Integration tests for the Schedule meta box.
  *
  * Contracts are seeded through the real checkout path, so the box reads the
- * cadence, length and trial off the contract's saved terms as production does, and
+ * cadence and length off the contract's saved terms as production does, and
  * the schedule dates come from the real contract.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
@@ -103,15 +103,15 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A contract with the terms of a plan that has this pricing entry.
+	 * A contract with the terms of a plan that has this discount.
 	 *
-	 * @param array<string, mixed> $policy    Pricing entry.
+	 * @param array<string, mixed> $discount  Discount.
 	 * @param array<string, mixed> $overrides Other plan fields.
 	 * @return array{0: int, 1: int} Contract id, plan id.
 	 */
-	private function create_discounted_contract( array $policy, array $overrides = [] ): array {
+	private function create_discounted_contract( array $discount, array $overrides = [] ): array {
 		$id   = $this->create_contract( $this->create_customer() );
-		$plan = $this->make_unvalidated_plan( 'month', 1, null, $overrides + [ 'pricing_policy' => [ 'policies' => [ $policy ] ] ] );
+		$plan = $this->make_unvalidated_plan( 'month', 1, null, $overrides + [ 'pricing_policy' => [ 'discount' => $discount ] ] );
 		$this->store_terms( $id, $plan );
 
 		return [ $id, $plan->get_id() ];
@@ -120,9 +120,8 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 	public function test_the_saved_discount_follows_the_billing_rows_and_stays_after_the_plan_is_edited(): void {
 		[ $id, $plan_id ] = $this->create_discounted_contract(
 			[
-				'type'            => 'percentage',
-				'value'           => 10,
-				'duration_cycles' => 3,
+				'type'  => 'percentage',
+				'value' => 10,
 			]
 		);
 		$this->change_plan( $plan_id, 'edited' );
@@ -130,26 +129,24 @@ final class ScheduleTest extends LiteIntegrationTestCase {
 		$text = wp_strip_all_tags( $this->render( $id ) );
 
 		$this->assertStringContainsString( 'Discount', $text );
-		$this->assertStringContainsString( '10% off (3 cycles)', $text );
+		$this->assertStringContainsString( '10% off', $text );
+		$this->assertStringNotContainsString( '10% off (', $text );
 		$this->assertLessThan( strpos( $text, 'Discount' ), strpos( $text, 'Every 1 month' ) );
 		$this->assertLessThan( strpos( $text, 'Start date' ), strpos( $text, 'Discount' ) );
 	}
 
-	public function test_a_fixed_price_is_labelled_as_a_price_not_a_discount(): void {
+	public function test_a_stored_set_price_shows_no_discount_row(): void {
 		[ $id ] = $this->create_discounted_contract(
 			[
-				'type'            => 'price',
-				'value'           => 90,
-				'duration_cycles' => 1,
+				'type'  => 'price',
+				'value' => 90,
 			]
 		);
 
 		$text = html_entity_decode( wp_strip_all_tags( $this->render( $id ) ), ENT_QUOTES );
 
-		$this->assertStringContainsString( 'Fixed price', $text );
-		$this->assertStringContainsString( '$90.00 (first cycle)', $text );
-		$this->assertStringNotContainsString( 'off', $text );
 		$this->assertStringNotContainsString( 'Discount', $text );
+		$this->assertStringNotContainsString( '$90.00', $text );
 	}
 
 	public function test_an_amount_discount_is_in_the_contract_currency(): void {

@@ -115,7 +115,7 @@ final class StoreApiExtension {
 			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $plan ),
 			'billing_period'   => $terms->get_period(),
 			'billing_interval' => $terms->get_interval(),
-			'recurring_amount' => PriceCalculator::for_plan( $plan )->unit_price( $base, 1 ),
+			'recurring_amount' => PriceCalculator::for_plan( $plan )->unit_price( $base ),
 		];
 	}
 

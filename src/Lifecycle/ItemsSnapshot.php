@@ -1,6 +1,7 @@
 <?php
 /**
- * ItemsSnapshot - the lines and totals a cycle billed, and the schema they are stored in.
+ * ItemsSnapshot - the contract's item rows and totals when a cycle was billed, and the schema
+ * they are stored in.
  *
  * Values are normalised to the engine's stored scales, so the same lines compare equal whether
  * they come from a contract just created, a contract read again or a stored snapshot.
@@ -19,7 +20,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Utilities\Integers;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Billed lines and totals.
+ * The contract's lines and totals at billing time.
  */
 final class ItemsSnapshot {
 
@@ -61,15 +62,14 @@ final class ItemsSnapshot {
 	}
 
 	/**
-	 * The lines a cycle bills, with the contract's current totals.
+	 * The contract's item rows and current totals.
 	 *
-	 * @param ContractView                     $contract Contract.
-	 * @param array<int, array<string, mixed>> $items    Contract item rows, with the billed quantities.
+	 * @param ContractView $contract Contract (read with its items).
 	 */
-	public static function from_contract( ContractView $contract, array $items ): self {
+	public static function from_contract( ContractView $contract ): self {
 		return new self(
 			[
-				'items'          => $items,
+				'items'          => $contract->get_items() ?? [],
 				'billing_total'  => $contract->get_billing_total(),
 				'discount_total' => $contract->get_discount_total(),
 				'shipping_total' => $contract->get_shipping_total(),

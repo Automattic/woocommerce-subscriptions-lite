@@ -7,25 +7,46 @@ import { findDuplicatePlan, planSignature } from '../utils/validation';
 const plan = ( overrides = {} ) => ( {
 	id: 1,
 	billing_policy: { period: 'month', interval: 1, max_cycles: null },
-	pricing_policy: { policies: [], one_time_fees: [] },
+	pricing_policy: { discount: null },
 	...overrides,
 } );
 
 describe( 'planSignature', () => {
+	// The signature normalises its inputs; it is not a write path.
 	it( 'is stable regardless of value numeric type', () => {
 		const a = plan( {
 			billing_policy: { period: 'month', interval: '2' },
 			pricing_policy: {
-				policies: [ { type: 'percentage', value: '10' } ],
+				discount: { type: 'percentage', value: '10' },
 			},
 		} );
 		const b = plan( {
 			billing_policy: { period: 'month', interval: 2 },
 			pricing_policy: {
-				policies: [ { type: 'percentage', value: 10 } ],
+				discount: { type: 'percentage', value: 10 },
 			},
 		} );
 		expect( planSignature( a ) ).toBe( planSignature( b ) );
+	} );
+
+	it( 'differs when the discount differs', () => {
+		const discounted = plan( {
+			pricing_policy: {
+				discount: { type: 'percentage', value: 10 },
+			},
+		} );
+		expect( planSignature( discounted ) ).not.toBe(
+			planSignature( plan() )
+		);
+		expect( planSignature( discounted ) ).not.toBe(
+			planSignature(
+				plan( {
+					pricing_policy: {
+						discount: { type: 'fixed_amount', value: 10 },
+					},
+				} )
+			)
+		);
 	} );
 
 	it( 'differs when cadence differs', () => {
