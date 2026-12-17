@@ -23,7 +23,14 @@ use DateTimeZone;
  */
 final class BillingDayTest extends LiteIntegrationTestCase {
 
-	public function test_a_stored_billing_day_reads_back(): void {
+	/**
+	 * @testWith ["active"]
+	 *           ["suspended"]
+	 *           ["past-due"]
+	 *
+	 * @param string $status Contract status after storing the billing day.
+	 */
+	public function test_a_stored_billing_day_survives_status_changes( string $status ): void {
 		$contract_id = $this->seed_contract();
 		$lock        = $this->hold_lock( $contract_id );
 		try {
@@ -32,6 +39,7 @@ final class BillingDayTest extends LiteIntegrationTestCase {
 			$lock->release();
 		}
 
+		$this->force_contract_status( $contract_id, $status );
 		$this->assertSame( 31, BillingDay::read( $contract_id ) );
 	}
 

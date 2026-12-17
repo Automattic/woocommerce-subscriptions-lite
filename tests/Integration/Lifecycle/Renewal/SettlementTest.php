@@ -15,8 +15,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
@@ -195,7 +194,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 			$contract_id,
 			[
 				'extension_slug'   => Package::EXTENSION_SLUG,
-				'status'           => ContractStatus::ON_HOLD,
+				'status'           => ContractStatus::PAST_DUE,
 				'next_payment_gmt' => null,
 			]
 		);
@@ -255,7 +254,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	/**
 	 * A contract paid on 31 Dec (billing day 31) whose failed renewal for 31 Jan - 28 Feb is
-	 * paid late: the contract is on hold with no next payment until the payment.
+	 * paid late: the contract is past due with no next payment until the payment.
 	 *
 	 * @return array{0: int, 1: WC_Order}
 	 */
@@ -281,7 +280,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 			$contract_id,
 			[
 				'extension_slug'   => Package::EXTENSION_SLUG,
-				'status'           => ContractStatus::ON_HOLD,
+				'status'           => ContractStatus::PAST_DUE,
 				'next_payment_gmt' => null,
 			]
 		);
@@ -337,84 +336,101 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( 1, BillingDay::read( $contract_id ) );
 	}
 
-	public function test_a_late_payment_during_a_customer_hold_moves_the_anchor_on_the_stored_billing_day(): void {
-		[ $contract_id, $order ] = $this->seed_failed_month_end_renewal();
-		$this->store_hold_anchor( $contract_id, '2026-02-28 10:00:00' );
-
-		( new Settlement() )->settle( $order, $this->utc( '2026-04-10 00:00:00' ) );
-
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( '2026-04-30 10:00:00', HoldAnchor::read( $contract_id ) );
-	}
-
-	public function test_a_late_payment_during_a_customer_hold_off_the_billing_day_schedule_reanchors_it(): void {
+	/**
+	 * @testWith ["suspended"]
+	 *           ["pending-cancellation"]
+	 *           ["cancelled"]
+	 *           ["expired"]
+	 *
+	 * @param string $status Status protected from late outcomes.
+	 */
+	public function test_a_late_payment_preserves_the_status_and_billing_day( string $status ): void {
 		[ $contract_id, $order ] = $this->seed_failed_month_end_renewal();
 		$this->store_billing_day( $contract_id, 3 );
-		$this->store_hold_anchor( $contract_id, '2026-02-28 10:00:00' );
+		$this->force_contract_status( $contract_id, $status );
 
-		( new Settlement() )->settle( $order, $this->utc( '2026-04-10 00:00:00' ) );
-
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( '2026-04-28 10:00:00', HoldAnchor::read( $contract_id ), 'Whole months from 28 Feb, not 3 Mar.' );
-		$this->assertSame( 28, BillingDay::read( $contract_id ) );
-	}
-
-	public function test_a_payment_during_a_customer_hold_bills_the_cycle_and_keeps_the_hold(): void {
-		[ $contract_id, $order ] = $this->seed_renewal( 'on-hold', CycleStatus::PROCESSING );
-		Contracts::update(
-			$contract_id,
-			[
-				'extension_slug'   => Package::EXTENSION_SLUG,
-				'status'           => ContractStatus::ON_HOLD,
-				'next_payment_gmt' => null,
-			]
-		);
-		$this->store_hold_anchor( $contract_id, '2026-03-15 00:00:00' );
-		$this->pay( $order );
-
-		( new Settlement() )->settle( $order, $this->utc( '2026-04-01 00:00:00' ) );
+		$settlement = new Settlement();
+		$settlement->settle( $order, $this->utc( '2026-04-10 00:00:00' ) );
+		$settlement->settle( $order, $this->utc( '2026-04-11 00:00:00' ) );
 
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( $status, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertSame( '2026-02-16 10:00:00', $contract->get_last_payment_gmt() );
-		$this->assertSame( '2026-04-15 00:00:00', HoldAnchor::read( $contract_id ), 'The anchor moves to the next due moment, rolled past now.' );
-		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired );
+		$this->assertSame( 3, BillingDay::read( $contract_id ) );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_REACTIVATED ) );
 	}
 
-	public function test_an_async_charge_that_fails_during_a_customer_hold_drops_the_anchor(): void {
-		[ $contract_id, $order ] = $this->seed_renewal( 'on-hold', CycleStatus::PROCESSING );
-		Contracts::update(
+	/**
+	 * @testWith ["suspended"]
+	 *           ["pending-cancellation"]
+	 *           ["cancelled"]
+	 *           ["expired"]
+	 *
+	 * @param string $status Status protected from late failures.
+	 */
+	public function test_a_late_failure_does_not_mark_a_stopped_contract_past_due( string $status ): void {
+		[ $contract_id, $order ] = $this->seed_renewal( OrderStatus::FAILED, CycleStatus::PROCESSING );
+		$this->force_contract_status( $contract_id, $status );
+		$before = $this->get_contract( $contract_id );
+
+		( new Settlement() )->settle( $order );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( $status, $contract->get_status() );
+		$this->assertSame( $before->get_next_payment_gmt(), $contract->get_next_payment_gmt() );
+		$this->assertSame( $before->get_last_attempt_gmt(), $contract->get_last_attempt_gmt() );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_PAST_DUE ) );
+	}
+
+	/**
+	 * @testWith ["completed", "billed", "past-due"]
+	 *           ["completed", "billed", "active"]
+	 *           ["failed", "failed", "active"]
+	 *           ["failed", "failed", "past-due"]
+	 *           ["on-hold", "processing", "active"]
+	 *           ["cancelled", "failed", "active"]
+	 *
+	 * @param string $order_status Outcome of the previous renewal.
+	 * @param string $cycle_status Expected status of its cycle.
+	 * @param string $status       Current contract status.
+	 */
+	public function test_an_older_order_only_settles_its_own_cycle_on_first_delivery_and_replay( string $order_status, string $cycle_status, string $status ): void {
+		[ $contract_id, $order ] = $this->seed_renewal( $order_status, CycleStatus::PENDING, $status );
+		$before                  = $this->get_contract( $contract_id );
+		$this->create_renewal_order(
 			$contract_id,
+			$before->get_customer_id(),
 			[
-				'extension_slug'   => Package::EXTENSION_SLUG,
-				'status'           => ContractStatus::ON_HOLD,
-				'next_payment_gmt' => null,
+				'status'       => OrderStatus::FAILED,
+				'cycle_status' => CycleStatus::FAILED,
 			]
 		);
-		$this->store_hold_anchor( $contract_id, '2026-03-15 00:00:00' );
-		$order->update_status( 'failed' );
+		$head = $this->head( $contract_id );
 
-		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
+		$settlement = new Settlement();
+		$settlement->settle( $order );
+		$settlement->settle( $order );
 
-		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		$this->assertNull( HoldAnchor::read( $contract_id ), 'The anchor would sit on the end of an unpaid period.' );
+		$cycles = Contracts::get_cycles( $contract_id );
+		$this->assertSame( $head->get_id(), $cycles[0]->get_id() );
+		$this->assertSame( CycleStatus::FAILED, $cycles[0]->get_status() );
+		$this->assertSame( $cycle_status, $cycles[1]->get_status() );
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( $status, $contract->get_status() );
+		$this->assertSame( $before->get_next_payment_gmt(), $contract->get_next_payment_gmt() );
+		$this->assertSame( $before->get_last_payment_gmt(), $contract->get_last_payment_gmt() );
+		$this->assertSame( $before->get_last_attempt_gmt(), $contract->get_last_attempt_gmt() );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_REACTIVATED ) );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_PAST_DUE ) );
+		if ( OrderStatus::COMPLETED === $order_status || OrderStatus::FAILED === $order_status ) {
+			$entries = $this->get_history( $contract_id, OrderStatus::COMPLETED === $order_status ? History::TYPE_RENEWAL_PAID : History::TYPE_RENEWAL_FAILED );
+			$this->assertCount( 1, $entries );
+			$this->assertSame( $cycles[1]->get_id(), $entries[0]->get_cycle_id() );
+		}
 	}
 
-	public function test_a_failed_order_on_an_active_contract_drops_a_leftover_hold_anchor(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
-		$this->store_hold_anchor( $contract_id, '2026-01-15 00:00:00' );
-		$order->update_status( 'failed' );
-
-		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
-
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		$this->assertNull( HoldAnchor::read( $contract_id ), 'The hold is for the failed payment, not a customer hold.' );
-	}
-
-	public function test_a_failed_order_fails_the_cycle_and_holds_the_contract_once(): void {
+	public function test_a_failed_order_fails_the_cycle_and_marks_the_contract_past_due_once(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$order->update_status( 'failed' );
 
@@ -425,7 +441,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( CycleStatus::FAILED, $cycle->get_status() );
 		$this->assertSame( Settlement::REASON_PAYMENT_FAILED, $cycle->get_reason() );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 		$this->assertSame( '2026-02-16 12:00:00', $contract->get_last_attempt_gmt() );
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_failed' => 1 ], $this->fired );
@@ -568,12 +584,10 @@ final class SettlementTest extends LiteIntegrationTestCase {
 	 *
 	 * @param string      $status          Contract status after the settlement.
 	 * @param string|null $next_payment    Its next due moment.
-	 * @param string|null $anchor          Its hold anchor.
 	 * @param string      $expected_status Status after a repeat paid signal.
 	 * @param string|null $expected_next   Next due moment after it.
-	 * @param string|null $expected_anchor Hold anchor after it.
 	 */
-	public function test_a_repeat_paid_signal_completes_only_a_contract_that_does_not_show_the_payment( string $status, ?string $next_payment, ?string $anchor, string $expected_status, ?string $expected_next, ?string $expected_anchor ): void {
+	public function test_a_repeat_paid_signal_completes_only_a_contract_that_does_not_show_the_payment( string $status, ?string $next_payment, string $expected_status, ?string $expected_next ): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$this->pay( $order );
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
@@ -585,32 +599,29 @@ final class SettlementTest extends LiteIntegrationTestCase {
 				'next_payment_gmt' => $next_payment,
 			]
 		);
-		$this->store_hold_anchor( $contract_id, $anchor );
 
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-20 12:00:00' ) );
 
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( $expected_status, $contract->get_status() );
 		$this->assertSame( $expected_next, $contract->get_next_payment_gmt() );
-		$this->assertSame( $expected_anchor, HoldAnchor::read( $contract_id ) );
 	}
 
 	/**
 	 * Contract states after the 2026-02-15 to 2026-03-15 cycle was billed, and what a repeat
 	 * paid signal leaves.
 	 *
-	 * @return array<string, array{0: string, 1: ?string, 2: ?string, 3: string, 4: ?string, 5: ?string}>
+	 * @return array<string, array{0: string, 1: ?string, 2: string, 3: ?string}>
 	 */
 	public function provide_contract_states_after_a_settled_payment(): array {
 		return [
-			'active, armed at the cycle end'         => [ 'active', '2026-03-15 00:00:00', null, 'active', '2026-03-15 00:00:00', null ],
-			'active, armed later (edited)'           => [ 'active', '2026-04-15 00:00:00', null, 'active', '2026-04-15 00:00:00', null ],
-			'active, no due moment (cut short)'      => [ 'active', null, null, 'active', '2026-03-15 00:00:00', null ],
-			'active, due before the cycle end'       => [ 'active', '2026-02-15 00:00:00', null, 'active', '2026-03-15 00:00:00', null ],
-			'Lite hold (cut short)'                  => [ 'on-hold', null, null, 'active', '2026-03-15 00:00:00', null ],
-			'customer hold, anchor at a later point' => [ 'on-hold', null, '2026-04-15 00:00:00', 'on-hold', null, '2026-04-15 00:00:00' ],
-			'customer hold, anchor before the end'   => [ 'on-hold', null, '2026-02-15 00:00:00', 'on-hold', null, '2026-03-15 00:00:00' ],
-			'cancelled'                              => [ 'cancelled', null, null, 'cancelled', null, null ],
+			'active, armed at the cycle end'    => [ ContractStatus::ACTIVE, '2026-03-15 00:00:00', ContractStatus::ACTIVE, '2026-03-15 00:00:00' ],
+			'active, armed later (edited)'      => [ ContractStatus::ACTIVE, '2026-04-15 00:00:00', ContractStatus::ACTIVE, '2026-04-15 00:00:00' ],
+			'active, no due moment (cut short)' => [ ContractStatus::ACTIVE, null, ContractStatus::ACTIVE, '2026-03-15 00:00:00' ],
+			'active, due before the cycle end'  => [ ContractStatus::ACTIVE, '2026-02-15 00:00:00', ContractStatus::ACTIVE, '2026-03-15 00:00:00' ],
+			'past due (cut short)'              => [ ContractStatus::PAST_DUE, null, ContractStatus::ACTIVE, '2026-03-15 00:00:00' ],
+			'suspended'                         => [ ContractStatus::SUSPENDED, null, ContractStatus::SUSPENDED, null ],
+			'cancelled'                         => [ ContractStatus::CANCELLED, null, ContractStatus::CANCELLED, null ],
 		];
 	}
 
@@ -646,7 +657,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	public function test_a_paid_order_under_another_operations_lock_is_retried_once_and_settles_after_release(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$lock                    = $this->hold_lock( $contract_id, 'hold' );
+		$lock                    = $this->hold_lock( $contract_id, 'renewal' );
 		$this->pay( $order );
 
 		( new Settlement() )->handle_order( $order->get_id() );
@@ -668,12 +679,12 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	public function test_settle_under_another_operations_lock_returns_the_conflict_and_writes_nothing(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$lock                    = $this->hold_lock( $contract_id, 'hold' );
+		$lock                    = $this->hold_lock( $contract_id, 'renewal' );
 		$this->pay( $order );
 
 		$conflict = ( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 
-		$this->assert_lock_conflict( $conflict, $contract_id, 'hold' );
+		$this->assert_lock_conflict( $conflict, $contract_id, 'renewal' );
 		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
 		$this->assertSame( [], $this->fired );
 		$lock->release();
@@ -683,7 +694,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	public function test_a_retry_refused_again_schedules_the_next_one(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$this->hold_lock( $contract_id, 'hold' );
+		$this->hold_lock( $contract_id, 'renewal' );
 		$this->pay( $order );
 		( new Settlement() )->handle_order( $order->get_id() );
 		$first = $this->pending_retries( $order->get_id() );
@@ -697,7 +708,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	public function test_a_running_retry_refused_again_schedules_the_next_one(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$this->hold_lock( $contract_id, 'hold' );
+		$this->hold_lock( $contract_id, 'renewal' );
 		$this->pay( $order );
 		( new Settlement() )->handle_order( $order->get_id() );
 		$running = $this->pending_retries( $order->get_id() );
@@ -728,9 +739,8 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::FAILED, $cycle->get_status() );
 		$this->assertSame( Settlement::REASON_ORDER_CANCELLED, $cycle->get_reason() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertSame( '', Contracts::get_meta( $contract_id, HoldAnchor::META_KEY, true ), 'The system hold carries no anchor.' );
 		$this->assert_lock_released( $contract_id );
 	}
 
@@ -755,31 +765,34 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $this->fired );
 	}
 
-	/**
-	 * A customer hold that takes the lock first is not overwritten: the settlement retries and
-	 * then reads the contract on hold with its anchor, so the hold absorbs the payment.
-	 */
-	public function test_a_settlement_racing_a_customer_hold_keeps_the_hold(): void {
+	public function test_a_settlement_retry_reads_the_suspension_after_the_lock_is_released(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$hold_lock               = $this->hold_lock( $contract_id, Hold::OPERATION );
+		$lock                    = $this->hold_lock( $contract_id );
 		$this->pay( $order );
 
 		( new Settlement() )->handle_order( $order->get_id() );
-		$hold_lock->release();
-		( new Hold() )->hold( $contract_id );
+		Contracts::update(
+			$contract_id,
+			[
+				'extension_slug'   => Package::EXTENSION_SLUG,
+				'status'           => ContractStatus::SUSPENDED,
+				'next_payment_gmt' => null,
+			],
+			$lock
+		);
+		$lock->release();
 		( new Settlement() )->retry( $order->get_id() );
 
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status(), 'The customer hold stands.' );
+		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertNotSame( '', Contracts::get_meta( $contract_id, HoldAnchor::META_KEY, true ), 'The hold keeps its anchor.' );
 	}
 
 	public function test_the_bound_listeners_retry_a_refused_settlement_through_the_retry_hook(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		Settlement::register();
-		$lock = $this->hold_lock( $contract_id, 'hold' );
+		$lock = $this->hold_lock( $contract_id, 'renewal' );
 
 		$order->payment_complete();
 
@@ -794,7 +807,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	public function test_a_retry_carries_whether_the_order_was_paid(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$this->hold_lock( $contract_id, 'hold' );
+		$this->hold_lock( $contract_id, 'renewal' );
 		$this->pay( $order );
 
 		( new Settlement() )->handle_order( $order->get_id() );
@@ -818,7 +831,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		( new Settlement() )->retry( $order_id, true );
 
 		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status(), 'The cycle is not failed.' );
-		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'The contract is not held.' );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertTrue( $this->has_logged( 'was paid and then deleted before its settlement' ) );
 	}
 
@@ -908,7 +921,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	/**
 	 * A customer pays a failed renewal late (the My Account pay link completes the payment) while
-	 * the cycle lookup fails: the contract stays on the system hold until the retry resumes it.
+	 * the cycle lookup fails: the contract stays past due until the retry resumes it.
 	 */
 	public function test_a_late_payment_of_a_failed_renewal_whose_lookup_fails_is_settled_by_the_retry(): void {
 		[ $contract_id, $order ] = $this->seed_renewal( 'failed', CycleStatus::FAILED );
@@ -916,7 +929,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 			$contract_id,
 			[
 				'extension_slug'   => Package::EXTENSION_SLUG,
-				'status'           => ContractStatus::ON_HOLD,
+				'status'           => ContractStatus::PAST_DUE,
 				'next_payment_gmt' => null,
 			]
 		);
@@ -936,7 +949,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 			)
 		);
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 
 		do_action( 'woocommerce_subscriptions_lite_settle_order', $order->get_id(), true );
 
@@ -1102,7 +1115,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 	public function test_a_pending_lock_retry_absorbs_a_failure_retry_and_a_refused_run_is_not_counted(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$order_id                = $order->get_id();
-		$lock                    = $this->hold_lock( $contract_id, 'hold' );
+		$lock                    = $this->hold_lock( $contract_id, 'renewal' );
 		$order->payment_complete();
 		( new Settlement() )->handle_order( $order_id );
 		$lock->release();
@@ -1114,7 +1127,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->run_failing_retry( $order_id, true );
 		$this->assertSame( '1', $this->settle_attempts( $order_id ) );
 
-		$this->hold_lock( $contract_id, 'hold' );
+		$this->hold_lock( $contract_id, 'renewal' );
 		foreach ( $this->pending_retries( $order_id ) as $action_id ) {
 			\ActionScheduler::store()->mark_complete( $action_id );
 		}
@@ -1125,7 +1138,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
 	}
 
-	public function test_a_failed_order_whose_lookup_fails_is_failed_and_held_by_the_retry(): void {
+	public function test_a_failed_order_whose_lookup_fails_is_marked_past_due_by_the_retry(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$order->update_status( OrderStatus::FAILED );
 		$this->fail_next_query( self::cycle_lookup() );
@@ -1146,7 +1159,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		( new Settlement() )->retry( $order->get_id(), false );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_failed' => 1 ], $this->fired );
 	}
 
@@ -1210,7 +1223,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 
 	public function test_a_lock_retry_that_cannot_be_scheduled_is_logged_and_noted(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
-		$this->hold_lock( $contract_id, 'hold' );
+		$this->hold_lock( $contract_id, 'renewal' );
 		$order->payment_complete();
 		add_filter( 'pre_as_schedule_single_action', '__return_zero' ); // Action Scheduler cannot store it.
 		$this->capture_log();

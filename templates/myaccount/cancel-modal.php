@@ -4,7 +4,7 @@
  *
  * A native `<dialog>` wired to the namespaced iAPI store. The body copy is
  * state-aware (seeded server-side from the view-model): an active subscription
- * cancels at period end (with the date); an on-hold subscription cancels
+ * cancels at period end. Suspended and past due subscriptions cancel
  * immediately. The error region is a live region (`role="alert"`,
  * `aria-live="polite"`) the store populates on a failed submit.
  *

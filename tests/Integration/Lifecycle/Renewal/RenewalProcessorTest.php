@@ -21,7 +21,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstall
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\PastDue;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
@@ -116,19 +116,30 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 	 *
 	 * @param int    $contract_id Contract id.
 	 * @param string $now         GMT now; the wall clock when empty.
-	 * @param bool   $manual      Manual run.
 	 */
-	private function renew( int $contract_id, string $now = '', bool $manual = false ): ?WC_Order {
+	private function renew( int $contract_id, string $now = '' ): ?WC_Order {
 		$run_at = '' === $now ? $this->from_now( '' ) : $now;
 
 		// As the due dispatcher runs it: under the contract lock, the contract read after acquiring.
 		$lock = $this->hold_lock( $contract_id, 'engine_due_dispatch' );
 		HeldLocks::register( $lock );
 		try {
-			return ( new RenewalProcessor() )->renew( $this->get_contract( $contract_id ), $this->utc( $this->due_at ), $this->utc( $run_at ), $manual, $lock );
+			return ( new RenewalProcessor() )->renew( $this->get_contract( $contract_id ), $this->utc( $this->due_at ), $this->utc( $run_at ), $lock );
 		} finally {
 			HeldLocks::release( $lock );
 		}
+	}
+
+	/**
+	 * Run a manual renewal with the contract and cycle currently displayed.
+	 *
+	 * @param int $contract_id Contract id.
+	 * @return WC_Order|\WP_Error|null
+	 */
+	private function renew_now( int $contract_id ) {
+		$head = $this->head( $contract_id );
+
+		return ( new RenewalProcessor() )->renew_now( $contract_id, $this->get_contract( $contract_id )->get_status(), $head->get_id(), $head->get_status() );
 	}
 
 	/**
@@ -356,7 +367,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( '30.00000000', $this->get_billed_payload( $this->head( $contract_id ) )['billing_total'] );
 	}
 
-	public function test_a_failed_charge_fails_the_cycle_and_holds_the_contract(): void {
+	public function test_a_failed_charge_fails_the_cycle_and_marks_the_contract_past_due(): void {
 		$this->support_engine_charges( 'cod', 'failed' );
 		$contract_id = $this->make_contract();
 
@@ -365,10 +376,10 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-		$this->assertSame( Hold::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, History::TYPE_HELD )[0]->get_payload()['reason'] );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( PastDue::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, History::TYPE_PAST_DUE )[0]->get_payload()['reason'] );
 	}
 
 	public function test_an_async_charge_leaves_the_cycle_processing_and_is_not_charged_again(): void {
@@ -389,7 +400,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 	 * @param string $outcome Stub charge outcome.
 	 * @param string $note    The fragment that tells this case's order note apart.
 	 */
-	public function test_a_charge_that_leaves_the_order_pending_holds_the_contract_until_it_is_paid( string $outcome, string $note ): void {
+	public function test_a_charge_that_leaves_the_order_pending_marks_the_contract_past_due_until_it_is_paid( string $outcome, string $note ): void {
 		$this->support_engine_charges( 'cod', $outcome );
 		$contract_id = $this->make_contract();
 
@@ -413,7 +424,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PENDING, $head->get_status() );
 		$this->assertSame( $order->get_id(), $head->get_order_id() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt(), 'No due moment, so the order is not charged again.' );
 
 		$reloaded->payment_complete();
@@ -446,13 +457,16 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		$this->assertNull( $this->renew( $contract_id ) );
 		$this->assertSame( RenewalProcessor::REASON_ORDER_BUILD_FAILED, $this->head( $contract_id )->get_reason() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 
+		$failed = $this->head( $contract_id );
+		$this->assertNull( $failed->get_order_id() );
 		set_post_type( $product_id, 'product' );
 		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertTrue( $result->is_success() );
 		$head = $this->head( $contract_id );
+		$this->assertSame( $failed->get_id(), $head->get_id() );
 		$this->assertSame( CycleStatus::BILLED, $head->get_status() );
 		$this->assertNotNull( $head->get_order_id() );
 		$this->assertSame( [ $head->get_order_id() ], $this->charged_order_ids );
@@ -464,7 +478,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$contract_id = $this->make_contract();
 		$this->hold_lock( $contract_id, 'engine_due_dispatch' );
 
-		$conflict = ( new RenewalProcessor() )->renew_now( $contract_id );
+		$conflict = $this->renew_now( $contract_id );
 
 		$this->assert_lock_conflict( $conflict, $contract_id, 'engine_due_dispatch' );
 
@@ -504,7 +518,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertFalse( wc_get_order( $draft_id ), 'The draft that lost the link is deleted.' );
 		$this->assertSame( 0, $this->charge_count() );
 		$this->assertSame( CycleStatus::CANCELLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'A lost link is not a failed build: no hold.' );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'A lost link is not a failed build: the contract stays active.' );
 		$this->assertFalse( $this->has_logged( 'could not be built' ) );
 	}
 
@@ -615,7 +629,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		$this->assertNull( $this->renew( $contract_id, $this->from_now( '+1 hour' ) ) );
 		$this->assertSame( 1, $this->charge_count() );
-		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_HELD ), 'The hold re-applied over a held contract records nothing.' );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_PAST_DUE ), 'The subscription only becomes past due once.' );
 	}
 
 	public function test_a_manual_retry_of_a_failed_renewal_charges_the_same_order(): void {
@@ -625,7 +639,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $failed );
 		$this->support_engine_charges( 'cod', 'paid' );
 
-		$order = $this->renew( $contract_id, $this->from_now( '+1 day' ), true );
+		$order = $this->renew_now( $contract_id );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( $failed->get_id(), $order->get_id() );
@@ -637,7 +651,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
+			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
 			$this->get_history_types( $contract_id ),
 			'One paid and one reactivated entry, also after a re-delivered settlement.'
 		);
@@ -649,7 +663,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$contract_id = $this->make_contract();
 		$this->renew( $contract_id );
 
-		$this->assertInstanceOf( WC_Order::class, $this->renew( $contract_id, $this->from_now( '+1 day' ), true ) );
+		$this->assertInstanceOf( WC_Order::class, $this->renew_now( $contract_id ) );
 
 		$this->assertSame( 2, $this->charge_count() );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
@@ -662,15 +676,15 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $order );
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 
-		$this->assertInstanceOf( WC_Order::class, $this->renew( $contract_id, $this->from_now( '+1 day' ), true ) );
+		$this->assertInstanceOf( WC_Order::class, $this->renew_now( $contract_id ) );
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 
 		$this->assertSame( 2, $this->charge_count() );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD, History::TYPE_RENEWAL_FAILED ],
+			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE, History::TYPE_RENEWAL_FAILED ],
 			$this->get_history_types( $contract_id ),
-			'Each failure of the same order gets one entry; the contract stays on hold; a re-delivered settlement records nothing more.'
+			'Each failure of the same order gets one entry; the contract stays past due; a re-delivered settlement records nothing more.'
 		);
 		$cycle_id = $this->head( $contract_id )->get_id();
 		foreach ( $this->get_history( $contract_id, History::TYPE_RENEWAL_FAILED ) as $failure ) {
@@ -679,7 +693,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		}
 	}
 
-	public function test_a_renewal_order_that_cannot_be_built_fails_the_renewal_and_holds_the_contract(): void {
+	public function test_a_renewal_order_that_cannot_be_built_fails_the_renewal_and_marks_the_contract_past_due(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
 		$this->capture_log();
@@ -707,24 +721,24 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertFalse( wc_get_order( $draft_id ), 'The draft is deleted.' );
 		$this->assertSame( 0, $this->charge_count() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 		$this->assertTrue( $this->has_logged( 'could not be built' ) );
 		$head = $this->head( $contract_id );
 		$this->assertSame( CycleStatus::FAILED, $head->get_status() );
 		$this->assertSame( RenewalProcessor::REASON_ORDER_BUILD_FAILED, $head->get_reason() );
 		$this->assertNull( $head->get_order_id() );
-		$this->assertTrue( RenewalProcessor::can_renew_now( $contract ), 'Renew now is offered to recover it.' );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-		$held = $this->get_history( $contract_id, History::TYPE_HELD )[0];
-		$this->assertSame( $head->get_id(), $held->get_cycle_id() );
-		$this->assertSame( Hold::REASON_RENEWAL_FAILED, $held->get_payload()['reason'] );
+		$this->assertTrue( RenewalProcessor::can_renew_now( $contract, $head ), 'Renew now is offered to recover it.' );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
+		$past_due = $this->get_history( $contract_id, History::TYPE_PAST_DUE )[0];
+		$this->assertSame( $head->get_id(), $past_due->get_cycle_id() );
+		$this->assertSame( PastDue::REASON_RENEWAL_FAILED, $past_due->get_payload()['reason'] );
 
 		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertSame( RowActionResult::ERROR, $result->type(), 'Renew now reports the build failure, not "not renewable".' );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	/**
@@ -814,12 +828,12 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PENDING, $cycle->get_status() );
 		$this->assertSame( $order->get_id(), $cycle->get_order_id() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$held = $this->get_history( $contract_id, History::TYPE_HELD );
-		$this->assertCount( 1, $held );
-		$this->assertSame( $cycle->get_id(), $held[0]->get_cycle_id() );
-		$this->assertSame( Hold::REASON_AWAITING_PAYMENT, $held[0]->get_payload()['reason'] );
+		$past_due = $this->get_history( $contract_id, History::TYPE_PAST_DUE );
+		$this->assertCount( 1, $past_due );
+		$this->assertSame( $cycle->get_id(), $past_due[0]->get_cycle_id() );
+		$this->assertSame( PastDue::REASON_AWAITING_PAYMENT, $past_due[0]->get_payload()['reason'] );
 
 		Payments::process_scheduled_payment( $reloaded );
 		$this->assertSame( [ $order->get_id() ], $this->charged_order_ids, 'The spy would have seen a charge.' );
@@ -830,18 +844,18 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$contract_id = $this->make_contract();
 		$order       = $this->renew( $contract_id );
 		$this->assertInstanceOf( WC_Order::class, $order );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 
 		wc_get_order( $order->get_id() )->payment_complete(); // The bound listener settles the payment.
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ) );
 
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
+			[ History::TYPE_CREATED, History::TYPE_PAST_DUE, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
 			$this->get_history_types( $contract_id ),
 			'A re-delivered settlement records nothing more.'
 		);
-		$this->assertSame( Hold::REASON_AWAITING_PAYMENT, $this->get_history( $contract_id, History::TYPE_HELD )[0]->get_payload()['reason'] );
+		$this->assertSame( PastDue::REASON_AWAITING_PAYMENT, $this->get_history( $contract_id, History::TYPE_PAST_DUE )[0]->get_payload()['reason'] );
 		$this->assertSame( $this->head( $contract_id )->get_id(), $this->get_history( $contract_id, History::TYPE_REACTIVATED )[0]->get_cycle_id() );
 	}
 
@@ -868,40 +882,106 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( 'pending', wc_get_order( $order->get_id() )->get_status() );
 		$this->assertSame( 0, $charges, 'The gateway supports the engine but not renewal payments.' );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
-	public function test_renew_now_applies_to_active_lite_contracts(): void {
-		$this->assertTrue( RenewalProcessor::can_renew_now( $this->get_contract( $this->seed_contract() ) ) );
-		$this->assertFalse( RenewalProcessor::can_renew_now( $this->get_contract( $this->seed_contract( [ 'extension_slug' => 'another-extension' ] ) ) ), 'Lite renews only its own contracts.' );
-	}
+	public function test_renew_now_requires_a_matching_cycle_on_an_active_lite_contract_to_bill_a_new_period(): void {
+		$contract_id = $this->make_contract();
+		$contract    = $this->get_contract( $contract_id );
+		$head        = $this->head( $contract_id );
 
-	public function test_renew_now_excludes_drafts_terminal_statuses_and_a_plain_hold(): void {
-		foreach ( [ ContractStatus::DRAFT, ContractStatus::CANCELLED, ContractStatus::EXPIRED, ContractStatus::PENDING_CANCELLATION, ContractStatus::ON_HOLD ] as $status ) {
-			$this->assertFalse( RenewalProcessor::can_renew_now( $this->get_contract( $this->seed_contract( [ 'status' => $status ] ) ) ), $status );
+		$this->assertTrue( RenewalProcessor::can_renew_now( $contract, $head ) );
+		$this->assertFalse( RenewalProcessor::can_renew_now( $contract, null ) );
+		$this->assertFalse( RenewalProcessor::can_renew_now( $contract, $this->head( $this->make_contract() ) ) );
+		foreach ( [ ContractStatus::DRAFT, ContractStatus::SUSPENDED, ContractStatus::CANCELLED, ContractStatus::EXPIRED, ContractStatus::PENDING_CANCELLATION, ContractStatus::PAST_DUE ] as $status ) {
+			$this->force_contract_status( $contract_id, $status );
+			$this->assertFalse( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ), $head ), $status );
+			$this->assertFalse( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ), null ), $status );
 		}
 	}
 
-	public function test_renew_now_applies_to_a_hold_with_an_unpaid_renewal(): void {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id, [ 'status' => 'on-hold' ] );
-		$this->create_renewal_order(
+	public function test_renew_now_refuses_stale_contract_status_cycle_id_or_cycle_status(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$head        = $this->head( $contract_id );
+		$processor   = new RenewalProcessor();
+
+		$this->assertNull( $processor->renew_now( $contract_id, ContractStatus::PAST_DUE, $head->get_id(), CycleStatus::BILLED ) );
+		$this->assertNull( $processor->renew_now( $contract_id, ContractStatus::ACTIVE, $head->get_id() + 1, CycleStatus::BILLED ) );
+		$this->assertNull( $processor->renew_now( $contract_id, ContractStatus::ACTIVE, $head->get_id(), CycleStatus::PENDING ) );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( [], $this->renewal_order_ids() );
+		$this->assertSame( $head->get_id(), $this->head( $contract_id )->get_id() );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_a_retry_after_payment_cannot_charge_a_new_period_even_if_the_contract_stayed_active(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$contract    = $this->get_contract( $contract_id );
+		$order       = $this->create_renewal_order(
 			$contract_id,
-			$customer_id,
+			$contract->get_customer_id(),
 			[
-				'status'       => 'failed',
-				'cycle_status' => CycleStatus::FAILED,
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
 			]
 		);
+		$head        = $this->head( $contract_id );
+		$this->assertTrue( RenewalProcessor::can_renew_now( $contract, $head ) );
 
-		$this->assertTrue( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ) ) );
+		$order->payment_complete();
+
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
+		$result = ( new RenewalProcessor() )->renew_now( $contract_id, $contract->get_status(), $head->get_id(), $head->get_status() );
+		$this->assertNull( $result );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( $head->get_id(), $this->head( $contract_id )->get_id() );
+	}
+
+	/**
+	 * @testWith ["active"]
+	 *           ["past-due"]
+	 *
+	 * @param string $status Contract status.
+	 */
+	public function test_processing_and_pending_without_an_order_cannot_be_retried_manually( string $status ): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract( [ 'status' => $status ] );
+		$contract    = $this->get_contract( $contract_id );
+		$pending     = $this->add_cycle_with_lock(
+			$contract_id,
+			[
+				'status'         => CycleStatus::PENDING,
+				'count'          => 2,
+				'starts_at_gmt'  => $this->due_at,
+				'ends_at_gmt'    => $this->period_end,
+				'expected_total' => '19.99',
+				'currency'       => 'USD',
+			]
+		);
+		$this->assertFalse( RenewalProcessor::can_renew_now( $contract, $pending ) );
+		$this->assertNull( $this->renew_now( $contract_id ) );
+
+		$this->create_renewal_order(
+			$contract_id,
+			$contract->get_customer_id(),
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PROCESSING,
+			]
+		);
+		$this->assertFalse( RenewalProcessor::can_renew_now( $contract, $this->head( $contract_id ) ) );
+		$this->assertNull( $this->renew_now( $contract_id ) );
+		$this->assertSame( 0, $this->charge_count() );
 	}
 
 	public function test_renew_now_renews_an_active_contract(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
 
-		$order = ( new RenewalProcessor() )->renew_now( $contract_id );
+		$order = $this->renew_now( $contract_id );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
@@ -909,14 +989,14 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assert_lock_released( $contract_id );
 	}
 
-	public function test_renew_now_refuses_a_customer_hold_and_another_extensions_contract(): void {
+	public function test_renew_now_refuses_suspension_and_another_extensions_contract(): void {
 		$this->support_engine_charges( 'cod' );
-		$held    = $this->make_contract( [ 'status' => 'on-hold' ] );
-		$foreign = $this->seed_contract( [ 'extension_slug' => 'another-extension' ] );
+		$suspended = $this->make_contract( [ 'status' => ContractStatus::SUSPENDED ] );
+		$foreign   = $this->seed_contract( [ 'extension_slug' => 'another-extension' ] );
 
-		$this->assertNull( ( new RenewalProcessor() )->renew_now( $held ) );
-		$this->assertNull( ( new RenewalProcessor() )->renew_now( $foreign ) );
-		$this->assertNull( ( new RenewalProcessor() )->renew_now( 4242424 ) );
+		$this->assertNull( $this->renew_now( $suspended ) );
+		$this->assertNull( ( new RenewalProcessor() )->renew_now( $foreign, ContractStatus::ACTIVE, 1, CycleStatus::BILLED ) );
+		$this->assertNull( ( new RenewalProcessor() )->renew_now( 4242424, ContractStatus::ACTIVE, 1, CycleStatus::BILLED ) );
 		$this->assertSame( 0, $this->charge_count() );
 	}
 
@@ -924,19 +1004,19 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$foreign = $this->seed_contract( [ 'extension_slug' => 'another-extension' ] );
 		$lock    = $this->hold_lock( $foreign, 'foreign', 'another-extension' );
 
-		$this->assertNull( ( new RenewalProcessor() )->renew_now( $foreign ), 'Not a lock conflict: not Lite\'s contract.' );
+		$this->assertNull( ( new RenewalProcessor() )->renew_now( $foreign, ContractStatus::ACTIVE, 1, CycleStatus::BILLED ), 'Not a lock conflict: not Lite\'s contract.' );
 		$this->assertSame( 'foreign', $this->get_contract( $foreign )->get_lock_state()['operation'] ?? null );
 		$lock->release();
 	}
 
-	public function test_renew_now_retries_an_unpaid_renewal_on_hold(): void {
+	public function test_renew_now_retries_a_past_due_renewal(): void {
 		$this->support_engine_charges( 'cod', 'failed' );
 		$contract_id = $this->make_contract();
 		$failed      = $this->renew( $contract_id );
 		$this->assertInstanceOf( WC_Order::class, $failed );
 		$this->support_engine_charges( 'cod', 'paid' );
 
-		$order = ( new RenewalProcessor() )->renew_now( $contract_id );
+		$order = $this->renew_now( $contract_id );
 
 		$this->assertInstanceOf( WC_Order::class, $order );
 		$this->assertSame( $failed->get_id(), $order->get_id() );
@@ -1034,9 +1114,9 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 	/**
 	 * Under the lock the cycle cannot move, so a lost compare-and-set in leave_for_payment()
-	 * is an anomaly: logged, and the contract is not held.
+	 * is an anomaly: logged, and the contract stays active.
 	 */
-	public function test_a_lost_pending_check_when_leaving_an_order_for_payment_holds_nothing(): void {
+	public function test_a_lost_pending_check_when_leaving_an_order_for_payment_leaves_the_contract_active(): void {
 		$this->spy_charge_attempts( 'cod' );
 		$contract_id = $this->make_contract();
 		$this->capture_log();
@@ -1063,7 +1143,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 		$this->assertTrue( $this->has_logged( 'is no longer pending on order' ) );
 		$this->assertSame( CycleStatus::CANCELLED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'Not held.' );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	/**

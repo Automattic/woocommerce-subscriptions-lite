@@ -19,7 +19,13 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Throwable;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -155,37 +161,86 @@ final class PageController {
 	}
 
 	/**
-	 * Render a self-contained `admin-post.php` POST form for a state-mutating
-	 * action, returning its HTML.
+	 * Offer renewal only for the cycle used to check eligibility.
 	 *
-	 * State changes go through POST (not nonced GET links) so the nonce is not
-	 * exposed in the URL and the action is not triggerable by a prefetch or a
-	 * cross-site `<img>`. The form carries the action name, the target contract,
-	 * and a nonce field whose action matches the handler's
-	 * `check_admin_referer( $action . '_' . $contract_id )` check. The submit is
-	 * a `button-link` so it can read as an inline link in the list or as a
-	 * `.button` on the detail page via `$button_class`. A non-empty `$confirm`
-	 * is attached as `data-confirm` on the form for the inline confirm script.
-	 *
-	 * @param string $action       One of the `ACTION_*` constants.
-	 * @param int    $contract_id  Target contract id.
-	 * @param string $label        Submit button label (already translated).
-	 * @param string $button_class CSS classes for the submit button.
-	 * @param string $confirm      Optional confirm prompt; empty for no confirm.
-	 * @return string Form markup safe to echo.
+	 * @param ContractView $contract Subscription on the list or detail screen.
 	 */
-	public static function action_form( string $action, int $contract_id, string $label, string $button_class = 'button-link', string $confirm = '' ): string {
-		$confirm_attr = '' !== $confirm
-			? sprintf( ' data-confirm="%s"', esc_attr( $confirm ) )
-			: '';
+	public static function get_renewal_form( ContractView $contract ): string {
+		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug()
+			|| ! in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
+			return '';
+		}
+
+		try {
+			$head = Cycles::get_latest( $contract->get_id() );
+		} catch ( Throwable $e ) {
+			wc_get_logger()->error(
+				'Admin renewal cycle could not be loaded for #' . $contract->get_id() . ': ' . $e->getMessage(),
+				[
+					'source'    => Package::EXTENSION_SLUG,
+					'exception' => $e,
+				]
+			);
+			return '';
+		}
+
+		if ( ! RenewalProcessor::can_renew_now( $contract, $head ) ) {
+			return '';
+		}
+
+		return self::action_form( self::ACTION_RENEW_NOW, $contract, __( 'Renew now', 'woocommerce-subscriptions-lite' ), 'button-link', '', $head );
+	}
+
+	/**
+	 * Bind the request to the exact subscription and billing cycle the merchant saw.
+	 *
+	 * @param array{contract_id: int, expected_status: string, expected_cycle_id: int, expected_cycle_status: string} $params Renewal form fields.
+	 */
+	public static function get_renewal_nonce_action( array $params ): string {
+		return sprintf(
+			'%s_%d:%s:%d:%s',
+			self::ACTION_RENEW_NOW,
+			$params['contract_id'],
+			$params['expected_status'],
+			$params['expected_cycle_id'],
+			$params['expected_cycle_status']
+		);
+	}
+
+	/**
+	 * Self-contained POST form for a state change on the list or detail screen.
+	 *
+	 * @param string         $action        One of the ACTION_* constants.
+	 * @param ContractView   $contract      Target subscription.
+	 * @param string         $label         Translated button label.
+	 * @param string         $button_class  CSS classes for the button.
+	 * @param string         $confirm       Optional confirmation prompt.
+	 * @param CycleView|null $renewal_cycle Displayed billing cycle for Renew now.
+	 */
+	public static function action_form( string $action, ContractView $contract, string $label, string $button_class = 'button-link', string $confirm = '', ?CycleView $renewal_cycle = null ): string {
+		$fields       = [ 'contract_id' => $contract->get_id() ];
+		$nonce_action = $action . '_' . $contract->get_id();
+		if ( self::ACTION_RENEW_NOW === $action ) {
+			if ( null === $renewal_cycle ) {
+				return '';
+			}
+
+			$fields['expected_status']       = $contract->get_status();
+			$fields['expected_cycle_id']     = $renewal_cycle->get_id();
+			$fields['expected_cycle_status'] = $renewal_cycle->get_status();
+			$nonce_action                    = self::get_renewal_nonce_action( $fields );
+		}
+
+		$inputs = wp_nonce_field( $nonce_action, '_wpnonce', true, false );
+		foreach ( [ 'action' => $action ] + $fields as $name => $value ) {
+			$inputs .= sprintf( '<input type="hidden" name="%s" value="%s" />', esc_attr( $name ), esc_attr( (string) $value ) );
+		}
 
 		return sprintf(
-			'<form class="wc-subs-lite-action-form" method="post" action="%1$s"%2$s>%3$s<input type="hidden" name="action" value="%4$s" /><input type="hidden" name="contract_id" value="%5$d" /><button type="submit" class="%6$s">%7$s</button></form>',
+			'<form class="wc-subs-lite-action-form" method="post" action="%1$s"%2$s>%3$s<button type="submit" class="%4$s">%5$s</button></form>',
 			esc_url( admin_url( 'admin-post.php' ) ),
-			$confirm_attr,
-			wp_nonce_field( $action . '_' . $contract_id, '_wpnonce', true, false ),
-			esc_attr( $action ),
-			$contract_id,
+			'' !== $confirm ? sprintf( ' data-confirm="%s"', esc_attr( $confirm ) ) : '',
+			$inputs,
 			esc_attr( $button_class ),
 			esc_html( $label )
 		);

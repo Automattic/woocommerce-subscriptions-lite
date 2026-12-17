@@ -25,9 +25,9 @@ use WP_User;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -106,7 +106,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 		$page     = max( 1, (int) $this->get_pagenum() );
 		$offset   = ( $page - 1 ) * $per_page;
 
-		$status = $this->current_status();
+		$status = self::get_view_statuses( $this->current_status() );
 		$search = $this->current_search();
 		$sort   = $this->current_sort();
 
@@ -174,7 +174,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	}
 
 	/**
-	 * Status views (All + one per contract status) with counts, modelled on the
+	 * Status views (All + one per visible status) with counts, modelled on the
 	 * orders list. Counts come from the facade's `count_by_status()` in a single
 	 * read and are global (independent of the active search), so a view link
 	 * resets the search and paging and filters by status alone.
@@ -196,20 +196,35 @@ final class SubscriptionsListTable extends WP_List_Table {
 		}
 
 		$current = $this->current_status();
-		$views   = [
-			'all' => $this->view_link( '', __( 'All', 'woocommerce-subscriptions-lite' ), (int) array_sum( $counts ), '' === $current ),
-		];
+		$labels  = [ '' => __( 'All', 'woocommerce-subscriptions-lite' ) ] + SubscriptionStatuses::get_labels();
+		$views   = [];
 
-		foreach ( ContractStatus::get_all() as $status ) {
-			$views[ $status ] = $this->view_link(
-				$status,
-				StatusLabels::contract_label( $status ),
-				isset( $counts[ $status ] ) ? (int) $counts[ $status ] : 0,
-				$status === $current
-			);
+		foreach ( $labels as $view => $label ) {
+			$statuses = self::get_view_statuses( $view );
+			$count    = array_sum( array_intersect_key( $counts, array_flip( $statuses ) ) );
+
+			$views[ '' === $view ? 'all' : $view ] = $this->view_link( $view, $label, $count, $view === $current );
 		}
 
 		return $views;
+	}
+
+	/**
+	 * The same statuses filter the rows, pagination total and global view count.
+	 *
+	 * @param string $view Visible view key, or an empty string for All.
+	 * @return string[]
+	 */
+	private static function get_view_statuses( string $view ): array {
+		if ( '' === $view ) {
+			return array_keys( SubscriptionStatuses::get_labels() );
+		}
+
+		if ( ContractStatus::ACTIVE === $view ) {
+			return [ ContractStatus::ACTIVE, ContractStatus::PENDING_CANCELLATION ];
+		}
+
+		return [ $view ];
 	}
 
 	/**
@@ -233,9 +248,9 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 */
 	public function current_status(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only list filter.
-		$status = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( (string) $_GET['status'] ) ) : '';
+		$status = isset( $_GET['status'] ) && is_string( $_GET['status'] ) ? sanitize_key( wp_unslash( $_GET['status'] ) ) : '';
 
-		return ContractStatus::is_registered( $status ) ? $status : '';
+		return isset( SubscriptionStatuses::get_labels()[ $status ] ) ? $status : '';
 	}
 
 	/**
@@ -407,7 +422,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item Current row.
 	 */
 	public function column_next_payment( $item ): string {
-		return esc_html( Formatting::date( $item->get_next_payment_gmt() ) );
+		return esc_html( Formatting::get_next_payment_date( $item ) );
 	}
 
 	/**
@@ -448,22 +463,20 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @return array<string, string> Action slug => markup.
 	 */
 	private function row_action_links( $item ): array {
-		$id      = (int) $item->get_id();
 		$status  = $item->get_status();
 		$actions = [];
 
-		if ( RenewalProcessor::can_renew_now( $item ) ) {
-			$actions['renew'] = PageController::action_form(
-				PageController::ACTION_RENEW_NOW,
-				$id,
-				__( 'Renew now', 'woocommerce-subscriptions-lite' )
-			);
+		if ( ContractStatus::PAST_DUE === $status ) {
+			$renewal = PageController::get_renewal_form( $item );
+			if ( '' !== $renewal ) {
+				$actions['renew'] = $renewal;
+			}
 		}
 
 		if ( Package::EXTENSION_SLUG === $item->get_extension_slug() && Cancellation::can_cancel( $status ) ) {
 			$actions['cancel'] = PageController::action_form(
 				PageController::ACTION_CANCEL,
-				$id,
+				$item,
 				__( 'Cancel', 'woocommerce-subscriptions-lite' ),
 				'button-link wc-subs-lite-cancel-link',
 				__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' )

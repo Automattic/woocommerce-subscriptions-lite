@@ -7,7 +7,7 @@
  * contract's orders through Lite's {@see RelatedOrders} (the engine has no order facade),
  * and reduces them ({@see ContractView}, `WC_Order`) to the domain-ish arrays
  * {@see ViewModel} and the templates consume. The customer sees only Lite's own contracts,
- * drafts excepted ({@see CustomerVisibility}): others are left out of the list and read as
+ * in visible statuses ({@see CustomerVisibility}): others are left out of the list and read as
  * not found.
  *
  * Ownership / not-found: {@see self::get_contract()} delegates the asymmetric not-found
@@ -33,6 +33,7 @@ use DateTimeInterface;
 use WC_Order;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
@@ -51,7 +52,7 @@ final class EngineDataProvider {
 	 * Return the customer's contracts as domain-ish list-row arrays.
 	 *
 	 * Reads the customer-scoped contract list off the facade and reduces each contract to
-	 * the row shape {@see ViewModel} consumes. Drafts and other extensions' contracts are
+	 * the row shape {@see ViewModel} consumes. Hidden statuses and other extensions' contracts are
 	 * filtered out in the query, before paging, so a page holds up to `$limit` visible rows.
 	 * The empty array means "no subscriptions".
 	 *
@@ -76,7 +77,7 @@ final class EngineDataProvider {
 	 * The facade's ownership-checked read enforces the asymmetric not-found rule: a
 	 * contract the customer does not own - whether it does not exist, belongs to someone
 	 * else, or its row vanished under the guard - comes back null, and this returns null
-	 * before any detail mapping. A draft or another extension's contract also reads as null.
+	 * before any detail mapping. A hidden status or another extension's contract also reads as null.
 	 *
 	 * @param int $contract_id The contract id from the URL.
 	 * @param int $customer_id The logged-in customer id (ownership check).
@@ -159,8 +160,11 @@ final class EngineDataProvider {
 	 * @return array<string, mixed>
 	 */
 	private function contract_to_detail( ContractView $contract ): array {
-		$latest_cycle  = Cycles::get_latest( $contract->get_id() );
+		$latest_cycle  = ContractStatus::PAST_DUE === $contract->get_status() ? Cycles::get_latest( $contract->get_id() ) : null;
 		$needs_payment = Cycles::needs_payment( $latest_cycle );
+		$in_flight     = $needs_payment && CycleStatus::PROCESSING === $latest_cycle->get_status();
+		$order         = $needs_payment && ! $in_flight ? Cycles::get_payable_order( $latest_cycle ) : null;
+		$can_pay       = null !== $order && $order->get_customer_id() === $contract->get_customer_id() && $order->needs_payment();
 
 		return array_merge(
 			$this->contract_to_row( $contract ),
@@ -168,28 +172,16 @@ final class EngineDataProvider {
 				'start_gmt'                => $contract->get_start_gmt(),
 				'end_gmt'                  => $contract->get_end_gmt(),
 				'last_payment_gmt'         => $contract->get_last_payment_gmt(),
-				'last_updated_gmt'         => $this->resolve_last_updated_gmt( $contract ),
 				'discount_total'           => $contract->get_discount_total(),
 				'shipping_total'           => $contract->get_shipping_total(),
 				'tax_total'                => $contract->get_tax_total(),
 				'items'                    => $this->items( $contract ),
 				'addresses'                => $this->addresses( $contract ),
 				'has_unpaid_renewal'       => $needs_payment,
-				'unpaid_renewal_in_flight' => $needs_payment && CycleStatus::PROCESSING === $latest_cycle->get_status(),
-				'unpaid_order_pay_url'     => $needs_payment ? $this->get_pay_url( $latest_cycle->get_order_id() ) : '',
+				'unpaid_renewal_in_flight' => $in_flight,
+				'unpaid_order_pay_url'     => $can_pay ? $order->get_checkout_payment_url() : '',
 			]
 		);
-	}
-
-	/**
-	 * The payment URL of an unpaid renewal order, or '' when it cannot be paid now.
-	 *
-	 * @param int|null $order_id Renewal order id.
-	 */
-	private function get_pay_url( ?int $order_id ): string {
-		$order = null === $order_id ? false : wc_get_order( $order_id );
-
-		return $order instanceof WC_Order && $order->needs_payment() ? $order->get_checkout_payment_url() : '';
 	}
 
 	/**
@@ -302,26 +294,5 @@ final class EngineDataProvider {
 			'period'   => '',
 			'interval' => 0,
 		];
-	}
-
-	/**
-	 * Resolve the "last updated" GMT stamp for the detail block.
-	 *
-	 * The facade's interim contract carries no modified stamp (that lives behind a storage
-	 * read this facade-only provider does not reach for), so this approximates it with the
-	 * last successful payment, falling back to the start date so the value is always a
-	 * string. The view-model uses it only as the on-hold (admin-action) date-row value -
-	 * the closest available proxy for "when the status flipped".
-	 *
-	 * @param ContractView $contract The contract.
-	 * @return string
-	 */
-	private function resolve_last_updated_gmt( ContractView $contract ): string {
-		$last = $contract->get_last_payment_gmt();
-		if ( null !== $last && '' !== $last ) {
-			return $last;
-		}
-
-		return (string) $contract->get_start_gmt();
 	}
 }

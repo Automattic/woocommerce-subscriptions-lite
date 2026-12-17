@@ -103,12 +103,7 @@ final class Bootstrap {
 		// History: an entry written inside any Action Scheduler action is the system's.
 		Lifecycle\History::register();
 
-		// Customer portal (My Account): the subscriptions list + single
-		// subscription detail, with the lifecycle actions (cancel / hold /
-		// reactivate) over the namespaced Interactivity API store. Endpoints
-		// register the My Account surfaces; Assets loads the iAPI store + styles
-		// on those endpoints; the customer actions are registered on the engine's
-		// contract action endpoint the store posts to.
+		// My Account renders subscriptions and posts cancellations to the engine.
 		CustomerPortal\Endpoints::register();
 		CustomerPortal\Assets::register();
 		CustomerPortal\OrderAgainButton::register();

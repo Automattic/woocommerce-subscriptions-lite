@@ -26,6 +26,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Throwable;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 
@@ -153,7 +154,7 @@ final class NoteController {
 			$this->keep_draft( $contract_id, $text );
 			return RowActionResult::failed( __( 'The note could not be added. Check the WooCommerce logs for details.', 'woocommerce-subscriptions-lite' ) );
 		}
-		if ( null === $contract ) {
+		if ( null === $contract || ! isset( SubscriptionStatuses::get_labels()[ $contract->get_status() ] ) ) {
 			return RowActionResult::not_found( __( 'Subscription not found.', 'woocommerce-subscriptions-lite' ) );
 		}
 

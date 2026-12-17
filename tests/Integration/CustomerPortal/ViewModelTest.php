@@ -43,7 +43,6 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 				'start_gmt'        => '2020-01-01 00:00:00',
 				'end_gmt'          => null,
 				'last_payment_gmt' => '2098-12-15 00:00:00',
-				'last_updated_gmt' => '2098-12-15 00:00:00',
 				'payment_method'   => [
 					'title'   => 'Visa ending in 4242',
 					'expires' => '(expires 12/30)',
@@ -221,8 +220,6 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Next payment date', $detail['date_row_label'] );
 		$this->assertSame( $this->date( '2099-01-15 00:00:00' ), $detail['date_row_value'] );
 		$this->assertTrue( $detail['cancel_visible'] );
-		$this->assertTrue( $detail['hold_visible'] );
-		$this->assertFalse( $detail['reactivate_visible'] );
 		$this->assertFalse( $detail['needs_payment_notice'] );
 		$this->assertTrue( $detail['at_period_end'], 'Active cancels at period end.' );
 	}
@@ -242,8 +239,6 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Cancels on', $detail['date_row_label'] );
 		$this->assertSame( $this->date( '2099-02-01 00:00:00' ), $detail['date_row_value'] );
 		$this->assertFalse( $detail['cancel_visible'], 'Pending-cancellation hides cancel.' );
-		$this->assertFalse( $detail['hold_visible'] );
-		$this->assertFalse( $detail['reactivate_visible'] );
 	}
 
 	public function test_cancelled_status_uses_end_date_row(): void {
@@ -279,62 +274,36 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( $this->date( '2098-10-01 00:00:00' ), $detail['date_row_value'] );
 	}
 
-	public function test_on_hold_admin_action_path_allows_reactivate(): void {
-		// On hold with NO next payment = admin-action path: reactivate is safe,
-		// no needs-payment notice, the date-row falls back to "On-hold since".
-		$detail = ( new ViewModel() )->build_detail(
-			$this->contract(
-				[
-					'status'           => ContractStatus::ON_HOLD,
-					'next_payment_gmt' => null,
-					'last_updated_gmt' => '2098-12-20 00:00:00',
-				]
-			)
-		);
-
-		$this->assertSame( 'On hold', $detail['status_label'] );
-		$this->assertSame( 'On-hold since', $detail['date_row_label'] );
-		$this->assertSame( $this->date( '2098-12-20 00:00:00' ), $detail['date_row_value'] );
-		$this->assertTrue( $detail['cancel_visible'] );
-		$this->assertFalse( $detail['hold_visible'], 'On-hold does not show pause.' );
-		$this->assertTrue( $detail['reactivate_visible'] );
-		$this->assertFalse( $detail['needs_payment_notice'] );
-		$this->assertFalse( $detail['at_period_end'], 'On-hold cancels immediately.' );
+	public function test_stopped_contracts_do_not_infer_a_date_or_offer_resume(): void {
+		$view = new ViewModel();
+		foreach ( [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ] as $status ) {
+			$contract = $this->contract( [ 'status' => $status ] );
+			$detail   = $view->build_detail( $contract );
+			$this->assertSame( '', $detail['date_row_label'] );
+			$this->assertSame( '', $detail['date_row_value'] );
+			$this->assertSame( '', $view->build_row( $contract )['next_payment'] );
+			$this->assertTrue( $detail['cancel_visible'] );
+			$this->assertFalse( $detail['at_period_end'] );
+			$this->assertArrayNotHasKey( 'reactivate_visible', $detail );
+			$this->assertSame( '', $detail['pay_url'] );
+		}
 	}
 
-	public function test_on_hold_needs_payment_variant_hides_reactivate(): void {
-		// On hold with an unpaid renewal = failed-payment path: the needs-payment notice
-		// shows with the order's pay link and reactivate is hidden.
-		$detail = ( new ViewModel() )->build_detail(
-			$this->contract(
-				[
-					'status'               => ContractStatus::ON_HOLD,
-					'next_payment_gmt'     => null,
-					'has_unpaid_renewal'   => true,
-					'unpaid_order_pay_url' => 'https://example.com/checkout/order-pay/42/',
-				]
-			)
-		);
-
-		$this->assertTrue( $detail['needs_payment_notice'] );
-		$this->assertSame( 'https://example.com/checkout/order-pay/42/', $detail['pay_url'] );
-		$this->assertFalse( $detail['reactivate_visible'] );
-	}
-
-	public function test_a_hold_with_a_next_payment_and_no_unpaid_renewal_offers_reactivate(): void {
-		$detail = ( new ViewModel() )->build_detail(
-			$this->contract(
-				[
-					'status'               => ContractStatus::ON_HOLD,
-					'next_payment_gmt'     => '2099-03-01 00:00:00',
-					'unpaid_order_pay_url' => 'https://example.com/checkout/order-pay/42/',
-				]
-			)
-		);
-
-		$this->assertTrue( $detail['reactivate_visible'] );
-		$this->assertFalse( $detail['needs_payment_notice'] );
-		$this->assertSame( '', $detail['pay_url'] );
+	public function test_only_past_due_shows_an_outstanding_payment_link(): void {
+		$view = new ViewModel();
+		foreach ( [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ] as $status ) {
+			$detail = $view->build_detail(
+				$this->contract(
+					[
+						'status'               => $status,
+						'has_unpaid_renewal'   => true,
+						'unpaid_order_pay_url' => 'https://example.org/pay',
+					]
+				)
+			);
+			$this->assertSame( ContractStatus::PAST_DUE === $status, $detail['needs_payment_notice'] );
+			$this->assertSame( ContractStatus::PAST_DUE === $status ? 'https://example.org/pay' : '', $detail['pay_url'] );
+		}
 	}
 
 	public function test_recurring_summary_interval_one_and_many(): void {
@@ -383,7 +352,7 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 				$this->contract(
 					[
 						'id'     => 2,
-						'status' => ContractStatus::ON_HOLD,
+						'status' => ContractStatus::SUSPENDED,
 					]
 				),
 			]
@@ -391,7 +360,7 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 
 		$this->assertCount( 2, $rows );
 		$this->assertSame( 1, $rows[0]['id'] );
-		$this->assertSame( 'On hold', $rows[1]['status_label'] );
+		$this->assertSame( 'Suspended', $rows[1]['status_label'] );
 	}
 
 	public function test_cancel_modal_copy_is_state_aware(): void {
@@ -401,14 +370,14 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'end of your current billing cycle', $active['cancel_modal_copy'] );
 		$this->assertStringContainsString( $this->date( '2099-01-15 00:00:00' ), $active['cancel_modal_copy'] );
 
-		$on_hold = $view->build_detail(
+		$suspended = $view->build_detail(
 			$this->contract(
 				[
-					'status'           => ContractStatus::ON_HOLD,
+					'status'           => ContractStatus::SUSPENDED,
 					'next_payment_gmt' => null,
 				]
 			)
 		);
-		$this->assertStringContainsString( 'cancelled immediately', $on_hold['cancel_modal_copy'] );
+		$this->assertStringContainsString( 'cancelled immediately', $suspended['cancel_modal_copy'] );
 	}
 }

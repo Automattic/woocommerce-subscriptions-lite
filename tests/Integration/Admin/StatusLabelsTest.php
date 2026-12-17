@@ -15,6 +15,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\StatusLabels;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Eraser;
@@ -25,14 +26,23 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class StatusLabelsTest extends LiteIntegrationTestCase {
 
-	public function test_contract_label_uses_merchant_wording(): void {
-		$this->assertSame( 'Draft', StatusLabels::contract_label( ContractStatus::DRAFT ) );
-		$this->assertSame( 'Active', StatusLabels::contract_label( ContractStatus::ACTIVE ) );
-		$this->assertSame( 'Pending cancellation', StatusLabels::contract_label( ContractStatus::PENDING_CANCELLATION ) );
+	public function test_visible_status_labels_in_display_order(): void {
+		$this->assertSame(
+			[
+				ContractStatus::ACTIVE               => 'Active',
+				ContractStatus::PENDING_CANCELLATION => 'Cancels soon',
+				ContractStatus::SUSPENDED            => 'Suspended',
+				ContractStatus::PAST_DUE             => 'Past due',
+				ContractStatus::CANCELLED            => 'Cancelled',
+				ContractStatus::EXPIRED              => 'Expired',
+			],
+			SubscriptionStatuses::get_labels()
+		);
 	}
 
-	public function test_contract_label_humanizes_an_unknown_status(): void {
-		$this->assertSame( 'Some future status', StatusLabels::contract_label( 'some-future-status' ) );
+	public function test_exports_can_label_hidden_statuses(): void {
+		$this->assertSame( 'Draft', SubscriptionStatuses::get_label( ContractStatus::DRAFT ) );
+		$this->assertSame( 'Some future status', SubscriptionStatuses::get_label( 'some-future-status' ) );
 	}
 
 	public function test_cycle_label_uses_merchant_wording(): void {
@@ -41,7 +51,9 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_history_type_label_names_lite_types_and_shows_any_other_slug(): void {
-		$this->assertSame( 'Put on hold', StatusLabels::history_type_label( History::TYPE_HELD ) );
+		$this->assertSame( 'Cancels soon', StatusLabels::history_type_label( History::TYPE_CANCELLATION_SCHEDULED ) );
+		$this->assertSame( 'Past due', StatusLabels::history_type_label( History::TYPE_PAST_DUE ) );
+		$this->assertSame( 'Active again', StatusLabels::history_type_label( History::TYPE_REACTIVATED ) );
 		$this->assertSame( 'Note', StatusLabels::history_type_label( History::TYPE_NOTE ) );
 		$this->assertSame( 'some-future-type', StatusLabels::history_type_label( 'some-future-type' ) );
 	}

@@ -44,8 +44,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -409,10 +407,10 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 
 	/**
 	 * Create a contract through the real checkout path and move it to the
-	 * requested status through Lite's lifecycle flows.
+	 * requested status, seeding stopped states without a renewal.
 	 *
 	 * @param int                  $customer_id Owning customer.
-	 * @param array<string, mixed> $args        status (active / on-hold / pending-cancellation / cancelled),
+	 * @param array<string, mixed> $args        status (active / suspended / past-due / pending-cancellation / cancelled),
 	 *                                          period, interval, max_cycles, plus the order args of
 	 *                                          {@see self::create_subscription_order()}.
 	 * @return int Contract id.
@@ -431,14 +429,23 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$this->assertInstanceOf( ContractView::class, $contract );
 		$contract_id = $contract->get_id();
 
-		switch ( (string) ( $args['status'] ?? 'active' ) ) {
-			case 'on-hold':
-				( new Hold() )->hold( $contract_id );
+		$status = (string) ( $args['status'] ?? ContractStatus::ACTIVE );
+		switch ( $status ) {
+			case ContractStatus::SUSPENDED:
+			case ContractStatus::PAST_DUE:
+				Contracts::update(
+					$contract_id,
+					[
+						'extension_slug'   => Package::EXTENSION_SLUG,
+						'status'           => $status,
+						'next_payment_gmt' => null,
+					]
+				);
 				break;
-			case 'pending-cancellation':
+			case ContractStatus::PENDING_CANCELLATION:
 				( new Cancellation() )->cancel_at_period_end( $contract_id );
 				break;
-			case 'cancelled':
+			case ContractStatus::CANCELLED:
 				( new Cancellation() )->cancel( $contract_id );
 				break;
 			default:
@@ -908,7 +915,16 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	protected function renew_now_as_admin( int $contract_id ): RowActionResult {
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 
-		return ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$head = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+
+		return ( new RowActionController() )->handle_renew_now(
+			[
+				'contract_id'           => $contract_id,
+				'expected_status'       => $this->get_contract( $contract_id )->get_status(),
+				'expected_cycle_id'     => null === $head ? 0 : $head->get_id(),
+				'expected_cycle_status' => null === $head ? '' : $head->get_status(),
+			]
+		);
 	}
 
 	/**
@@ -1071,21 +1087,6 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		} finally {
 			$locks->setValue( null, $held );
 		}
-	}
-
-	/**
-	 * Seed a contract's hold anchor (or remove it when null) as an unlocked write.
-	 *
-	 * @param int         $contract_id Contract id.
-	 * @param string|null $anchor      GMT anchor, or null.
-	 */
-	protected function store_hold_anchor( int $contract_id, ?string $anchor ): void {
-		if ( null === $anchor ) {
-			Contracts::delete_meta( $contract_id, Package::EXTENSION_SLUG, HoldAnchor::META_KEY );
-			return;
-		}
-
-		Contracts::update_meta( $contract_id, Package::EXTENSION_SLUG, HoldAnchor::META_KEY, $anchor );
 	}
 
 	/**

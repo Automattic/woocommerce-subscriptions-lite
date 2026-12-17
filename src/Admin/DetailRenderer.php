@@ -29,6 +29,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\Items;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\Schedule;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\SubscriptionData;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 
@@ -334,6 +335,10 @@ final class DetailRenderer {
 					'exception'   => $e,
 				]
 			);
+			$contract = null;
+		}
+
+		if ( null !== $contract && ! isset( SubscriptionStatuses::get_labels()[ $contract->get_status() ] ) ) {
 			$contract = null;
 		}
 

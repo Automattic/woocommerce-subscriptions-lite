@@ -2,10 +2,8 @@
 /**
  * Cancellation - cancel a subscription now or at the end of the current period.
  *
- * Both modes clear the contract's next-due moment, which is what stops renewals, and its
- * {@see HoldAnchor}. Cancelling now also cancels a renewal order that can still be paid; one
- * whose payment awaits confirmation is left to {@see Settlement}. Both run under the engine's
- * contract lock ({@see HeldLocks}).
+ * Both modes stop scheduled renewals. Immediate cancellation also cancels an
+ * unpaid order, leaving any in-flight charge to settlement under the contract lock.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle
  */
@@ -22,7 +20,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
 use WP_Error;
@@ -42,7 +40,7 @@ final class Cancellation {
 	/**
 	 * Statuses {@see self::cancel()} moves to cancelled.
 	 */
-	private const CANCELLABLE_STATUSES = [ ContractStatus::DRAFT, ContractStatus::ACTIVE, ContractStatus::ON_HOLD, ContractStatus::PENDING_CANCELLATION ];
+	private const CANCELLABLE_STATUSES = [ ContractStatus::DRAFT, ContractStatus::ACTIVE, ContractStatus::SUSPENDED, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION ];
 
 	/**
 	 * Whether a contract in `$status` can be cancelled now.
@@ -54,15 +52,16 @@ final class Cancellation {
 	}
 
 	/**
-	 * Cancel a draft, active, on-hold or pending-cancellation contract now, under its lock.
+	 * Cancel a contract now under its lock. Only internal callers may cancel drafts.
 	 * Repeating it on a cancelled contract only cancels an order still left payable, and succeeds.
 	 *
-	 * @param int $contract_id Contract id.
+	 * @param int  $contract_id Contract id.
+	 * @param bool $from_admin  Whether to restrict cancellation to visible statuses.
 	 * @return ContractView|WP_Error|null The cancelled contract; a lock conflict when another
 	 *                                    operation holds the lock; null when it does not exist or is not Lite's.
 	 * @throws LifecycleNotAllowedException If the contract's status cannot be cancelled.
 	 */
-	public function cancel( int $contract_id ) {
+	public function cancel( int $contract_id, bool $from_admin = false ) {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
@@ -74,13 +73,13 @@ final class Cancellation {
 
 		try {
 			$contract = Contracts::get( $contract_id );
-			if ( null === $contract ) {
+			if ( null === $contract || ( $from_admin && ! isset( SubscriptionStatuses::get_labels()[ $contract->get_status() ] ) ) ) {
 				return null;
 			}
 
 			$status = $contract->get_status();
 			if ( ContractStatus::CANCELLED !== $status && ! self::can_cancel( $status ) ) {
-				throw new LifecycleNotAllowedException( 'Only a draft, active, on-hold or pending-cancellation contract can be cancelled.' );
+				throw new LifecycleNotAllowedException( 'This subscription cannot be cancelled in its current status.' );
 			}
 
 			return $this->cancel_now( $contract, Cycles::get_latest( $contract_id ), $lock );
@@ -121,8 +120,6 @@ final class Cancellation {
 			}
 
 			History::add( $cancelled_contract, History::TYPE_CANCELLED );
-
-			HoldAnchor::clear( $lock );
 		}
 
 		/**
@@ -200,16 +197,14 @@ final class Cancellation {
 	}
 
 	/**
-	 * Wind an active or on-hold contract down at the end of the current period, under its
-	 * lock: it moves to pending-cancellation and, when it has no end date yet, ends at its
-	 * next-due moment (the hold anchor for a held contract). Repeating it on a
-	 * pending-cancellation contract writes nothing and still succeeds. A contract
-	 * with a renewal order that can still be paid is cancelled now instead.
+	 * Wind down an active subscription at the end of the current period.
+	 * Suspended or past due subscriptions and those with a payable renewal
+	 * cancel immediately. Repeating a scheduled cancellation preserves its end.
 	 *
 	 * @param int $contract_id Contract id.
 	 * @return ContractView|WP_Error|null The pending-cancellation or cancelled contract; a lock conflict when another
 	 *                                    operation holds the lock; null when it does not exist or is not Lite's.
-	 * @throws LifecycleNotAllowedException If the contract is not active, on hold or pending cancellation.
+	 * @throws LifecycleNotAllowedException If the contract is ineligible for this cancellation.
 	 */
 	public function cancel_at_period_end( int $contract_id ) {
 		$lock     = HeldLocks::get( $contract_id );
@@ -228,12 +223,13 @@ final class Cancellation {
 			}
 
 			$status = $contract->get_status();
-			if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD, ContractStatus::PENDING_CANCELLATION ], true ) ) {
-				throw new LifecycleNotAllowedException( 'Only an active or on-hold contract can be cancelled at period end.' );
+			if ( ContractStatus::DRAFT === $status || ! self::can_cancel( $status ) ) {
+				throw new LifecycleNotAllowedException( 'This subscription cannot be cancelled at period end.' );
 			}
 
 			$latest_cycle = Cycles::get_latest( $contract_id );
-			if ( null !== $latest_cycle && null !== Cycles::get_payable_order( $latest_cycle ) ) {
+			if ( in_array( $status, [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ], true )
+				|| ( null !== $latest_cycle && null !== Cycles::get_payable_order( $latest_cycle ) ) ) {
 				return $this->cancel_now( $contract, $latest_cycle, $lock );
 			}
 
@@ -245,8 +241,6 @@ final class Cancellation {
 				}
 
 				History::add( $pending_contract, History::TYPE_CANCELLATION_SCHEDULED, [ 'payload' => [ 'end_gmt' => $pending_contract->get_end_gmt() ] ] );
-
-				HoldAnchor::clear( $lock );
 			}
 
 			/**
@@ -271,7 +265,7 @@ final class Cancellation {
 	 * The fields that wind `$contract` down: pending-cancellation, no next-due moment, and
 	 * the period end as its end date unless one is already set.
 	 *
-	 * @param ContractView $contract Active or on-hold contract.
+	 * @param ContractView $contract Active contract.
 	 * @return array<string, string|null>
 	 */
 	private function get_period_end_fields( ContractView $contract ): array {
@@ -281,10 +275,6 @@ final class Cancellation {
 		];
 
 		$period_end = $contract->get_next_payment_gmt();
-		if ( null === $period_end && ContractStatus::ON_HOLD === $contract->get_status() ) {
-			$period_end = HoldAnchor::read( $contract->get_id() );
-		}
-
 		if ( null === $contract->get_end_gmt() && null !== $period_end ) {
 			$fields['end_gmt'] = $period_end;
 		}

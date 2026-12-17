@@ -20,7 +20,7 @@ $wp_button_class = function_exists( 'wc_wp_theme_get_element_class_name' ) && wc
 	? ' ' . wc_wp_theme_get_element_class_name( 'button' )
 	: '';
 
-$has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['reactivate_visible'] || $detail['needs_payment_notice'];
+$has_actions = $detail['cancel_visible'] || $detail['needs_payment_notice'];
 ?>
 
 <div
@@ -52,8 +52,10 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 		<dt><?php esc_html_e( 'Last order date', 'woocommerce-subscriptions-lite' ); ?></dt>
 		<dd><?php echo '' !== (string) $detail['last_order_date'] ? esc_html( (string) $detail['last_order_date'] ) : '&mdash;'; ?></dd>
 
-		<dt><?php echo esc_html( (string) $detail['date_row_label'] ); ?></dt>
-		<dd><?php echo '' !== (string) $detail['date_row_value'] ? esc_html( (string) $detail['date_row_value'] ) : '&mdash;'; ?></dd>
+		<?php if ( '' !== $detail['date_row_label'] ) : ?>
+			<dt><?php echo esc_html( (string) $detail['date_row_label'] ); ?></dt>
+			<dd><?php echo '' !== (string) $detail['date_row_value'] ? esc_html( (string) $detail['date_row_value'] ) : '&mdash;'; ?></dd>
+		<?php endif; ?>
 
 		<dt><?php esc_html_e( 'Payment', 'woocommerce-subscriptions-lite' ); ?></dt>
 		<dd>
@@ -83,28 +85,6 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 				</button>
 			<?php endif; ?>
 
-			<?php if ( $detail['hold_visible'] ) : ?>
-				<button
-					type="button"
-					class="woocommerce-button button hold-subscription<?php echo esc_attr( $wp_button_class ); ?>"
-					data-wp-on--click="actions.submitHold"
-					data-wp-bind--disabled="state.submitting"
-				>
-					<?php esc_html_e( 'Pause subscription', 'woocommerce-subscriptions-lite' ); ?>
-				</button>
-			<?php endif; ?>
-
-			<?php if ( $detail['reactivate_visible'] ) : ?>
-				<button
-					type="button"
-					class="woocommerce-button button reactivate-subscription<?php echo esc_attr( $wp_button_class ); ?>"
-					data-wp-on--click="actions.submitReactivate"
-					data-wp-bind--disabled="state.submitting"
-				>
-					<?php esc_html_e( 'Reactivate subscription', 'woocommerce-subscriptions-lite' ); ?>
-				</button>
-			<?php endif; ?>
-
 			<?php if ( $detail['needs_payment_notice'] ) : ?>
 				<?php if ( $detail['payment_in_flight'] ) : ?>
 					<div class="woocommerce-message woocommerce-info subscription-needs-payment-notice subscription-needs-payment-notice--awaiting-confirmation">
@@ -121,23 +101,6 @@ $has_actions = $detail['cancel_visible'] || $detail['hold_visible'] || $detail['
 					</div>
 				<?php endif; ?>
 			<?php endif; ?>
-
-			<?php
-			// Inline error region for the in-page lifecycle actions (Pause /
-			// Reactivate). A failed submit re-enables its button and writes the
-			// message here. Bound to its own state field (`state.actionError`) so
-			// it never cross-renders with the cancel modal's error region. The
-			// seeded copy already carries the "try again" affordance, and the
-			// re-enabled button is the retry. role="alert" announces the message
-			// to assistive tech the moment it appears.
-			?>
-			<div
-				class="subscription-detail-actions__error"
-				role="alert"
-				aria-live="polite"
-				data-wp-bind--hidden="!state.actionError"
-				data-wp-text="state.actionError"
-			></div>
 		</div>
 
 		<?php

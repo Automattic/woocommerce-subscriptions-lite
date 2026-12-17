@@ -16,7 +16,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Customer action availability by status and unpaid renewals.
+ * Customer action availability by status.
  */
 final class CustomerActionRules {
 
@@ -26,26 +26,7 @@ final class CustomerActionRules {
 	 *
 	 * @var array<int, string>
 	 */
-	private const CANCELLABLE_STATUSES = [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ];
-
-	/**
-	 * Whether the customer may put the contract on hold.
-	 *
-	 * @param string $status Contract status.
-	 */
-	public static function can_hold( string $status ): bool {
-		return ContractStatus::ACTIVE === $status;
-	}
-
-	/**
-	 * Whether the customer may resume the contract: on hold, and no renewal waits on a payment.
-	 *
-	 * @param string $status             Contract status.
-	 * @param bool   $has_unpaid_renewal Whether the newest renewal is unpaid.
-	 */
-	public static function can_reactivate( string $status, bool $has_unpaid_renewal ): bool {
-		return ContractStatus::ON_HOLD === $status && ! $has_unpaid_renewal;
-	}
+	private const CANCELLABLE_STATUSES = [ ContractStatus::ACTIVE, ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ];
 
 	/**
 	 * Whether the customer may cancel the contract.
@@ -54,16 +35,5 @@ final class CustomerActionRules {
 	 */
 	public static function can_cancel( string $status ): bool {
 		return in_array( $status, self::CANCELLABLE_STATUSES, true );
-	}
-
-	/**
-	 * Whether the contract waits on a payment: on hold with an unpaid renewal (a failed
-	 * charge or a manual renewal order), as opposed to a customer or merchant hold.
-	 *
-	 * @param string $status             Contract status.
-	 * @param bool   $has_unpaid_renewal Whether the newest renewal is unpaid.
-	 */
-	public static function needs_payment( string $status, bool $has_unpaid_renewal ): bool {
-		return ContractStatus::ON_HOLD === $status && $has_unpaid_renewal;
 	}
 }

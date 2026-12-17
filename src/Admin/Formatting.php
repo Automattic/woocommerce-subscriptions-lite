@@ -16,6 +16,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -42,6 +44,19 @@ final class Formatting {
 		}
 
 		return (string) wp_date( (string) get_option( 'date_format', 'Y-m-d' ), $timestamp );
+	}
+
+	/**
+	 * A stopped subscription has no next payment, even if a date is still stored.
+	 *
+	 * @param ContractView $contract Subscription to display.
+	 */
+	public static function get_next_payment_date( ContractView $contract ): string {
+		if ( in_array( $contract->get_status(), [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ], true ) ) {
+			return Formatter::PLACEHOLDER;
+		}
+
+		return self::date( $contract->get_next_payment_gmt() );
 	}
 
 	/**

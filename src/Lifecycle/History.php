@@ -36,12 +36,12 @@ final class History {
 	public const TYPE_CREATED = 'created';
 
 	/**
-	 * Entry type: the subscription was put on hold.
+	 * Entry type: an unpaid renewal made the subscription past due.
 	 */
-	public const TYPE_HELD = 'held';
+	public const TYPE_PAST_DUE = 'past-due';
 
 	/**
-	 * Entry type: a held subscription was reactivated.
+	 * Entry type: payment restored the subscription to active.
 	 */
 	public const TYPE_REACTIVATED = 'reactivated';
 
@@ -147,7 +147,7 @@ final class History {
 	}
 
 	/**
-	 * Record an entry done by Lite itself: a renewal, a settlement or Lite's own hold.
+	 * Record an entry done by Lite itself: a renewal or settlement.
 	 *
 	 * @param int                  $contract_id Contract id.
 	 * @param string               $type        Entry type, one of the `TYPE_*` constants.

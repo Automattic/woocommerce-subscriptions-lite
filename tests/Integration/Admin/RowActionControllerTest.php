@@ -8,7 +8,7 @@
  * current user's capability, Lite's renewal and cancel over real contracts, and the
  * WooCommerce logger (captured through its message filter). Failures are reproduced
  * through WordPress hooks. The hook registration is asserted against the real hook
- * table. The nonce is a request-boundary concern (check_admin_referer), out of scope here.
+ * table. Renewal requests exercise the nonce against the rendered form.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -19,7 +19,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
-use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\Actions;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
@@ -28,6 +29,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use RuntimeException;
 use WC_Order;
+use WP_HTML_Tag_Processor;
+use WPDieException;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController
@@ -102,7 +105,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertTrue( $result->is_success() );
 		$this->assertSame( 1, $this->charge_count() );
@@ -112,30 +115,30 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->assert_lock_released( $contract_id );
 	}
 
-	public function test_renew_now_reports_a_customer_hold_as_not_renewable(): void {
+	public function test_renew_now_reports_suspended_as_not_renewable(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->create_contract(
 			$this->create_customer(),
 			[
 				'payment_method' => 'cod',
-				'status'         => 'on-hold',
+				'status'         => ContractStatus::SUSPENDED,
 			]
 		);
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertSame( RowActionResult::INFO, $result->type(), 'A skipped renewal is informational, not an error.' );
 		$this->assertSame( 0, $this->charge_count() );
 	}
 
-	public function test_renew_now_retries_a_failed_renewal_on_hold(): void {
+	public function test_renew_now_retries_a_past_due_renewal(): void {
 		$this->support_engine_charges( 'cod', 'failed' );
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
-		( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->renew_now_as_admin( $contract_id );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 		$this->support_engine_charges( 'cod', 'paid' );
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertTrue( $result->is_success() );
 		$this->assertSame( 2, $this->charge_count() );
@@ -147,7 +150,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->support_engine_charges( 'cod', 'failed' );
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertSame( RowActionResult::ERROR, $result->type() );
 		$this->assertSame( 1, $this->charge_count() );
@@ -156,10 +159,10 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 	public function test_renew_now_reports_a_manual_renewal_order_as_awaiting_payment(): void {
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'bacs' ] );
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertSame( RowActionResult::INFO, $result->type() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_renew_now_is_forbidden_without_the_capability(): void {
@@ -187,7 +190,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 			20
 		);
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertSame( RowActionResult::ERROR, $result->type() );
 		$this->assertStringNotContainsString( 'gateway lookup failed', $result->message(), 'The internal error detail is not leaked to the merchant.' );
@@ -197,22 +200,109 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( sprintf( 'Admin subscription renew failed for #%d: gateway lookup failed', $contract_id ), $logs[0], 'The full exception detail is logged.' );
 	}
 
-	public function test_a_draft_offers_cancel_and_the_real_cancel_resolves_it(): void {
-		$draft = $this->create_released_contract( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
-		$id    = $draft->get_id();
+	public function test_direct_actions_cannot_change_hidden_or_foreign_contracts(): void {
+		$this->support_engine_charges( 'cod' );
+		$this->count_cancelled_actions();
+		$customer = $this->create_customer();
+		$draft    = $this->create_contract( $customer, [ 'payment_method' => 'cod' ] );
+		$custom   = $this->create_contract( $customer, [ 'payment_method' => 'cod' ] );
+		$foreign  = $this->seed_foreign_contract( $customer );
+		$this->force_contract_status( $draft, ContractStatus::DRAFT );
+		$this->store_raw_status( $custom, 'extra-status' );
 
-		ob_start();
-		Actions::output( $draft );
-		$html = (string) ob_get_clean();
-		$this->assertStringContainsString( PageController::ACTION_CANCEL, $html, 'The detail screen offers Cancel for a draft.' );
-		$this->assertStringNotContainsString( PageController::ACTION_RENEW_NOW, $html, 'Renew now stays hidden for a draft.' );
+		$controller = new RowActionController();
+		foreach ( [ $draft, $custom, $foreign ] as $id ) {
+			$status = $this->get_contract( $id )->get_status();
+			$result = $controller->handle_cancel( [ 'contract_id' => $id ] );
+			$this->assertSame( 'Subscription not found.', $result->message() );
 
-		$result = ( new RowActionController() )->handle_cancel( [ 'contract_id' => $id ] );
+			$head   = Cycles::get_latest( $id );
+			$result = $controller->handle_renew_now(
+				[
+					'contract_id'           => $id,
+					'expected_status'       => ContractStatus::ACTIVE,
+					'expected_cycle_id'     => null === $head ? 1 : $head->get_id(),
+					'expected_cycle_status' => CycleStatus::BILLED,
+				]
+			);
+			$this->assertFalse( $result->is_success() );
+			$this->assertSame( $status, $this->get_contract( $id )->get_status() );
+		}
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( 0, $this->cancelled_actions );
+	}
 
-		$this->assertTrue( $result->is_success() );
-		$stored = Contracts::get( $id );
-		$this->assertNotNull( $stored );
-		$this->assertSame( ContractStatus::CANCELLED, $stored->get_status() );
+	public function test_missing_or_malformed_renewal_context_cannot_charge(): void {
+		$this->support_engine_charges( 'cod' );
+		$id         = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$fields     = [
+			'contract_id'           => $id,
+			'expected_status'       => ContractStatus::ACTIVE,
+			'expected_cycle_id'     => Cycles::get_latest( $id )->get_id(),
+			'expected_cycle_status' => CycleStatus::BILLED,
+		];
+		$controller = new RowActionController();
+		foreach ( [ 'expected_status', 'expected_cycle_id', 'expected_cycle_status' ] as $key ) {
+			$params = $fields;
+			unset( $params[ $key ] );
+			$result = $controller->handle_renew_now( $params );
+			$this->assertTrue( $result->is_invalid_input() );
+
+			$params[ $key ] = [ $fields[ $key ] ];
+			$result         = $controller->handle_renew_now( $params );
+			$this->assertTrue( $result->is_invalid_input() );
+		}
+		$this->assertSame( 0, $this->charge_count() );
+	}
+
+	public function test_a_renewal_nonce_is_bound_to_the_displayed_status_and_cycle_and_replay_is_safe(): void {
+		$this->support_engine_charges( 'cod' );
+		$id     = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$form   = new WP_HTML_Tag_Processor( PageController::get_renewal_form( $this->get_contract( $id ) ) );
+		$fields = [];
+		while ( $form->next_tag( 'input' ) ) {
+			$fields[ $form->get_attribute( 'name' ) ] = $form->get_attribute( 'value' );
+		}
+		$this->assertArrayHasKey( '_wpnonce', $fields );
+		$controller = new RowActionController();
+		$changes    = [
+			'contract_id'           => (string) ( $id + 1 ),
+			'expected_status'       => ContractStatus::PAST_DUE,
+			'expected_cycle_id'     => (string) ( (int) $fields['expected_cycle_id'] + 1 ),
+			'expected_cycle_status' => CycleStatus::FAILED,
+		];
+		// Catch the admin-post redirect before exit, including any unexpected accepted request.
+		add_filter(
+			'wp_redirect',
+			static function () {
+				throw new RuntimeException( 'redirect' );
+			}
+		);
+		try {
+			$_REQUEST['_wpnonce'] = $fields['_wpnonce'];
+			foreach ( $changes as $name => $value ) {
+				$_POST = [ $name => $value ] + $fields;
+				try {
+					$controller->renew_now_request();
+					$this->fail( 'The changed field must invalidate the nonce.' );
+				} catch ( WPDieException $e ) {
+					$this->assertSame( 0, $this->charge_count() );
+				}
+			}
+
+			$_POST = $fields;
+			for ( $i = 0; $i < 2; $i++ ) {
+				try {
+					$controller->renew_now_request();
+				} catch ( RuntimeException $e ) {
+					$this->assertSame( 'redirect', $e->getMessage() );
+				}
+				$this->assertSame( 1, $this->charge_count(), 'Resubmitting the form cannot charge a second period.' );
+			}
+		} finally {
+			$_POST = [];
+			unset( $_REQUEST['_wpnonce'] );
+		}
 	}
 
 	public function test_cancel_runs_lite_s_cancel_flow_for_an_authorised_request(): void {
@@ -344,7 +434,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
 		$this->hold_lock( $contract_id, 'engine_due_dispatch' );
 
-		$result = ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->renew_now_as_admin( $contract_id );
 
 		$this->assertSame( RowActionResult::INFO, $result->type() );
 		$this->assertSame( sprintf( 'Another change to subscription #%d is in progress (renewal). Try again shortly.', $contract_id ), $result->message() );

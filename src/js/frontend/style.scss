@@ -67,6 +67,7 @@ $error-fg: colors.$alert-red;
 		color: $status-active-fg;
 	}
 
+	&.wc-subs-lite-status-badge--suspended,
 	&.wc-subs-lite-status-badge--on-hold,
 	&.wc-subs-lite-status-badge--pending {
 		background: $status-on-hold-bg;
@@ -78,6 +79,7 @@ $error-fg: colors.$alert-red;
 		color: $status-pending-cancellation-fg;
 	}
 
+	&.wc-subs-lite-status-badge--past-due,
 	&.wc-subs-lite-status-badge--failed {
 		background: $status-failed-bg;
 		color: $status-failed-fg;
@@ -121,7 +123,7 @@ $error-fg: colors.$alert-red;
 	margin-bottom: variables.$grid-unit-10;
 }
 
-/* Action-buttons row (cancel / pause / reactivate + needs-payment notice). */
+/* Cancellation and renewal payment notice. */
 .subscription-detail-actions {
 	display: flex;
 	flex-wrap: wrap;
@@ -133,21 +135,6 @@ $error-fg: colors.$alert-red;
 .subscription-needs-payment-notice {
 	flex-basis: 100%;
 	margin: 0;
-}
-
-/* Inline live-region error for the in-page actions (Pause / Reactivate). */
-.subscription-detail-actions__error {
-	flex-basis: 100%;
-	margin: 0;
-	padding: variables.$grid-unit-10 variables.$grid-unit-15;
-	border: variables.$border-width solid $error-fg;
-	border-radius: variables.$radius-medium;
-	background: $error-bg;
-	color: $error-fg;
-
-	&[hidden] {
-		display: none;
-	}
 }
 
 /* Related-orders table. */
