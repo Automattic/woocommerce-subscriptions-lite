@@ -258,22 +258,6 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertCount( 1, Contracts::get_snapshots( $contract_id, [ 'type' => SnapshotType::ITEMS ] ) );
 	}
 
-	public function test_a_bogo_renewal_records_the_quantity_its_order_bills(): void {
-		$this->support_engine_charges( 'cod' );
-		$contract_id = $this->make_contract();
-		$this->store_terms( $contract_id, $this->make_plan( 'month', 1, null, [ 'pricing_policy' => [ 'policies' => [ [ 'type' => 'bogo' ] ] ] ] ) );
-
-		$order = $this->renew( $contract_id );
-
-		$this->assertInstanceOf( WC_Order::class, $order );
-		$lines = array_values( $order->get_items() );
-		$this->assertSame( 2, $lines[0]->get_quantity() );
-		[ $first, $renewal ] = $this->cycles( $contract_id );
-		$this->assertSame( '1.0000', $this->get_billed_payload( $first )['items'][0]['quantity'] );
-		$this->assertSame( '2.0000', $this->get_billed_payload( $renewal )['items'][0]['quantity'] );
-		$this->assertSame( '19.99000000', $this->get_billed_payload( $renewal )['items'][0]['total'], 'The bonus is free.' );
-	}
-
 	public function test_new_terms_apply_to_the_next_cycle_only(): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();

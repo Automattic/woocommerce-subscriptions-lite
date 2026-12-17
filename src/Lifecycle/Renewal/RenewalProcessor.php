@@ -340,10 +340,8 @@ final class RenewalProcessor {
 			return $replaced;
 		}
 
-		$builder           = new RenewalOrderBuilder();
-		$billed_items      = $builder->get_billed_items( $contract, $cycle );
-		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $billed_items );
-		$order             = $builder->build( $contract, $cycle, $billed_items );
+		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract );
+		$order             = ( new RenewalOrderBuilder() )->build( $contract, $cycle );
 		if ( null === $order ) {
 			// The renewal is owed but cannot be billed: fail the cycle and mark the contract past due, as
 			// for a dead order. Renew now retries it once the cause (a deleted product, a

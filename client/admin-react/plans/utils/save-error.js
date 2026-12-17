@@ -3,7 +3,7 @@
  *
  * The plans REST route reports refused input as WordPress's `rest_invalid_param`
  * error. Its `data.errors` maps each field (a dot path such as
- * `pricing_policy.policies.0.value`) to that field's translated, field-free
+ * `pricing_policy.discount.value`) to that field's translated, field-free
  * messages; `data.params` holds one sentence per request arg. Errors without a
  * field (another extension's refusal) ride in `additional_errors`.
  */
@@ -41,7 +41,7 @@ function getFieldMessages( errors ) {
 
 		return [
 			sprintf(
-				/* translators: 1: field path, such as billing_policy.min_cycles; 2: what is wrong with it. */
+				/* translators: 1: field path, such as billing_policy.max_cycles; 2: what is wrong with it. */
 				__( '%1$s: %2$s', 'woocommerce-subscriptions-lite' ),
 				field,
 				messages.join( ' ' )

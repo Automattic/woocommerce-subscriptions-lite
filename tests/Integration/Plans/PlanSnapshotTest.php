@@ -44,6 +44,13 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 		$this->assertSame( 2, $billing_policy['interval'] );
 		$this->assertArrayHasKey( 'max_cycles', $billing_policy );
 		$this->assertNull( $billing_policy['max_cycles'] );
+		$this->assertSame(
+			[
+				'type'  => PricingTerms::TYPE_PERCENTAGE,
+				'value' => 12.5,
+			],
+			$snapshot->get_pricing_terms()->get_discount()
+		);
 		$this->assert_terms_of( $plan, $snapshot );
 	}
 
@@ -51,7 +58,7 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 		$snapshot = PlanSnapshot::from_plan( $this->make_plan() );
 
 		$this->assertNull( $snapshot->to_payload()['pricing_policy'] );
-		$this->assertSame( [], $snapshot->get_pricing_terms()->get_policies() );
+		$this->assertNull( $snapshot->get_pricing_terms()->get_discount() );
 		$this->assertInstanceOf( BillingTerms::class, $snapshot->get_billing_terms() );
 	}
 
@@ -156,11 +163,11 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 0, $snapshot->get_selling_plan_id() );
 		$this->assertNull( $snapshot->get_billing_terms() );
-		$this->assertSame( [], $snapshot->get_pricing_terms()->get_policies() );
+		$this->assertNull( $snapshot->get_pricing_terms()->get_discount() );
 	}
 
 	/**
-	 * A fortnightly plan with a trial, no cycle limit and 12.5% off for the first 3 cycles.
+	 * A fortnightly plan with no cycle limit and 12.5% off.
 	 */
 	private function make_discounted_plan(): PlanView {
 		return $this->make_plan(
@@ -169,22 +176,10 @@ final class PlanSnapshotTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'name'           => 'Fortnightly "Café"',
-				'billing_policy' => [
-					'period'         => 'week',
-					'interval'       => 2,
-					'max_cycles'     => null,
-					'trial_duration' => [
-						'length' => 7,
-						'unit'   => 'day',
-					],
-				],
 				'pricing_policy' => [
-					'policies' => [
-						[
-							'type'            => PricingTerms::TYPE_PERCENTAGE,
-							'value'           => 12.5,
-							'duration_cycles' => 3,
-						],
+					'discount' => [
+						'type'  => PricingTerms::TYPE_PERCENTAGE,
+						'value' => 12.5,
 					],
 				],
 			]

@@ -229,7 +229,7 @@ final class CartPlanHooks {
 			}
 
 			$base_price = (float) $product->get_regular_price();
-			$discounted = PriceCalculator::for_plan( $plan )->unit_price( $base_price, 1 );
+			$discounted = PriceCalculator::for_plan( $plan )->unit_price( $base_price );
 			if ( $discounted !== $base_price ) {
 				$product->set_price( (string) $discounted );
 			}

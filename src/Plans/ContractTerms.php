@@ -21,7 +21,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -86,17 +85,6 @@ final class ContractTerms {
 		$snapshot = self::get_snapshot_for( $contract );
 
 		return null === $snapshot ? null : $snapshot->get_billing_terms();
-	}
-
-	/**
-	 * The pricing terms of a contract; null when it has no terms.
-	 *
-	 * @param ContractView $contract Contract.
-	 */
-	public static function get_pricing_terms_for( ContractView $contract ): ?PricingTerms {
-		$snapshot = self::get_snapshot_for( $contract );
-
-		return null === $snapshot ? null : $snapshot->get_pricing_terms();
 	}
 
 	/**

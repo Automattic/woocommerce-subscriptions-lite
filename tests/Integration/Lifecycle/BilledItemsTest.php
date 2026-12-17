@@ -13,6 +13,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ItemsSnapshot;
+use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use RuntimeException;
 
@@ -64,7 +65,7 @@ final class BilledItemsTest extends LiteIntegrationTestCase {
 		$this->fail_next_query( self::snapshot_read() );
 
 		try {
-			BilledItems::store_or_reuse( $lock, $contract, (array) $contract->get_items() );
+			BilledItems::store_or_reuse( $lock, $contract );
 			$this->fail( 'A failed read throws.' );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( [], $this->get_items_snapshots( $contract_id ) );
@@ -72,20 +73,29 @@ final class BilledItemsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Record the contract's lines with `$quantity` as billed.
+	 * Set the contract's item quantity to `$quantity` under the lock, then record its lines.
 	 *
 	 * @param int    $contract_id Contract id.
-	 * @param string $quantity    Billed quantity.
+	 * @param string $quantity    Item quantity.
 	 * @return int Snapshot id.
 	 */
 	private function store_or_reuse( int $contract_id, string $quantity ): int {
-		$contract = $this->get_contract( $contract_id );
-		$items    = (array) $contract->get_items();
+		$items = (array) $this->get_contract( $contract_id )->get_items();
 
 		$items[0]['quantity'] = $quantity;
 
-		$lock        = $this->hold_lock( $contract_id );
-		$snapshot_id = BilledItems::store_or_reuse( $lock, $contract, $items );
+		$lock    = $this->hold_lock( $contract_id );
+		$updated = Contracts::update(
+			$contract_id,
+			[
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'items'          => $items,
+			],
+			$lock
+		);
+		$this->assertNotNull( $updated );
+
+		$snapshot_id = BilledItems::store_or_reuse( $lock, $updated );
 		$lock->release();
 
 		return $snapshot_id;

@@ -173,9 +173,9 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '2026-02-27 21:00:00', $contracts[0]->get_next_payment_gmt(), '28 Feb 08:00 in Sydney.' );
 	}
 
-	public function test_a_day_trial_ending_on_the_31st_makes_the_31st_the_billing_day(): void {
+	public function test_a_stored_trial_and_minimum_are_ignored_at_checkout(): void {
 		$customer_id = $this->create_customer();
-		$plan        = $this->make_plan(
+		$plan        = $this->make_unvalidated_plan(
 			'month',
 			1,
 			null,
@@ -187,6 +187,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 						'length' => 14,
 						'unit'   => 'day',
 					],
+					'min_cycles'     => 2,
 				],
 			]
 		);
@@ -197,8 +198,8 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$contracts = Contracts::find_by_origin_order( $order->get_id() );
 		$this->assertCount( 1, $contracts );
-		$this->assertSame( 31, BillingDay::read( $contracts[0]->get_id() ) );
-		$this->assertSame( '2026-01-31 10:00:00', $contracts[0]->get_next_payment_gmt() );
+		$this->assertSame( 17, BillingDay::read( $contracts[0]->get_id() ) );
+		$this->assertSame( '2026-02-17 10:00:00', $contracts[0]->get_next_payment_gmt() );
 	}
 
 	public function test_billing_total_excludes_a_fee_line(): void {

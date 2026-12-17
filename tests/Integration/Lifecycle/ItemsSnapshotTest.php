@@ -73,8 +73,8 @@ final class ItemsSnapshotTest extends LiteIntegrationTestCase {
 		$created_view = $created['contract'];
 		$read_view    = $this->get_contract( $created_view->get_id() );
 
-		$from_created = ItemsSnapshot::from_contract( $created_view, (array) $created_view->get_items() );
-		$from_read    = ItemsSnapshot::from_contract( $read_view, (array) $read_view->get_items() );
+		$from_created = ItemsSnapshot::from_contract( $created_view );
+		$from_read    = ItemsSnapshot::from_contract( $read_view );
 
 		$this->assertSame( $from_created->to_payload(), $from_read->to_payload() );
 		$this->assertTrue( $from_created->matches( $this->store_payload( $from_read->to_payload() ) ) );
@@ -250,7 +250,7 @@ final class ItemsSnapshotTest extends LiteIntegrationTestCase {
 	private function make_snapshot( array $items, array $totals ): ItemsSnapshot {
 		$contract = $this->create_released_contract( $this->get_contract_args( $items, $totals ) );
 
-		return ItemsSnapshot::from_contract( $contract, (array) $contract->get_items() );
+		return ItemsSnapshot::from_contract( $contract );
 	}
 
 	/**

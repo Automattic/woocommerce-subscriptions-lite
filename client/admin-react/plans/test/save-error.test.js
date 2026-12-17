@@ -15,30 +15,31 @@ describe( 'getSaveErrorMessages', () => {
 				status: 400,
 				params: {
 					billing_policy:
-						'billing_policy.min_cycles: Must be less than or equal to 2.',
+						'billing_policy.max_cycles: Must be a positive integer, or empty for no limit.',
 					pricing_policy:
-						'pricing_policy.policies.0.value: Must not be negative. pricing_policy.policies.1.value: Must not be negative.',
+						'pricing_policy.discount.value: Must not be negative. pricing_policy.discount.custom_key: Not a supported field.',
 				},
 				errors: {
-					'billing_policy.min_cycles': [
+					'billing_policy.max_cycles': [
 						{
 							code: 'out_of_bounds',
-							message: 'Must be less than or equal to 2.',
-							params: { max: 2 },
+							message:
+								'Must be a positive integer, or empty for no limit.',
+							params: { min: 1 },
 						},
 					],
-					'pricing_policy.policies.0.value': [
+					'pricing_policy.discount.value': [
 						{
 							code: 'out_of_bounds',
 							message: 'Must not be negative.',
 							params: { min: 0 },
 						},
 					],
-					'pricing_policy.policies.1.value': [
+					'pricing_policy.discount.custom_key': [
 						{
-							code: 'out_of_bounds',
-							message: 'Must not be negative.',
-							params: { min: 0 },
+							code: 'additional_properties_forbidden',
+							message: 'Not a supported field.',
+							params: {},
 						},
 					],
 				},
@@ -46,9 +47,9 @@ describe( 'getSaveErrorMessages', () => {
 		};
 
 		expect( getSaveErrorMessages( error, FALLBACK ) ).toEqual( [
-			'billing_policy.min_cycles: Must be less than or equal to 2.',
-			'pricing_policy.policies.0.value: Must not be negative.',
-			'pricing_policy.policies.1.value: Must not be negative.',
+			'billing_policy.max_cycles: Must be a positive integer, or empty for no limit.',
+			'pricing_policy.discount.value: Must not be negative.',
+			'pricing_policy.discount.custom_key: Not a supported field.',
 		] );
 	} );
 
@@ -56,7 +57,7 @@ describe( 'getSaveErrorMessages', () => {
 		const error = {
 			data: {
 				errors: {
-					'pricing_policy.policies.0.value': [
+					'pricing_policy.discount.value': [
 						{
 							code: 'out_of_bounds',
 							message: 'Must not be negative.',
@@ -69,7 +70,7 @@ describe( 'getSaveErrorMessages', () => {
 		};
 
 		expect( getSaveErrorMessages( error, FALLBACK ) ).toEqual( [
-			'pricing_policy.policies.0.value: Must not be negative. Must be a whole number.',
+			'pricing_policy.discount.value: Must not be negative. Must be a whole number.',
 		] );
 	} );
 

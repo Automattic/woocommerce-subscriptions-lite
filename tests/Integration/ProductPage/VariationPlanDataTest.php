@@ -53,13 +53,10 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 			[
 				'name'           => 'Monthly',
 				'pricing_policy' => $discount ? [
-					'policies'      => [
-						[
-							'type'  => 'percentage',
-							'value' => 10.0,
-						],
+					'discount' => [
+						'type'  => 'percentage',
+						'value' => 10.0,
 					],
-					'one_time_fees' => [],
 				] : null,
 			]
 		);

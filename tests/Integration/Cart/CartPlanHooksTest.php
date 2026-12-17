@@ -94,13 +94,10 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'percentage',
-							'value' => $percent,
-						],
+					'discount' => [
+						'type'  => 'percentage',
+						'value' => $percent,
 					],
-					'one_time_fees' => [],
 				],
 			]
 		);
@@ -335,13 +332,10 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			null,
 			[
 				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'fixed_amount',
-							'value' => 5.0,
-						],
+					'discount' => [
+						'type'  => 'fixed_amount',
+						'value' => 5.0,
 					],
-					'one_time_fees' => [],
 				],
 			]
 		);
@@ -353,34 +347,6 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 		$item = array_values( WC()->cart->get_cart() )[0];
 		$this->assertSame( 15.0, (float) $item['data']->get_price(), '$5 off $20.' );
-	}
-
-	public function test_line_price_reflects_a_price_replacement(): void {
-		$product_id = $this->make_product( '20.00' );
-		$plan       = $this->make_plan(
-			'month',
-			1,
-			null,
-			[
-				'pricing_policy' => [
-					'policies'      => [
-						[
-							'type'  => 'price',
-							'value' => 15.0,
-						],
-					],
-					'one_time_fees' => [],
-				],
-			]
-		);
-		$plan_id    = $plan->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$this->add_to_cart( $product_id, $plan_id );
-		WC()->cart->calculate_totals();
-
-		$item = array_values( WC()->cart->get_cart() )[0];
-		$this->assertSame( 15.0, (float) $item['data']->get_price(), 'Replacement price of $15.' );
 	}
 
 	public function test_copy_to_line_item_meta_skips_an_unresolvable_plan(): void {

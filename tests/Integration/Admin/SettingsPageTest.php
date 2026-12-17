@@ -87,9 +87,9 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'active', 'archived' ], array_column( $config['definitions']['statuses'], 'value' ) );
 		$this->assertSame( 'day', $config['definitions']['billing_units'][0]['value'] );
 
-		// BOGO is offered as a pricing type so the editor can render it.
-		$pricing_type_values = array_column( $config['definitions']['pricing_types'], 'value' );
-		$this->assertContains( 'bogo', $pricing_type_values, 'The editor offers a Buy one, get one pricing type.' );
+		// A plan has one discount, a percentage or a fixed amount, and it applies to every payment.
+		$this->assertSame( [ 'percentage', 'fixed_amount' ], array_column( $config['definitions']['pricing_types'], 'value' ) );
+		$this->assertArrayNotHasKey( 'pricing_scopes', $config['definitions'] );
 
 		// Currency is no longer duplicated here: the client reads WooCommerce's
 		// own window.wcSettings, so the bundle depends on the wc-settings script.

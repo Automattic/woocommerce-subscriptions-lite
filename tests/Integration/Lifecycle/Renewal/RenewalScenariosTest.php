@@ -18,17 +18,14 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
-use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
 use WC_Order;
-use WC_Order_Item_Product;
 
 /**
  * @coversNothing
@@ -480,29 +477,5 @@ final class RenewalScenariosTest extends LiteIntegrationTestCase {
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-	}
-
-	public function test_a_bogo_plan_renewal_grants_bonus_units(): void {
-		$this->support_engine_charges( 'cod' );
-		$plan  = $this->make_plan( 'month', 1, null, [ 'pricing_policy' => [ 'policies' => [ [ 'type' => 'bogo' ] ] ] ] );
-		$order = $this->create_subscription_order(
-			$this->create_customer(),
-			[
-				'quantity'       => 2,
-				'payment_method' => 'cod',
-				'date_paid'      => ( new DateTimeImmutable( 'today ' . self::PAID_A_PERIOD_AGO, new DateTimeZone( 'UTC' ) ) )->format( 'Y-m-d H:i:s' ),
-			]
-		);
-		$this->stamp_plan( $order, $plan );
-		$this->assertNotNull( ( new ContractCreationHandler() )->create_contract( $order, PlanSnapshot::from_plan( $plan ) ) );
-
-		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
-
-		$orders = $this->renewal_orders();
-		$this->assertCount( 1, $orders );
-		$items = array_values( $orders[0]->get_items( 'line_item' ) );
-		$this->assertInstanceOf( WC_Order_Item_Product::class, $items[0] );
-		$this->assertSame( 4, $items[0]->get_quantity(), '2 paid units earn 2 bonus units.' );
-		$this->assertTrue( $orders[0]->is_paid() );
 	}
 }
