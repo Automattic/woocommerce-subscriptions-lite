@@ -1,10 +1,10 @@
 /**
- * PlanManager status-change and duplicate-check tests.
+ * PlanManager delete and duplicate-check tests.
  *
  * Renders the real manager, hooks and notices store against a mocked REST
- * client that rejects every PATCH with a refusal. Asserts the snackbar shows
- * the refusal's reasons, and that the duplicate check skips archived plans on
- * save and refuses a restore that would duplicate an active plan. The table
+ * client. Asserts a delete sends the forced DELETE, shows its notice and reloads
+ * the list, that a refused delete shows the refusal's reasons and rejects, and
+ * that a save matching any loaded plan is held back as a duplicate. The table
  * and modal are stubs exposing the row actions and a save button.
  */
 
@@ -23,8 +23,10 @@ global.IS_REACT_ACT_ENVIRONMENT = true;
 
 jest.mock( '@wordpress/api-fetch', () => jest.fn() );
 
+let deleteResult;
+
 jest.mock( '../components/plans-table', () => ( {
-	PlansTable: ( { plans, onEdit, onArchive, onRestore } ) =>
+	PlansTable: ( { plans, onEdit, onDelete } ) =>
 		plans.map( ( plan ) => (
 			<div key={ plan.id }>
 				<button
@@ -37,16 +39,14 @@ jest.mock( '../components/plans-table', () => ( {
 				<button
 					type="button"
 					data-plan-id={ plan.id }
-					onClick={ () => onArchive( plan ) }
+					onClick={ () => {
+						deleteResult = onDelete( plan ).then(
+							() => 'resolved',
+							() => 'rejected'
+						);
+					} }
 				>
-					Archive
-				</button>
-				<button
-					type="button"
-					data-plan-id={ plan.id }
-					onClick={ () => onRestore( plan ) }
-				>
-					Restore
+					Delete
 				</button>
 			</div>
 		) ),
@@ -72,39 +72,18 @@ jest.mock( '../components/plan-modal', () => ( {
 	),
 } ) );
 
-const PLAN = { id: 7, name: 'Monthly', status: 'archived' };
-
 const POLICIES = {
 	billing_policy: { period: 'month', interval: 1 },
 	pricing_policy: { discount: null },
 };
 
-const ARCHIVED_TWIN = {
-	id: 7,
-	name: 'Monthly',
-	status: 'archived',
-	...POLICIES,
-};
+const PLAN = { id: 7, name: 'Monthly', ...POLICIES };
 
-const ACTIVE_TWIN = {
-	id: 8,
-	name: 'Monthly again',
-	status: 'active',
-	...POLICIES,
-};
-
-const ACTIVE_OTHER = {
-	id: 9,
-	name: 'Weekly',
-	status: 'active',
-	...POLICIES,
-	billing_policy: { period: 'week', interval: 1 },
-};
-
-const RESTORE_REFUSAL =
-	'This plan matches an active plan. Archive or change that plan first.';
+const TWIN = { id: 8, name: 'Monthly again', ...POLICIES };
 
 let listedPlans = [ PLAN ];
+
+let deleteResponse;
 
 const REFUSAL = {
 	code: 'rest_invalid_param',
@@ -135,7 +114,8 @@ const REFUSAL = {
 };
 
 /**
- * Answer the list request with the listed plans and reject every PATCH.
+ * Answer the list request with the listed plans, reject every PATCH, and answer
+ * every DELETE with `deleteResponse`.
  *
  * @param {Object} options apiFetch options.
  * @return {Promise} The mocked response.
@@ -144,6 +124,9 @@ const respond = ( options ) => {
 	if ( options.method === 'PATCH' ) {
 		return Promise.reject( REFUSAL );
 	}
+	if ( options.method === 'DELETE' ) {
+		return deleteResponse();
+	}
 
 	return Promise.resolve( {
 		json: async () => listedPlans,
@@ -151,18 +134,21 @@ const respond = ( options ) => {
 	} );
 };
 
-const getPatches = () =>
+const getCalls = ( method ) =>
 	apiFetch.mock.calls
 		.map( ( [ options ] ) => options )
-		.filter( ( options ) => options.method === 'PATCH' );
+		.filter( ( options ) => options.method === method );
 
-const getErrorNotices = () =>
+const getListCalls = () =>
+	apiFetch.mock.calls.filter( ( [ options ] ) => ! options.method );
+
+const getNotices = ( status ) =>
 	select( noticesStore )
 		.getNotices()
-		.filter( ( notice ) => notice.status === 'error' )
+		.filter( ( notice ) => notice.status === status )
 		.map( ( notice ) => notice.content );
 
-describe( 'PlanManager status changes', () => {
+describe( 'PlanManager', () => {
 	let container;
 	let root;
 
@@ -178,6 +164,9 @@ describe( 'PlanManager status changes', () => {
 		jest.useFakeTimers();
 		apiFetch.mockReset();
 		apiFetch.mockImplementation( respond );
+		deleteResponse = () =>
+			Promise.resolve( { deleted: true, previous: PLAN } );
+		deleteResult = undefined;
 		container = document.createElement( 'div' );
 		document.body.appendChild( container );
 	} );
@@ -206,66 +195,63 @@ describe( 'PlanManager status changes', () => {
 		} );
 	};
 
-	it.each( [ 'Archive', 'Restore' ] )(
-		'shows every reason when %s is refused',
-		async ( label ) => {
-			await render( [ PLAN ] );
-			await click( label );
+	it( 'deletes a plan, shows the notice and reloads the list', async () => {
+		await render( [ PLAN ] );
+		const listsBefore = getListCalls().length;
+		await click( 'Delete' );
 
-			expect( apiFetch ).toHaveBeenCalledWith(
-				expect.objectContaining( {
-					method: 'PATCH',
-					data: expect.objectContaining( {
-						status: label === 'Archive' ? 'archived' : 'active',
-					} ),
-				} )
-			);
-			expect( getErrorNotices() ).toEqual( [
-				'billing_policy.period: Must be one of day, week, month, and year. billing_policy.interval: Must be 1 or greater.',
-			] );
-		}
-	);
-
-	it( 'refuses to restore a plan whose active twin is loaded', async () => {
-		await render( [ ARCHIVED_TWIN, ACTIVE_TWIN ] );
-		await click( 'Restore', ARCHIVED_TWIN.id );
-
-		expect( getPatches() ).toEqual( [] );
-		expect( getErrorNotices() ).toEqual( [ RESTORE_REFUSAL ] );
-	} );
-
-	it( 'sends the restore when no active plan matches', async () => {
-		await render( [ ARCHIVED_TWIN, ACTIVE_OTHER ] );
-		await click( 'Restore', ARCHIVED_TWIN.id );
-
-		expect( getPatches() ).toEqual( [
-			expect.objectContaining( {
-				path: expect.stringMatching( /\/7$/ ),
-				data: expect.objectContaining( { status: 'active' } ),
-			} ),
+		expect( getCalls( 'DELETE' ) ).toEqual( [
+			{
+				path: '/wc/v3/subscriptions-engine/plans/7?extension_slug=woocommerce-subscriptions-lite&force=true',
+				method: 'DELETE',
+			},
 		] );
-		expect( getErrorNotices() ).not.toContain( RESTORE_REFUSAL );
+		await expect( deleteResult ).resolves.toBe( 'resolved' );
+		expect( getNotices( 'success' ) ).toEqual( [ 'Plan deleted.' ] );
+		expect( getListCalls().length ).toBe( listsBefore + 1 );
 	} );
 
-	it( 'saves an edit to an archived plan whose active twin is loaded', async () => {
-		await render( [ ARCHIVED_TWIN, ACTIVE_TWIN ] );
-		await click( 'Edit', ARCHIVED_TWIN.id );
+	it( 'shows every reason when a delete is refused and rejects', async () => {
+		deleteResponse = () => Promise.reject( REFUSAL );
+		await render( [ PLAN ] );
+		await click( 'Delete' );
+
+		await expect( deleteResult ).resolves.toBe( 'rejected' );
+		expect( getNotices( 'error' ) ).toEqual( [
+			'billing_policy.period: Must be one of day, week, month, and year. billing_policy.interval: Must be 1 or greater.',
+		] );
+	} );
+
+	it( 'falls back to its own message when a delete fails without reasons', async () => {
+		deleteResponse = () => Promise.reject( {} );
+		await render( [ PLAN ] );
+		await click( 'Delete' );
+
+		await expect( deleteResult ).resolves.toBe( 'rejected' );
+		expect( getNotices( 'error' ) ).toEqual( [
+			'The plan could not be deleted.',
+		] );
+	} );
+
+	it( 'does not save an edit that matches another loaded plan', async () => {
+		await render( [ PLAN, TWIN ] );
+		await click( 'Edit', PLAN.id );
 		await click( 'Save' );
 
-		expect( getPatches() ).toEqual( [
+		expect( getCalls( 'PATCH' ) ).toEqual( [] );
+		expect( document.body.textContent ).toContain( 'Duplicate warning' );
+	} );
+
+	it( 'saves an edit that matches no other plan', async () => {
+		await render( [ PLAN ] );
+		await click( 'Edit', PLAN.id );
+		await click( 'Save' );
+
+		expect( getCalls( 'PATCH' ) ).toEqual( [
 			expect.objectContaining( {
 				path: expect.stringMatching( /\/7$/ ),
 				data: expect.objectContaining( { name: 'Renamed' } ),
 			} ),
 		] );
-	} );
-
-	it( 'does not save an edit to an active plan that matches another', async () => {
-		await render( [ { ...ARCHIVED_TWIN, status: 'active' }, ACTIVE_TWIN ] );
-		await click( 'Edit', ARCHIVED_TWIN.id );
-		await click( 'Save' );
-
-		expect( getPatches() ).toEqual( [] );
-		expect( document.body.textContent ).toContain( 'Duplicate warning' );
 	} );
 } );

@@ -15,7 +15,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\ProductPlansPanel;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
@@ -488,17 +487,17 @@ final class ProductPlansPanelTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'Every 1 week', $html );
 	}
 
-	public function test_selection_table_lists_active_plans_in_the_lite_plan_order(): void {
-		$product  = $this->simple_product();
-		$monthly  = $this->named_plan( 'Monthly' );
-		$yearly   = $this->named_plan( 'Yearly', 'year' );
-		$archived = $this->named_plan( 'Weekly', 'week' );
-		$this->set_plan_status( $archived->get_id(), PlanStatus::ARCHIVED );
-		( new PlanOrder() )->set( [ $yearly->get_id(), $monthly->get_id() ] );
+	public function test_selection_table_lists_the_plans_in_the_lite_plan_order(): void {
+		$product = $this->simple_product();
+		$monthly = $this->named_plan( 'Monthly' );
+		$yearly  = $this->named_plan( 'Yearly', 'year' );
+		$deleted = $this->named_plan( 'Weekly', 'week' );
+		( new PlanOrder() )->set( [ $yearly->get_id(), $deleted->get_id(), $monthly->get_id() ] );
+		$this->delete_plan( $deleted->get_id() );
 
 		$html = $this->render_panel_for( $product );
 
-		$this->assertStringNotContainsString( 'value="' . $archived->get_id() . '"', $html, 'Archived plans are not offered.' );
+		$this->assertStringNotContainsString( 'value="' . $deleted->get_id() . '"', $html, 'A deleted plan is not offered.' );
 		$yearly_at  = strpos( $html, 'value="' . $yearly->get_id() . '"' );
 		$monthly_at = strpos( $html, 'value="' . $monthly->get_id() . '"' );
 		$this->assertIsInt( $yearly_at );

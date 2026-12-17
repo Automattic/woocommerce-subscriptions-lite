@@ -33,10 +33,8 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
@@ -248,7 +246,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * @param string               $period     Billing period (day / week / month / year).
 	 * @param int                  $interval   Billing interval.
 	 * @param int|null             $max_cycles Maximum billing cycles, or null for open-ended.
-	 * @param array<string, mixed> $overrides  Facade create keys (name, status, extension_slug, billing_policy, pricing_policy, delivery_policy).
+	 * @param array<string, mixed> $overrides  Facade create keys (name, extension_slug, billing_policy, pricing_policy, delivery_policy).
 	 */
 	protected function make_plan( string $period = 'month', int $interval = 1, ?int $max_cycles = null, array $overrides = [] ): PlanView {
 		return Plans::create(
@@ -326,29 +324,19 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Set a plan's status through the engine plan facade.
+	 * Delete a Lite plan through the engine plan facade, as the plan editor does.
 	 *
-	 * @param int    $id     Plan id.
-	 * @param string $status A registered plan status.
+	 * @param int $id Plan id.
 	 */
-	protected function set_plan_status( int $id, string $status ): void {
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				$id,
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => $status,
-				]
-			)
-		);
+	protected function delete_plan( int $id ): void {
+		$this->assertTrue( Plans::delete( $id, Package::EXTENSION_SLUG ) );
 	}
 
 	/**
 	 * Change a plan after a subscription was sold on it.
 	 *
 	 * @param int    $id     Plan id.
-	 * @param string $change `edited` (it bills every year, without a discount), `archived` or `deleted`.
+	 * @param string $change `edited` (it bills every year, without a discount) or `deleted`.
 	 */
 	protected function change_plan( int $id, string $change ): void {
 		switch ( $change ) {
@@ -366,11 +354,8 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				);
 				$this->assertInstanceOf( PlanView::class, $edited );
 				break;
-			case 'archived':
-				$this->set_plan_status( $id, PlanStatus::ARCHIVED );
-				break;
 			case 'deleted':
-				( new PlanRepository() )->delete( $id, Package::EXTENSION_SLUG );
+				$this->delete_plan( $id );
 				$this->assertNull( Plans::get( $id ) );
 				break;
 			default:
