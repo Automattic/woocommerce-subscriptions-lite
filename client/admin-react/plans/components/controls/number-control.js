@@ -13,6 +13,7 @@ import {
 	__experimentalInputControl as InputControl,
 } from '@wordpress/components';
 import { plus, reset } from '@wordpress/icons';
+import { blurOnWheel } from '../../utils/number-input';
 
 /**
  * NumberControl component with increment/decrement buttons.
@@ -119,6 +120,7 @@ export function NumberControl( props ) {
 				value={ value }
 				onChange={ onChange }
 				onBlur={ onBlur }
+				onWheel={ blurOnWheel }
 				min={ min }
 				max={ max }
 				step={ step }

@@ -22,6 +22,7 @@ import { useId } from '@wordpress/element';
 import { __, sprintf } from '@wordpress/i18n';
 import { config } from '../../config';
 import { FormErrorMessage } from '../controls/form-error-message';
+import { blurOnWheel } from '../../utils/number-input';
 
 /**
  * Build the value input's affix props for the selected pricing type.
@@ -103,6 +104,7 @@ export function DiscountEdit( {
 						onChange( { pricingValue: value ?? '' } )
 					}
 					onBlur={ onBlur }
+					onWheel={ blurOnWheel }
 					min={ 0 }
 					max={ data.pricingType === 'percentage' ? 100 : undefined }
 					step={ 0.01 }
