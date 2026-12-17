@@ -48,9 +48,6 @@ export function planToFormData( registry, plan = {} ) {
  */
 export function formDataToPayload( registry, formData, plan = null ) {
 	const base = { extension_slug: config.extensionSlug };
-	if ( ! plan ) {
-		base.status = config.defaultStatus;
-	}
 
 	return registry.reduce(
 		( acc, field ) =>
@@ -76,8 +73,8 @@ export function formErrors( registry, formData ) {
 /**
  * Translate a DataViews view into engine list query params.
  *
- * The list has no search, filter, or pagination UI: every status comes back
- * in one page ordered by id; the screen then applies the Lite plan order.
+ * The list has no search, filter, or pagination UI: every plan comes back in
+ * one page ordered by id; the screen then applies the Lite plan order.
  *
  * @param {Object} view DataViews view state.
  * @return {Object} Query params for the engine plans endpoint.
