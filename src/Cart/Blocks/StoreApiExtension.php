@@ -21,11 +21,10 @@ use RuntimeException;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -106,8 +105,8 @@ final class StoreApiExtension {
 			return [];
 		}
 
+		// The line product is priced on its plan (`Cart\LinePlanPrice`): the amount the cart charges.
 		$product = $cart_item['data'] ?? null;
-		$base    = $product instanceof WC_Product ? (float) $product->get_regular_price() : 0.0;
 
 		return [
 			'plan_id'          => (int) $plan->get_id(),
@@ -115,7 +114,7 @@ final class StoreApiExtension {
 			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $plan ),
 			'billing_period'   => $terms->get_period(),
 			'billing_interval' => $terms->get_interval(),
-			'recurring_amount' => PriceCalculator::for_plan( $plan )->unit_price( $base ),
+			'recurring_amount' => $product instanceof WC_Product ? (float) $product->get_price() : 0.0,
 		];
 	}
 

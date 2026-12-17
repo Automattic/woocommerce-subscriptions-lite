@@ -40,13 +40,15 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepositor
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
+use Automattic\WooCommerce\SubscriptionsLite\ProductPage\CatalogPrice;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -54,10 +56,12 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuild
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
+use WC_Cache_Helper;
 use WC_Order;
 use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
+use WC_Tax;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -736,6 +740,83 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Create a monthly plan with one discount, or none. Unvalidated, so a test can store a
+	 * discount the plan form would refuse (a zero value).
+	 *
+	 * @param string|null $type  Discount type, or null for no discount.
+	 * @param float       $value Discount value.
+	 */
+	protected function make_policy_plan( ?string $type, float $value = 0.0 ): PlanView {
+		return $this->make_unvalidated_plan(
+			'month',
+			1,
+			null,
+			[
+				'pricing_policy' => [
+					'discount' => null === $type ? null : [
+						'type'  => $type,
+						'value' => $value,
+					],
+				],
+			]
+		);
+	}
+
+	/**
+	 * Rendered HTML as readable text: tags stripped, entities decoded (`&#36;` to `$`) and
+	 * whitespace runs collapsed.
+	 *
+	 * @param string $html HTML.
+	 */
+	protected static function as_text( string $html ): string {
+		return trim( (string) preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES ) ) );
+	}
+
+	/**
+	 * Create a saved simple product at a regular price, on sale when a sale price is given.
+	 *
+	 * @param string $regular_price Regular price.
+	 * @param string $sale_price    Sale price, or '' for none.
+	 */
+	protected function make_priced_product( string $regular_price, string $sale_price = '' ): WC_Product_Simple {
+		$product = new WC_Product_Simple();
+		$product->set_name( 'Coffee Box' );
+		$product->set_regular_price( $regular_price );
+		$product->set_sale_price( $sale_price );
+		$product->save();
+
+		return $product;
+	}
+
+	/**
+	 * Charge a tax rate on every country with prices entered without tax, and show shop
+	 * prices with or without it. The options and the rate roll back with the test.
+	 *
+	 * @param string $display Shop tax display, `incl` or `excl`.
+	 * @param string $rate    Tax rate percentage.
+	 */
+	protected function enable_taxes( string $display = 'incl', string $rate = '10.0000' ): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', 'no' );
+		update_option( 'woocommerce_tax_display_shop', $display );
+		update_option( 'woocommerce_tax_display_cart', $display );
+		WC_Tax::_insert_tax_rate(
+			[
+				'tax_rate_country'  => '',
+				'tax_rate_state'    => '',
+				'tax_rate'          => $rate,
+				'tax_rate_name'     => 'Tax',
+				'tax_rate_priority' => '1',
+				'tax_rate_compound' => '0',
+				'tax_rate_shipping' => '1',
+				'tax_rate_order'    => '1',
+				'tax_rate_class'    => '',
+			]
+		);
+		WC_Cache_Helper::invalidate_cache_group( 'taxes' );
+	}
+
+	/**
 	 * Outcome of the stub charge handler installed by {@see self::support_engine_charges()}:
 	 * `paid`, `failed`, `on-hold` (an asynchronous charge), `none` (the order is left pending)
 	 * or `throw` (the gateway throws, leaving the order pending).
@@ -1184,12 +1265,15 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 
 	/**
 	 * Pin the store time zone to UTC, so date tests never depend on the site's setting, and start
-	 * each test as a fresh request for the once-per-request plan read failure log.
+	 * each test as a fresh request for the once-per-request plan read failure log, the
+	 * catalog price plans cache and the open container item renders.
 	 */
 	public function set_up(): void {
 		parent::set_up();
 		$this->set_store_timezone( 'UTC' );
 		PlanReadFailureLog::reset();
+		CatalogPrice::reset();
+		ContainerProducts::reset();
 	}
 
 	/**

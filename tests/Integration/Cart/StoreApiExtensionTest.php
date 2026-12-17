@@ -63,15 +63,12 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
+		$key = (string) WC()->cart->add_to_cart( $product_id );
 
-		$data = ( new StoreApiExtension() )->get_item_data(
-			[
-				CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id(),
-				'data'                             => $product,
-			]
-		);
+		$data = ( new StoreApiExtension() )->get_item_data( WC()->cart->get_cart()[ $key ] );
 
 		$this->assertSame( (int) $plan->get_id(), $data['plan_id'] );
 		$this->assertSame( 'Monthly', $data['plan_label'] );
@@ -79,6 +76,22 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'month', $data['billing_period'] );
 		$this->assertSame( 1, $data['billing_interval'] );
 		$this->assertSame( 18.0, (float) $data['recurring_amount'] );
+	}
+
+	public function test_recurring_amount_uses_the_sale_price_and_does_not_compound_after_totals(): void {
+		$plan       = $this->make_policy_plan( 'percentage', 10 );
+		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
+		$key       = (string) WC()->cart->add_to_cart( $product_id );
+		$extension = new StoreApiExtension();
+
+		$before = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
+		WC()->cart->calculate_totals();
+		$after = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
+
+		$this->assertSame( 10.8, (float) $before['recurring_amount'] );
+		$this->assertSame( 10.8, (float) $after['recurring_amount'], 'The line already carries the plan price.' );
 	}
 
 	public function test_per_item_payload_is_empty_for_a_one_time_line(): void {

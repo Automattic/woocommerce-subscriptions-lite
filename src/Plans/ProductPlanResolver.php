@@ -68,6 +68,30 @@ final class ProductPlanResolver {
 	}
 
 	/**
+	 * A key for the plan list of a product, from the fields that pick its plans: the mode,
+	 * and the sorted plan ids of a selection. Products with the same key get the same
+	 * {@see self::get_plans_for_product()} list in a request.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	public function get_cache_key( int $product_id ): string {
+		$applicability = $this->get_applicability( $product_id );
+		if ( null === $applicability ) {
+			return ProductApplicability::MODE_DISABLE;
+		}
+
+		$mode = $applicability->get_mode();
+		if ( ProductApplicability::MODE_INHERIT_SELECT !== $mode ) {
+			return $mode;
+		}
+
+		$plan_ids = $applicability->get_plan_ids();
+		sort( $plan_ids );
+
+		return $mode . ':' . implode( ',', $plan_ids );
+	}
+
+	/**
 	 * The applicability of a product, read from its parent for a variation; null
 	 * for an unknown product or a product type that cannot carry plans, whose meta
 	 * can remain from an earlier type.
