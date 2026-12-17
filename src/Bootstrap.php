@@ -84,6 +84,7 @@ final class Bootstrap {
 		// Plans: the REST route that saves Lite's plan display order, used by
 		// the plans manager (REST requests are not is_admin()).
 		Plans\PlanOrderController::register();
+		Plans\OffSaleProductsController::register();
 
 		// Cart/Checkout Blocks: expose per-item plan data on core's Store API and
 		// enqueue the checkout filters (frequency suffix + "Total due today").

@@ -10,7 +10,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
@@ -135,7 +134,7 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 	public function test_a_subscription_only_product_with_no_plan_left_is_unchanged(): void {
 		$plan    = $this->make_policy_plan( 'percentage', 10 );
 		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_SELECT, false, '20.00', '', [ (int) $plan->get_id() ] );
-		$this->set_plan_status( (int) $plan->get_id(), PlanStatus::ARCHIVED );
+		$this->delete_plan( (int) $plan->get_id() );
 
 		$this->assertSame( self::woocommerce_price_html( $product ), $product->get_price_html() );
 	}

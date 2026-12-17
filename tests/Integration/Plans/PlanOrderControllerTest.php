@@ -10,7 +10,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Plans;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WP_REST_Request;
@@ -66,12 +65,14 @@ final class PlanOrderControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ $second, $first ], ( new PlanOrder() )->get() );
 	}
 
-	public function test_archived_lite_plans_are_accepted(): void {
-		$active   = $this->make_plan()->get_id();
-		$archived = $this->make_plan( 'year', 1, null, [ 'status' => PlanStatus::ARCHIVED ] )->get_id();
+	public function test_a_deleted_plan_id_is_refused(): void {
+		$kept    = $this->make_plan()->get_id();
+		$deleted = $this->make_plan( 'year' )->get_id();
+		( new PlanOrder() )->set( [ $deleted, $kept ] );
+		$this->delete_plan( $deleted );
 
-		$this->assertSame( 200, $this->reorder( [ $archived, $active ] )->get_status() );
-		$this->assertSame( [ $archived, $active ], ( new PlanOrder() )->get() );
+		$this->assertSame( 400, $this->reorder( [ $kept, $deleted ] )->get_status() );
+		$this->assertSame( [ $deleted, $kept ], ( new PlanOrder() )->get(), 'The saved order is unchanged.' );
 	}
 
 	/**

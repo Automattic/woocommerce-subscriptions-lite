@@ -14,9 +14,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Plans;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
@@ -71,7 +68,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], ( new ProductPlanResolver() )->get_plans_for_product( $product_id ) );
 	}
 
-	public function test_inherit_all_resolves_every_active_lite_plan(): void {
+	public function test_inherit_all_resolves_every_lite_plan(): void {
 		$product_id = $this->make_product();
 
 		$first_id  = $this->make_plan( 'month' )->get_id();
@@ -84,24 +81,24 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ $first_id, $second_id ], self::plan_ids( $plans ) );
 	}
 
-	public function test_inherit_select_resolves_only_attached_active_plans(): void {
+	public function test_inherit_select_resolves_only_attached_plans_that_exist(): void {
 		$product_id = $this->make_product();
 
 		$attached_id = $this->make_plan()->get_id();
 		$this->make_plan( 'week' ); // Unattached.
-		$archived = $this->make_plan( 'year' );
+		$deleted_id = $this->make_plan( 'year' )->get_id();
 
-		// Attach both while active, then archive one - archived attachments
-		// stay in meta but drop out of resolution.
+		// Attach both, then delete one - its id stays in meta but drops out of resolution.
 		( new ApplicabilityStore() )->set(
 			$product_id,
-			new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $attached_id, $archived->get_id() ] )
+			new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $attached_id, $deleted_id ] )
 		);
-		$this->set_plan_status( $archived->get_id(), PlanStatus::ARCHIVED );
+		$this->delete_plan( $deleted_id );
 
 		$plans = ( new ProductPlanResolver() )->get_plans_for_product( $product_id );
 
 		$this->assertSame( [ $attached_id ], self::plan_ids( $plans ) );
+		$this->assertSame( [ $attached_id, $deleted_id ], ( new ApplicabilityStore() )->get( $product_id )->get_plan_ids() );
 	}
 
 	public function test_inherit_select_with_an_empty_selection_resolves_to_no_plans(): void {
@@ -116,18 +113,17 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], ( new ProductPlanResolver() )->get_plans_for_product( $product_id ) );
 	}
 
-	public function test_archived_and_foreign_slug_plans_are_excluded(): void {
+	public function test_foreign_slug_plans_are_excluded(): void {
 		$product_id = $this->make_product();
 
-		$active_id = $this->make_plan()->get_id();
-		$this->make_plan( 'week', 1, null, [ 'status' => PlanStatus::ARCHIVED ] );
+		$lite_id = $this->make_plan()->get_id();
 		$this->make_plan( 'year', 1, null, [ 'extension_slug' => 'other-extension' ] );
 
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
 		$plans = ( new ProductPlanResolver() )->get_plans_for_product( $product_id );
 
-		$this->assertSame( [ $active_id ], self::plan_ids( $plans ) );
+		$this->assertSame( [ $lite_id ], self::plan_ids( $plans ) );
 	}
 
 	public function test_variation_id_resolves_to_the_parent_applicability(): void {
@@ -211,7 +207,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$store->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
 		$this->assertTrue( $resolver->needs_plan( $product_id ), 'Subscription-only.' );
 
-		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
+		$this->delete_plan( $plan_id );
 		$this->assertTrue( $resolver->needs_plan( $product_id ), 'Still not sold one-time when no plan is left.' );
 	}
 
@@ -239,25 +235,19 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], ( new ProductPlanResolver() )->get_plans_for_product( $product_id ) );
 	}
 
-	public function test_get_plan_resolves_a_billable_lite_plan_in_any_status(): void {
-		$resolver = new ProductPlanResolver();
-		$active   = $this->make_plan();
-		$archived = $this->make_plan( 'week', 1, null, [ 'status' => PlanStatus::ARCHIVED ] );
+	public function test_get_plan_resolves_a_billable_lite_plan(): void {
+		$plan = $this->make_plan();
 
-		$resolved = $resolver->get_plan( $active->get_id() );
+		$resolved = ( new ProductPlanResolver() )->get_plan( $plan->get_id() );
 		$this->assertInstanceOf( PlanView::class, $resolved );
-		$this->assertSame( $active->get_id(), $resolved->get_id() );
-
-		$resolved = $resolver->get_plan( $archived->get_id() );
-		$this->assertInstanceOf( PlanView::class, $resolved, 'An archived plan still resolves for the lines that carry it.' );
-		$this->assertSame( $archived->get_id(), $resolved->get_id() );
+		$this->assertSame( $plan->get_id(), $resolved->get_id() );
 	}
 
 	public function test_get_plan_is_null_for_a_plan_a_cart_item_cannot_carry(): void {
 		$resolver = new ProductPlanResolver();
 
 		$deleted_id = $this->make_plan()->get_id();
-		( new PlanRepository() )->delete( $deleted_id, Package::EXTENSION_SLUG );
+		$this->delete_plan( $deleted_id );
 		$foreign_id    = $this->make_plan( 'year', 1, null, [ 'extension_slug' => 'other-extension' ] )->get_id();
 		$unbillable    = $this->make_unvalidated_plan(
 			'month',
@@ -330,14 +320,14 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_reset_forgets_the_kept_plan_lists(): void {
-		$kept_id     = $this->make_plan()->get_id();
-		$archived_id = $this->make_plan( 'week' )->get_id();
-		$product_id  = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL );
-		$resolver    = new ProductPlanResolver();
+		$kept_id    = $this->make_plan()->get_id();
+		$deleted_id = $this->make_plan( 'week' )->get_id();
+		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL );
+		$resolver   = new ProductPlanResolver();
 		$resolver->get_plans_for_product( $product_id );
 
-		$this->set_plan_status( $archived_id, PlanStatus::ARCHIVED );
-		$this->assertSame( [ $kept_id, $archived_id ], self::plan_ids( $resolver->get_plans_for_product( $product_id ) ), 'Kept for the request.' );
+		$this->delete_plan( $deleted_id );
+		$this->assertSame( [ $kept_id, $deleted_id ], self::plan_ids( $resolver->get_plans_for_product( $product_id ) ), 'Kept for the request.' );
 
 		ProductPlanResolver::reset();
 		$this->assertSame( [ $kept_id ], self::plan_ids( $resolver->get_plans_for_product( $product_id ) ) );
@@ -391,7 +381,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertNull( $resolver->get_default_plan( $this->make_product_on( ProductApplicability::MODE_DISABLE ) ), 'Plans disabled.' );
 		$this->assertNull( $resolver->get_default_plan( 999999 ), 'Unknown product.' );
 
-		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
+		$this->delete_plan( $plan_id );
 		$this->assertNull( $resolver->get_default_plan( $no_plan_left ), 'No plan left.' );
 	}
 
@@ -412,5 +402,62 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->fail_next_query( self::plan_read() );
 		$this->expectException( RuntimeException::class );
 		( new ProductPlanResolver() )->get_default_plan( $product_id );
+	}
+
+	/**
+	 * Create a published simple product sold only on plans.
+	 *
+	 * @param string          $mode     Applicability mode.
+	 * @param array<int, int> $plan_ids Attached plan ids for 'inherit_select'.
+	 */
+	private function make_subscription_only_product( string $mode, array $plan_ids = [] ): int {
+		$product_id = $this->make_product();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( $mode, $plan_ids, false ) );
+
+		return $product_id;
+	}
+
+	public function test_a_product_left_with_no_plan_goes_off_sale(): void {
+		$plan_id    = $this->make_plan()->get_id();
+		$other_id   = $this->make_plan( 'week' )->get_id();
+		$deleted_id = $this->make_plan( 'year' )->get_id();
+
+		$alone         = $this->make_subscription_only_product( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ] );
+		$with_other    = $this->make_subscription_only_product( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id, $other_id ] );
+		$with_deleted  = $this->make_subscription_only_product( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id, $deleted_id ] );
+		$also_one_time = $this->make_product();
+		( new ApplicabilityStore() )->set( $also_one_time, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], true ) );
+		$on_all_plans = $this->make_subscription_only_product( ProductApplicability::MODE_INHERIT_ALL );
+		$this->delete_plan( $deleted_id );
+
+		$off_sale = ( new ProductPlanResolver() )->get_off_sale_product_ids( $plan_id );
+
+		$this->assertSame( [ $alone, $with_deleted ], $off_sale, 'A product keeping another plan, sold one-time too, or on all of several plans stays on sale.' );
+		$this->assertNotContains( $with_other, $off_sale );
+		$this->assertNotContains( $on_all_plans, $off_sale );
+	}
+
+	public function test_a_product_on_all_plans_goes_off_sale_with_the_last_lite_plan(): void {
+		$plan_id      = $this->make_plan()->get_id();
+		$on_all_plans = $this->make_subscription_only_product( ProductApplicability::MODE_INHERIT_ALL );
+		$this->make_plan( 'year', 1, null, [ 'extension_slug' => 'other-extension' ] );
+		$resolver = new ProductPlanResolver();
+
+		$this->assertSame( [ $on_all_plans ], $resolver->get_off_sale_product_ids( $plan_id ), 'Another extension\'s plan does not count.' );
+
+		$second_id = $this->make_plan( 'week' )->get_id();
+		$this->assertSame( [], $resolver->get_off_sale_product_ids( $plan_id ), 'A second Lite plan keeps it on sale.' );
+
+		$this->delete_plan( $second_id );
+		$this->assertSame( [ $on_all_plans ], $resolver->get_off_sale_product_ids( $plan_id ) );
+	}
+
+	public function test_an_unknown_or_foreign_plan_takes_nothing_off_sale(): void {
+		$foreign_id = $this->make_plan( 'year', 1, null, [ 'extension_slug' => 'other-extension' ] )->get_id();
+		$this->make_subscription_only_product( ProductApplicability::MODE_INHERIT_ALL );
+		$resolver = new ProductPlanResolver();
+
+		$this->assertSame( [], $resolver->get_off_sale_product_ids( 999999 ) );
+		$this->assertSame( [], $resolver->get_off_sale_product_ids( $foreign_id ) );
 	}
 }
