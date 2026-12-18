@@ -17,6 +17,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\VariationPlanData;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use ReflectionProperty;
@@ -185,6 +186,8 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 
 		// A second plan joins the storewide catalog after parent A is cached.
 		$second_plan = $this->discounted_plan( false );
+		// Forget the resolver's shared plan lists, so only this class's per-parent cache keeps parent A's.
+		ProductPlanResolver::reset();
 
 		// Parent A's next variation reuses the memoized resolution: no new plan.
 		$again = $data->filter_available_variation( [], $parent_a, $this->variation_of( $parent_a, '20.00' ) );

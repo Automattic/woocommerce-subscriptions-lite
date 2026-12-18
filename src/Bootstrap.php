@@ -65,8 +65,8 @@ final class Bootstrap {
 		ProductPage\PlanPicker::register();
 		ProductPage\VariationPlanData::register();
 
-		// Shop and product grids: a subscription-only product's button opens its page.
-		ProductPage\CatalogButton::register();
+		// Add-to-cart buttons in lists and in the product form of a product sold only on plans.
+		ProductPage\AddToCartButton::register();
 
 		// Product lists and other price HTML: a simple product with plans shows its plan prices,
 		// except where a supported container product renders its items (ContainerProducts).

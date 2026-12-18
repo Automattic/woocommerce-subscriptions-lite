@@ -30,15 +30,6 @@ defined( 'ABSPATH' ) || exit;
 final class CatalogPrice {
 
 	/**
-	 * Per-request cache of plan lists keyed by {@see ProductPlanResolver::get_cache_key()}, so
-	 * the products of a list that pick the same plans share one read. A failed read is not
-	 * cached.
-	 *
-	 * @var array<string, array<int, PlanView>>
-	 */
-	private static $plans_cache = [];
-
-	/**
 	 * Wire the price HTML filter at priority 99, as the cart's price filter is: the text builds on
 	 * the HTML of the earlier filters, and a later one, such as a plugin that hides prices from
 	 * guests, has the last word. Called once from the bootstrap.
@@ -61,15 +52,6 @@ final class CatalogPrice {
 		}
 
 		return $this->get_plan_price_html( $price_html, $product );
-	}
-
-	/**
-	 * Forget the cached plans, so each test starts a fresh request.
-	 *
-	 * @internal For tests only.
-	 */
-	public static function reset(): void {
-		self::$plans_cache = [];
 	}
 
 	/**
@@ -115,24 +97,20 @@ final class CatalogPrice {
 	}
 
 	/**
-	 * The plans of a product, in display order, read once per request for all products that pick
-	 * the same plans; none when they cannot be read (logged once per request, not cached).
+	 * The plans of a product, in display order ({@see ProductPlanResolver::get_plans_for_product()}
+	 * keeps them for the request); none when they cannot be read, logged once per request.
 	 *
 	 * @param ProductPlanResolver $resolver   Plan resolver.
 	 * @param int                 $product_id Product id.
 	 * @return array<int, PlanView>
 	 */
 	private static function get_plans( ProductPlanResolver $resolver, int $product_id ): array {
-		$key = $resolver->get_cache_key( $product_id );
-		if ( ! array_key_exists( $key, self::$plans_cache ) ) {
-			try {
-				self::$plans_cache[ $key ] = $resolver->get_plans_for_product( $product_id );
-			} catch ( RuntimeException $e ) {
-				PlanReadFailureLog::log( $key, sprintf( 'CatalogPrice: failed to read the plans for %s', $key ), $e );
-				return [];
-			}
+		try {
+			return $resolver->get_plans_for_product( $product_id );
+		} catch ( RuntimeException $e ) {
+			$key = $resolver->get_cache_key( $product_id );
+			PlanReadFailureLog::log( $key, sprintf( 'CatalogPrice: failed to read the plans for %s', $key ), $e );
+			return [];
 		}
-
-		return self::$plans_cache[ $key ];
 	}
 }
