@@ -95,7 +95,7 @@ final class StoreApiExtension {
 	 */
 	public function get_item_data( array $cart_item ): array {
 		try {
-			$plan = $this->resolve_line_plan( $cart_item );
+			$plan = $this->resolve_cart_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			self::log_read_failure( $cart_item, $e );
 			return [];
@@ -105,7 +105,7 @@ final class StoreApiExtension {
 			return [];
 		}
 
-		// The line product is priced on its plan (`Cart\LinePlanPrice`): the amount the cart charges.
+		// The cart item's product is priced on its plan (`Cart\CartItemPlanPrice`): the amount the cart charges.
 		$product = $cart_item['data'] ?? null;
 
 		return [
@@ -179,7 +179,7 @@ final class StoreApiExtension {
 			// pricing: a line whose plan no longer resolves is priced as one-time
 			// and must not read as a subscription here.
 			try {
-				$plan = $this->resolve_line_plan( $cart_item );
+				$plan = $this->resolve_cart_item_plan( $cart_item );
 			} catch ( RuntimeException $e ) {
 				self::log_read_failure( $cart_item, $e );
 				continue;
@@ -220,15 +220,15 @@ final class StoreApiExtension {
 	}
 
 	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_line_plan()}),
-	 * or null for a one-time line.
+	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_plan()}),
+	 * or null for a one-time cart item.
 	 *
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @throws RuntimeException When the plan cannot be read.
 	 */
-	private function resolve_line_plan( array $cart_item ): ?PlanView {
+	private function resolve_cart_item_plan( array $cart_item ): ?PlanView {
 		$plan_id = isset( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] : 0;
 
-		return $plan_id > 0 ? $this->resolver->get_line_plan( $plan_id ) : null;
+		return $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
 	}
 }

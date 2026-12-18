@@ -484,6 +484,20 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 17.0, self::line_price( $key ), '$5 off $20 plus $2, the plan applied once.' );
 	}
 
+	public function test_a_cart_item_restored_after_its_removal_is_priced_on_its_plan(): void {
+		$key = $this->add_product_on_five_off_plan();
+		WC()->cart->remove_cart_item( $key );
+
+		WC()->cart->restore_cart_item( $key );
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 15.0, self::line_price( $key ), 'The new product object is on its plan once the totals run.' );
+
+		( new WC_Cart_Session( WC()->cart ) )->get_cart_from_session();
+
+		$this->assertSame( 15.0, self::line_price( $key ), 'And on the next load from the session.' );
+	}
+
 	public function test_a_plan_line_and_a_one_time_line_of_one_product_keep_their_own_prices(): void {
 		[ $product_id, $plan_id ] = $this->make_product_on_plan();
 		$plan_line                = $this->add_to_cart( $product_id, $plan_id );

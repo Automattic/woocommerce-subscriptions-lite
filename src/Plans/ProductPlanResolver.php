@@ -163,15 +163,15 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * The plan a cart line carries: a Lite plan in any status, so a line keeps its
-	 * plan when the plan is archived after it was added, with billable terms
-	 * ({@see BillingTerms::from_plan()}). Null for a non-positive id, an unknown or
-	 * foreign plan, or unusable billing. The one rule cart pricing, the Store API and
-	 * checkout share; an order line keeps the plan's terms ({@see PlanSnapshot}).
+	 * A Lite plan by id, in any status, so a cart item keeps its plan when the plan is
+	 * archived after it was added, with billable terms ({@see BillingTerms::from_plan()}).
+	 * Null for a non-positive id, an unknown or foreign plan, or unusable billing. The one
+	 * rule cart pricing, the Store API and checkout share; an order line item keeps the
+	 * plan's terms ({@see PlanSnapshot}).
 	 *
-	 * @param int $plan_id Plan id on the cart line.
+	 * @param int $plan_id Plan id.
 	 */
-	public function get_line_plan( int $plan_id ): ?PlanView {
+	public function get_plan( int $plan_id ): ?PlanView {
 		$plan = Plans::get( $plan_id );
 		if ( null === $plan || Package::EXTENSION_SLUG !== $plan->get_extension_slug() ) {
 			return null;

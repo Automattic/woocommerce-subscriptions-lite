@@ -56,15 +56,15 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 	 * @param WC_Product $product Product.
 	 */
 	private static function woocommerce_price_html( WC_Product $product ): string {
-		remove_all_filters( 'woocommerce_get_price_html', 9999 );
+		remove_all_filters( 'woocommerce_get_price_html', 99 );
 		$html = $product->get_price_html();
 		CatalogPrice::register();
 
 		return $html;
 	}
 
-	public function test_register_wires_the_filter_at_priority_9999(): void {
-		$this->assertSame( 9999, $this->get_hook_priority( 'woocommerce_get_price_html', CatalogPrice::class ) );
+	public function test_register_wires_the_filter_at_priority_99(): void {
+		$this->assertSame( 99, $this->get_hook_priority( 'woocommerce_get_price_html', CatalogPrice::class ) );
 	}
 
 	public function test_a_subscription_only_product_with_one_plan_shows_the_plan_price(): void {

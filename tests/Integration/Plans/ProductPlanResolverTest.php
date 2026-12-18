@@ -238,21 +238,21 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], ( new ProductPlanResolver() )->get_plans_for_product( $product_id ) );
 	}
 
-	public function test_get_line_plan_resolves_a_billable_lite_plan_in_any_status(): void {
+	public function test_get_plan_resolves_a_billable_lite_plan_in_any_status(): void {
 		$resolver = new ProductPlanResolver();
 		$active   = $this->make_plan();
 		$archived = $this->make_plan( 'week', 1, null, [ 'status' => PlanStatus::ARCHIVED ] );
 
-		$resolved = $resolver->get_line_plan( $active->get_id() );
+		$resolved = $resolver->get_plan( $active->get_id() );
 		$this->assertInstanceOf( PlanView::class, $resolved );
 		$this->assertSame( $active->get_id(), $resolved->get_id() );
 
-		$resolved = $resolver->get_line_plan( $archived->get_id() );
+		$resolved = $resolver->get_plan( $archived->get_id() );
 		$this->assertInstanceOf( PlanView::class, $resolved, 'An archived plan still resolves for the lines that carry it.' );
 		$this->assertSame( $archived->get_id(), $resolved->get_id() );
 	}
 
-	public function test_get_line_plan_is_null_for_a_plan_a_line_cannot_carry(): void {
+	public function test_get_plan_is_null_for_a_plan_a_cart_item_cannot_carry(): void {
 		$resolver = new ProductPlanResolver();
 
 		$deleted_id = $this->make_plan()->get_id();
@@ -271,9 +271,9 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		);
 		$unbillable_id = $unbillable->get_id();
 
-		$this->assertNull( $resolver->get_line_plan( $deleted_id ), 'A deleted plan does not resolve.' );
-		$this->assertNull( $resolver->get_line_plan( $foreign_id ), 'Another extension\'s plan does not resolve.' );
-		$this->assertNull( $resolver->get_line_plan( $unbillable_id ), 'A plan with no usable cadence does not resolve.' );
-		$this->assertNull( $resolver->get_line_plan( 0 ), 'A non-positive id does not resolve.' );
+		$this->assertNull( $resolver->get_plan( $deleted_id ), 'A deleted plan does not resolve.' );
+		$this->assertNull( $resolver->get_plan( $foreign_id ), 'Another extension\'s plan does not resolve.' );
+		$this->assertNull( $resolver->get_plan( $unbillable_id ), 'A plan with no usable cadence does not resolve.' );
+		$this->assertNull( $resolver->get_plan( 0 ), 'A non-positive id does not resolve.' );
 	}
 }

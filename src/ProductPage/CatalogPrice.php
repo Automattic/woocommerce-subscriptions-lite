@@ -39,10 +39,12 @@ final class CatalogPrice {
 	private static $plans_cache = [];
 
 	/**
-	 * Wire the price HTML filter. Called once from the bootstrap.
+	 * Wire the price HTML filter at priority 99, as the cart's price filter is: the text builds on
+	 * the HTML of the earlier filters, and a later one, such as a plugin that hides prices from
+	 * guests, has the last word. Called once from the bootstrap.
 	 */
 	public static function register(): void {
-		add_filter( 'woocommerce_get_price_html', [ new self(), 'get_price_html' ], 9999, 2 );
+		add_filter( 'woocommerce_get_price_html', [ new self(), 'get_price_html' ], 99, 2 );
 	}
 
 	/**
