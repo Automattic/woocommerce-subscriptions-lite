@@ -1,21 +1,11 @@
 /**
  * Customer-portal Interactivity API store.
  *
- * The shared, namespaced client surface for the My Account customer portal.
- * State is seeded server-side via `wp_interactivity_state()`; this module adds
- * the lifecycle actions (open/close the cancel modal, submit cancel / hold /
- * reactivate) and the success-refresh + inline-retry UX.
+ * The server seeds the cancellation dialog, the timing of cancellation and
+ * translated failure messages. Refresh the subscription after a successful POST.
  *
  * The store namespace is part of the public extension contract: a premium
  * overlay imports this same store to add actions without forking the renderer.
- *
- * Transport: lifecycle actions POST to the engine's contract action endpoint
- * (`wc/v3/subscriptions-engine/contracts/{id}/action`), which dispatches the actions
- * Lite registers, with the `X-WP-Nonce` cookie-auth header. There is NO Store API path.
- *
- * Translatable copy is seeded into `state.i18n` from PHP rather than called via
- * `@wordpress/i18n` in the module, so the strings stay in the text domain and
- * the module has no runtime i18n dependency.
  */
 
 import { store, getElement } from '@wordpress/interactivity';
@@ -29,14 +19,12 @@ import './style.scss';
 const STORE_NAMESPACE = 'woocommerce-subscriptions-lite/customer-portal';
 
 /**
- * POST a lifecycle action to `{restBase}{contractId}/action` with the REST nonce.
+ * Send the cancellation request using the customer's REST nonce.
  *
  * @param {Object} currentState The store state.
- * @param {string} action       The action slug ('cancel' | 'hold' | 'reactivate').
- * @param {Object} actionArgs   The action's arguments.
- * @return {Promise<void>} Resolves on success; rejects with an Error on failure.
+ * @return {Promise<void>} Resolves on success and rejects on failure.
  */
-function performAction( currentState, action, actionArgs ) {
+function cancelSubscription( currentState ) {
 	return fetch(
 		`${ currentState.restBase }${ currentState.contractId }/action`,
 		{
@@ -47,9 +35,9 @@ function performAction( currentState, action, actionArgs ) {
 				'X-WP-Nonce': currentState.nonce,
 			},
 			body: JSON.stringify( {
-				action,
+				action: 'cancel',
 				extension_slug: currentState.extensionSlug,
-				action_args: actionArgs,
+				action_args: { at_period_end: currentState.atPeriodEnd },
 			} ),
 		}
 	).then( ( response ) => {
@@ -71,15 +59,6 @@ function performAction( currentState, action, actionArgs ) {
 			);
 		}
 	} );
-}
-
-/**
- * Reload the current page so the refreshed server-rendered state and any queued
- * success notice render. The simple, robust refresh path for slice 1; a later
- * slice can re-fetch the contract detail and re-render via state in place.
- */
-function refresh() {
-	window.location.reload();
 }
 
 const { state } = store( STORE_NAMESPACE, {
@@ -129,23 +108,18 @@ const { state } = store( STORE_NAMESPACE, {
 		 * Submit the cancel. Forwards the server-resolved `atPeriodEnd` mode.
 		 */
 		*submitCancel() {
-			yield runLifecycle( 'cancel', {
-				at_period_end: state.atPeriodEnd,
-			} );
-		},
-
-		/**
-		 * Submit the hold/pause action.
-		 */
-		*submitHold() {
-			yield runLifecycle( 'hold', {} );
-		},
-
-		/**
-		 * Submit the reactivate action.
-		 */
-		*submitReactivate() {
-			yield runLifecycle( 'reactivate', {} );
+			if ( state.submitting ) {
+				return;
+			}
+			state.submitting = true;
+			state.error = '';
+			try {
+				yield cancelSubscription( state );
+				window.location.reload();
+			} catch ( error ) {
+				state.submitting = false;
+				state.error = formatError( error && error.message );
+			}
 		},
 	},
 	callbacks: {
@@ -171,60 +145,14 @@ const { state } = store( STORE_NAMESPACE, {
 } );
 
 /**
- * Shared submit path for the three lifecycle actions: guards against a
- * double-submit, runs the transport, refreshes on success, and surfaces an
- * inline retryable error on failure.
+ * Combine the cancellation message with any customer-facing server detail.
  *
- * @param {string} action     The action slug.
- * @param {Object} actionArgs The action's arguments.
- * @return {Promise<void>} Resolves when the submit completes (success or handled failure).
- */
-function runLifecycle( action, actionArgs ) {
-	if ( state.submitting ) {
-		return Promise.resolve();
-	}
-	// The cancel action surfaces failures inside its modal (`state.error`); the
-	// in-page Pause / Reactivate buttons surface them in the detail-actions
-	// region (`state.actionError`). Keeping the two fields separate stops the
-	// two `role="alert"` regions from cross-rendering the same message.
-	const errorField = action === 'cancel' ? 'error' : 'actionError';
-	state.submitting = true;
-	state[ errorField ] = '';
-
-	return performAction( state, action, actionArgs ).then(
-		() => {
-			refresh();
-		},
-		( err ) => {
-			state.submitting = false;
-			state[ errorField ] = formatError( action, err && err.message );
-		}
-	);
-}
-
-/**
- * Compose the customer-facing error message for a failed action from the
- * server-seeded copy, wrapping any server-supplied detail.
- *
- * @param {string} action The action slug.
  * @param {string} detail Server-supplied detail (may be empty).
  * @return {string} The error message.
  */
-function formatError( action, detail ) {
+function formatError( detail ) {
 	const copy = state.i18n || {};
-	let base = '';
-	switch ( action ) {
-		case 'hold':
-			base = copy.holdError || '';
-			break;
-		case 'reactivate':
-			base = copy.reactivateError || '';
-			break;
-		default:
-			base = copy.cancelError || '';
-			break;
-	}
-
+	const base = copy.cancelError || '';
 	const suffix = copy.errorSuffix || '';
 	const message = detail ? `${ base } ${ detail }` : base;
 	return suffix ? `${ message } ${ suffix }` : message;

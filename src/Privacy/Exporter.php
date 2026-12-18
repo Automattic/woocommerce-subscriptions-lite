@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\HistoryEntryView;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\StatusLabels;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -221,7 +222,7 @@ final class Exporter {
 
 		$values = [
 			'number'           => [ __( 'Subscription number', 'woocommerce-subscriptions-lite' ), '#' . $contract->get_id() ],
-			'status'           => [ __( 'Status', 'woocommerce-subscriptions-lite' ), StatusLabels::contract_label( $contract->get_status() ) ],
+			'status'           => [ __( 'Status', 'woocommerce-subscriptions-lite' ), SubscriptionStatuses::get_label( $contract->get_status() ) ],
 			'start_date'       => [ __( 'Start date', 'woocommerce-subscriptions-lite' ), self::format_date( $contract->get_start_gmt() ) ],
 			'next_payment'     => [ __( 'Next payment', 'woocommerce-subscriptions-lite' ), self::format_date( $contract->get_next_payment_gmt() ) ],
 			'end_date'         => [ __( 'End date', 'woocommerce-subscriptions-lite' ), self::format_date( $contract->get_end_gmt() ) ],

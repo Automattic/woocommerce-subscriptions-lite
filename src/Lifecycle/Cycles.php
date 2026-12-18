@@ -45,8 +45,7 @@ final class Cycles {
 
 	/**
 	 * Whether the cycle's payment is outstanding: it failed, or it has an order and is pending or
-	 * processing. On the newest cycle, this tells a hold for a renewal payment from a customer
-	 * hold: both leave the contract on hold with no due moment.
+	 * processing. An outstanding charge in progress must not be retried.
 	 *
 	 * @param CycleView|null $cycle The cycle; null needs no payment.
 	 */
@@ -68,7 +67,8 @@ final class Cycles {
 	 * @param CycleView $cycle The cycle.
 	 */
 	public static function get_payable_order( CycleView $cycle ): ?WC_Order {
-		if ( CycleStatus::BILLED === $cycle->get_status() ) {
+		// A cancelled cycle may still need its order cancelled after an interruption.
+		if ( null === $cycle->get_order_id() || in_array( $cycle->get_status(), [ CycleStatus::BILLED, CycleStatus::PROCESSING ], true ) ) {
 			return null;
 		}
 

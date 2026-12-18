@@ -4,7 +4,7 @@
  *
  * Moves the cycle of a Lite renewal order by compare-and-set under the contract lock when the
  * order's status changes: paid bills it, failed or dead (cancelled, trashed or deleted unpaid)
- * fails it and puts the contract on the system hold, on-hold awaits the charge. A paid order
+ * fails it, on-hold awaits the charge. Only the newest cycle affects the contract. A paid order
  * that another one replaced is only flagged for the merchant. A settlement refused by another
  * lock, or cut short by a storage failure, is retried
  * (`woocommerce_subscriptions_lite_settle_order`); failed retry runs are capped per order.
@@ -28,8 +28,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
@@ -329,7 +327,7 @@ final class Settlement {
 	/**
 	 * Schedule the settlement of a renewal order about to be charged, for after the charging
 	 * run's lock expires: it records a charge whose request died before settling (also on a
-	 * held contract with no due moment), and writes nothing on a settled order.
+	 * past due contract with no due moment), and writes nothing on a settled order.
 	 *
 	 * @param int $order_id The renewal order about to be charged.
 	 */
@@ -361,8 +359,8 @@ final class Settlement {
 	}
 
 	/**
-	 * Customers cannot cancel a Lite renewal order from My Account: a dead renewal order holds
-	 * the subscription until the merchant recovers it, while the order can still be paid.
+	 * Customers can pay a renewal order from My Account. Cancelling the order would
+	 * leave the subscription past due with no payable order.
 	 *
 	 * @param mixed $statuses Order statuses in which the customer may cancel the order.
 	 * @param mixed $order    The order.
@@ -593,12 +591,9 @@ final class Settlement {
 	}
 
 	/**
-	 * The paid order bills its cycle; the contract resumes or records the payment. A repeat
-	 * signal for a newest cycle this order already billed completes a contract write cut short
-	 * (the due scan never would: no due moment) and fires the paid action, so that action is
-	 * at-least-once. A repeat that finds the payment recorded only records the paid history
-	 * entry a run cut short may have missed. A paid order whose cycle can no longer be billed is
-	 * flagged for a refund.
+	 * Bill the cycle and record payment only against the newest cycle's contract.
+	 * A repeat can complete an interrupted contract write or a missing history
+	 * entry. Flag payments on cycles that can no longer be billed for a refund.
 	 *
 	 * @param WC_Order          $order    The paid order.
 	 * @param ContractView      $contract The contract.
@@ -609,10 +604,6 @@ final class Settlement {
 	private function settle_paid( WC_Order $order, ContractView $contract, CycleView $cycle, DateTimeImmutable $now, ContractLock $lock ): void {
 		if ( CycleStatus::BILLED === $cycle->get_status() ) {
 			if ( $order->get_id() !== $cycle->get_order_id() ) {
-				return;
-			}
-			if ( ! self::is_head( $cycle ) || self::contract_records_payment( $contract, $cycle ) ) {
-				self::record_paid_entry( $cycle );
 				return;
 			}
 		} elseif ( ! in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true ) ) {
@@ -639,6 +630,12 @@ final class Settlement {
 			if ( ! $billed ) {
 				return;
 			}
+		}
+
+		// Both the first payment and a replay can arrive after a later renewal.
+		if ( ! self::is_head( $cycle ) || ( CycleStatus::BILLED === $cycle->get_status() && self::contract_records_payment( $contract, $cycle ) ) ) {
+			self::record_paid_entry( $cycle );
+			return;
 		}
 
 		$resumed = $this->record_payment( $order, $contract, $cycle, $now, $lock );
@@ -668,17 +665,15 @@ final class Settlement {
 	}
 
 	/**
-	 * The contract half of a paid settlement: an active contract, or one on Lite's own hold,
-	 * becomes active with the next due moment after the paid cycle; a customer hold moves its
-	 * anchor there instead; a winding-down or cancelled contract only records the payment.
-	 * Returns whether it lifted Lite's own hold (on hold to active).
+	 * Re-arm active or past due contracts from the paid cycle's end. For any
+	 * other status record the payment without changing the billing schedule.
 	 *
 	 * @param WC_Order          $order    The paid order.
 	 * @param ContractView      $contract The contract.
 	 * @param CycleView         $cycle    The billed cycle.
 	 * @param DateTimeImmutable $now      The current moment (UTC).
 	 * @param ContractLock      $lock     The held lock.
-	 * @return bool True when the contract moved from on hold to active.
+	 * @return bool True when the contract moved from past due to active.
 	 */
 	private function record_payment( WC_Order $order, ContractView $contract, CycleView $cycle, DateTimeImmutable $now, ContractLock $lock ): bool {
 		$date_paid    = $order->get_date_paid();
@@ -686,7 +681,7 @@ final class Settlement {
 		$contract_id  = $contract->get_id();
 		$status       = $contract->get_status();
 
-		if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ], true ) ) {
+		if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
 			Contracts::update(
 				$contract_id,
 				[
@@ -706,22 +701,6 @@ final class Settlement {
 			BillingDay::store_reanchored_day( $lock, $next );
 		}
 
-		if ( ContractStatus::ON_HOLD === $status && null !== HoldAnchor::read( $contract_id ) ) {
-			// A customer hold absorbs a late payment: it resumes from the period after this one.
-			if ( null !== $next ) {
-				HoldAnchor::store( $lock, $next->get_moment()->format( 'Y-m-d H:i:s' ) );
-			}
-			Contracts::update(
-				$contract_id,
-				[
-					'extension_slug'   => Package::EXTENSION_SLUG,
-					'last_payment_gmt' => $last_payment,
-				],
-				$lock
-			);
-			return false;
-		}
-
 		$active_contract = Contracts::update(
 			$contract_id,
 			[
@@ -732,7 +711,6 @@ final class Settlement {
 			],
 			$lock
 		);
-		HoldAnchor::clear( $lock );
 		if ( null !== $active_contract && null === $next ) {
 			wc_get_logger()->warning(
 				sprintf( 'Settlement: contract %d has no valid saved billing terms; its renewal is paid and its next payment date is cleared.', $contract_id ),
@@ -744,30 +722,23 @@ final class Settlement {
 			);
 		}
 
-		return null !== $active_contract && ContractStatus::ON_HOLD === $status;
+		return null !== $active_contract && ContractStatus::PAST_DUE === $status;
 	}
 
 	/**
-	 * Whether the contract already shows the payment of its billed newest cycle: active (or
-	 * held by the customer) with the next due moment (or anchor) at or after the cycle end.
-	 * A winding-down or cancelled contract has nothing to resume, so it counts as recorded.
+	 * A billed head can recover an interrupted schedule write for active or
+	 * past due subscriptions. Replays never restart a stopped subscription.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $cycle    The billed cycle.
 	 */
 	private static function contract_records_payment( ContractView $contract, CycleView $cycle ): bool {
 		$status = $contract->get_status();
-		if ( ContractStatus::ACTIVE === $status ) {
-			$resumes_at = $contract->get_next_payment_gmt();
-		} elseif ( ContractStatus::ON_HOLD === $status ) {
-			$resumes_at = HoldAnchor::read( $contract->get_id() );
-			if ( null === $resumes_at ) {
-				return false; // Lite's own hold over a renewal that is now paid.
-			}
-		} else {
-			return true;
+		if ( ContractStatus::ACTIVE !== $status ) {
+			return ContractStatus::PAST_DUE !== $status;
 		}
 
+		$resumes_at = $contract->get_next_payment_gmt();
 		// An active contract with no due moment and no billing terms stays parked.
 		return null === $resumes_at
 			? null === ContractTerms::get_billing_terms_for( $contract )
@@ -786,11 +757,9 @@ final class Settlement {
 	}
 
 	/**
-	 * The failed order fails its cycle, recorded in the history before an active or held
-	 * contract (a customer hold included) goes on the system hold until the customer pays. The
-	 * order's failure count goes up first, so a failure that is retried (Renew now) and fails
-	 * again gets its own entry. A repeat for a cycle this order already failed only records the
-	 * failed history entry a run cut short may have missed, under the current count.
+	 * Record each failed attempt once, including a repeated failure after a
+	 * manual retry. A replay can restore an interrupted history write. Only
+	 * a failure on the newest cycle affects the contract.
 	 *
 	 * @param WC_Order          $order    The failed order.
 	 * @param ContractView      $contract The contract.
@@ -806,6 +775,9 @@ final class Settlement {
 			return;
 		}
 
+		// Check before changing the cycle so a failed read leaves the retry an open cycle.
+		$is_head = self::is_head( $cycle );
+
 		// Raised before the cycle write, so a run cut short after it never reuses an earlier
 		// failure's number; a lost compare-and-set only skips a number.
 		$attempt = self::raise_failure_count( $order );
@@ -818,9 +790,8 @@ final class Settlement {
 		self::record_failed_entry( $cycle, $order, $attempt );
 
 		$contract_id = $contract->get_id();
-		if ( in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ], true ) ) {
-			// Also over a customer hold: its anchor would sit on the end of an unpaid period.
-			Hold::system_hold( $lock, $contract, $cycle, Hold::REASON_RENEWAL_FAILED, [ 'last_attempt_gmt' => $now ] );
+		if ( $is_head ) {
+			PastDue::mark( $lock, $contract, $cycle, PastDue::REASON_RENEWAL_FAILED, [ 'last_attempt_gmt' => $now ] );
 		}
 
 		$settled = $this->read_settled( $contract_id, $cycle->get_id(), $order->get_id() );
@@ -842,9 +813,8 @@ final class Settlement {
 	}
 
 	/**
-	 * An order awaiting an asynchronous charge moves its cycle to processing and
-	 * clears the contract's due moment, so the due scan leaves it alone until the charge
-	 * reports: paid re-arms the next period, failed holds the contract.
+	 * Move an in-flight charge to processing. Take the current renewal off
+	 * the due scan until the charge reports its outcome.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $cycle    The cycle the order bills.
@@ -855,6 +825,7 @@ final class Settlement {
 			return;
 		}
 
+		$clear_due  = ContractStatus::ACTIVE === $contract->get_status() && self::is_head( $cycle );
 		$processing = Contracts::transition_cycle(
 			$cycle->get_id(),
 			[
@@ -864,7 +835,7 @@ final class Settlement {
 			],
 			$lock
 		);
-		if ( $processing ) {
+		if ( $processing && $clear_due ) {
 			Contracts::update(
 				$contract->get_id(),
 				[
@@ -877,9 +848,8 @@ final class Settlement {
 	}
 
 	/**
-	 * An unpaid cycle whose order was cancelled, trashed or deleted fails, and an active or held
-	 * contract goes on the system hold: the renewal is still owed, and only a payment resumes
-	 * the contract.
+	 * Fail an unpaid cycle whose order was cancelled, trashed or deleted.
+	 * Only the newest renewal can make the subscription past due.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $cycle    The cycle the order bills.
@@ -889,13 +859,11 @@ final class Settlement {
 		if ( ! in_array( $cycle->get_status(), Cycles::OPEN_STATUSES, true ) ) {
 			return;
 		}
-		$failed = self::fail_cycle( $cycle, self::REASON_ORDER_CANCELLED, $lock );
-		if ( ! $failed ) {
-			return;
-		}
 
-		if ( in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::ON_HOLD ], true ) ) {
-			Hold::system_hold( $lock, $contract, $cycle, Hold::REASON_RENEWAL_FAILED );
+		$is_head = self::is_head( $cycle );
+		$failed  = self::fail_cycle( $cycle, self::REASON_ORDER_CANCELLED, $lock );
+		if ( $failed && $is_head ) {
+			PastDue::mark( $lock, $contract, $cycle, PastDue::REASON_RENEWAL_FAILED );
 		}
 	}
 

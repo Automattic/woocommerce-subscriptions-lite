@@ -15,7 +15,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Exporter;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -146,7 +145,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 		$this->assertSame(
 			[
 				[ 'Subscription number', '#' . $contract_id ],
-				[ 'Status', 'Pending cancellation' ],
+				[ 'Status', 'Cancels soon' ],
 				[ 'Start date', '2025-12-31 19:00' ],
 				[ 'Next payment', '2026-06-30 23:30' ],
 				[ 'End date', '2026-08-01 08:00' ],
@@ -565,7 +564,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 		$this->set_store_timezone( 'UTC' );
 		$contract_id = $this->create_contract( $this->customer_id );
 		wp_set_current_user( $this->customer_id );
-		( new Hold() )->hold( $contract_id );
+		( new Cancellation() )->cancel_at_period_end( $contract_id );
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		( new Cancellation() )->cancel( $contract_id );
 		$this->add_raw_entry( $contract_id, 'some-future-type' );
@@ -594,7 +593,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 				],
 				[
 					'name'  => '2026-02-01 09:15',
-					'value' => 'Put on hold, by you',
+					'value' => 'Cancels soon, by you',
 				],
 				[
 					'name'  => '2026-01-01 08:00',

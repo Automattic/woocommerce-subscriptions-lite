@@ -13,7 +13,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\CustomerPortal;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints;
@@ -68,26 +68,10 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		return (array) wp_interactivity_state( Endpoints::STORE_NAMESPACE );
 	}
 
-	/**
-	 * Set (or clear) a contract's next payment date directly, so each on-hold shape is
-	 * seeded explicitly rather than depending on what the hold flow does with the date.
-	 *
-	 * @param int         $contract_id      Contract id.
-	 * @param string|null $next_payment_gmt GMT next payment date, or null to clear.
-	 */
-	private function set_next_payment( int $contract_id, ?string $next_payment_gmt ): void {
-		Contracts::update(
-			$contract_id,
-			[
-				'extension_slug'   => Package::EXTENSION_SLUG,
-				'next_payment_gmt' => $next_payment_gmt,
-			]
-		);
-	}
-
 	public function test_list_renders_every_status_with_badges(): void {
 		$this->create_contract( $this->customer_id );
-		$this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+		$this->create_contract( $this->customer_id, [ 'status' => ContractStatus::SUSPENDED ] );
+		$this->create_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
 		$this->create_contract( $this->customer_id, [ 'status' => 'pending-cancellation' ] );
 		$this->create_contract( $this->customer_id, [ 'status' => 'cancelled' ] );
 		$expired = $this->create_contract( $this->customer_id );
@@ -99,7 +83,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'account-subscriptions-table', $html );
 		$this->assertStringContainsString( 'data-wp-interactive="' . Endpoints::STORE_NAMESPACE . '"', $html );
 
-		foreach ( [ 'active', 'on-hold', 'pending-cancellation', 'cancelled', 'expired' ] as $status ) {
+		foreach ( [ 'active', 'suspended', 'past-due', 'pending-cancellation', 'cancelled', 'expired' ] as $status ) {
 			$this->assertStringContainsString(
 				'wc-subs-lite-status-badge--' . $status,
 				$html,
@@ -188,15 +172,12 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'subscription-detail-block', $html );
 		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
 
-		// Active shows cancel + pause, not reactivate.
 		$this->assertStringContainsString( 'data-wp-on--click="actions.openCancelModal"', $html );
-		$this->assertStringContainsString( 'data-wp-on--click="actions.submitHold"', $html );
+		$this->assertStringNotContainsString( 'data-wp-on--click="actions.submitHold"', $html );
 		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
 
-		// The cancel modal and both live-region error fields are present.
 		$this->assertStringContainsString( 'wc-subscriptions-lite-cancel-modal', $html );
 		$this->assertStringContainsString( 'role="alert"', $html );
-		$this->assertStringContainsString( 'data-wp-text="state.actionError"', $html );
 		$this->assertStringContainsString( 'data-wp-text="state.error"', $html );
 
 		// Subscription totals: the real line item and the always-on rows; the
@@ -232,32 +213,51 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $state['atPeriodEnd'], 'Active subscription cancels at period end.' );
 		$this->assertArrayHasKey( 'i18n', $state );
 		$this->assertSame( '', $state['error'] );
-		$this->assertSame( '', $state['actionError'] );
 		$this->assertSame( rest_url( 'wc/v3/subscriptions-engine/contracts/' ), $state['restBase'], 'Actions post to the engine\'s contract routes.' );
 		$this->assertSame( Package::EXTENSION_SLUG, $state['extensionSlug'], 'Actions name Lite as the owner.' );
 	}
 
-	public function test_on_hold_admin_path_shows_reactivate(): void {
-		// The admin-action shape: on hold with no next payment date, seeded explicitly.
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
-		$this->set_next_payment( $contract_id, null );
+	public function test_interrupted_active_renewal_cancels_immediately_without_a_pay_button(): void {
+		$id = $this->create_contract( $this->customer_id );
+		$this->create_renewal_order(
+			$id,
+			$this->customer_id,
+			[
+				'status'       => 'pending',
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+		$html = $this->capture(
+			static function () use ( $id ): void {
+				( new Endpoints() )->render_detail( $id );
+			}
+		);
 
-		$endpoints = new Endpoints();
-		$html      = $this->capture(
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
+		$this->assertFalse( $this->seeded_state()['atPeriodEnd'] );
+		$this->assertStringContainsString( 'cancelled immediately', $this->seeded_state()['cancelCopy'] );
+		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
+	}
+
+	public function test_suspended_contract_allows_only_cancellation(): void {
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::SUSPENDED ] );
+		$endpoints   = new Endpoints();
+		$html        = $this->capture(
 			static function () use ( $endpoints, $contract_id ): void {
 				$endpoints->render_detail( $contract_id );
 			}
 		);
 
-		$this->assertStringContainsString( 'data-wp-on--click="actions.submitReactivate"', $html );
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--suspended', $html );
+		$this->assertStringContainsString( 'actions.openCancelModal', $html );
+		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
+		$this->assertStringNotContainsString( 'Next payment date', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
-		$this->assertFalse( $this->seeded_state()['atPeriodEnd'], 'On-hold cancels immediately.' );
+		$this->assertFalse( $this->seeded_state()['atPeriodEnd'], 'Suspended cancels immediately.' );
 	}
 
-	public function test_on_hold_retry_path_shows_needs_payment_notice(): void {
-		// A failed renewal: the contract is on hold with no date, like a customer hold;
-		// the unpaid renewal is what shows the payment prompt and hides reactivate.
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+	public function test_past_due_shows_needs_payment_notice(): void {
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
 		$order       = $this->create_renewal_order(
 			$contract_id,
 			$this->customer_id,
@@ -286,7 +286,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_an_unpaid_renewal_whose_order_was_cancelled_asks_the_customer_to_get_in_touch(): void {
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
 		$order       = $this->create_renewal_order(
 			$contract_id,
 			$this->customer_id,
@@ -310,8 +310,8 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'subscription-needs-payment-notice__contact', $html );
 	}
 
-	public function test_a_customer_hold_over_an_async_charge_says_the_payment_awaits_confirmation(): void {
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+	public function test_a_past_due_subscription_with_an_async_charge_says_the_payment_awaits_confirmation(): void {
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
 		$this->create_renewal_order(
 			$contract_id,
 			$this->customer_id,
@@ -329,24 +329,11 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertStringContainsString( 'subscription-needs-payment-notice--awaiting-confirmation', $html );
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--on-hold', $html );
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--past-due', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice__pay', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice__contact', $html );
-		$this->assertStringNotContainsString( 'actions.submitReactivate', $html, 'Reactivate waits until the charge settles.' );
-	}
-
-	public function test_a_customer_hold_with_a_next_payment_shows_reactivate_and_no_notice(): void {
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
-		$this->set_next_payment( $contract_id, '2099-02-01 00:00:00' );
-
-		$endpoints = new Endpoints();
-		$html      = $this->capture(
-			static function () use ( $endpoints, $contract_id ): void {
-				$endpoints->render_detail( $contract_id );
-			}
-		);
-
-		$this->assertStringContainsString( 'data-wp-on--click="actions.submitReactivate"', $html );
-		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
+		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
 	}
 
 	public function test_pending_cancellation_hides_all_lifecycle_actions(): void {
@@ -396,7 +383,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 
 	public function test_list_with_only_foreign_contracts_renders_the_empty_state(): void {
 		$this->seed_foreign_contract( $this->customer_id );
-		$this->seed_foreign_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+		$this->seed_foreign_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
 
 		$html = $this->capture( [ new Endpoints(), 'render_list' ] );
 
@@ -508,7 +495,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$endpoints   = new Endpoints();
 		$this->capture_log();
 
-		// Skip 1: the latest cycle read (`Cycles::get_latest()`) runs first; the next one is `get_related_orders()`.
+		// The first cycle read determines cancellation timing. The next loads the related orders.
 		$this->fail_next_query( '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE contract_id/', 1 );
 		$html = $this->capture(
 			static function () use ( $endpoints, $contract_id ): void {

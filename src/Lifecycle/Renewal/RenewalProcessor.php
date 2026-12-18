@@ -5,7 +5,7 @@
  * Runs under the contract lock (the dispatcher's, or Renew now's own) held through the charge;
  * the next lock holder resumes a cycle an interrupted run left pending. A gateway declaring the
  * engine's feature and `subscriptions` is charged through the engine; any other gets a manual
- * renewal order, with the contract on hold until it is paid.
+ * renewal order, with the contract past due until it is paid.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal
  */
@@ -27,12 +27,12 @@ use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use DateTimeImmutable;
 use DateTimeZone;
+use RuntimeException;
 use WC_Order;
 use WP_Error;
 
@@ -49,26 +49,44 @@ final class RenewalProcessor {
 	public const OPERATION = 'renewal';
 
 	/**
+	 * Last manual attempt claimed under this contract's lock.
+	 */
+	private const ATTEMPT_META_KEY = '_wcsl_manual_renewal_attempt';
+
+	/**
 	 * Failure reason recorded on a cycle whose renewal order could not be built.
 	 */
 	public const REASON_ORDER_BUILD_FAILED = 'order-build-failed';
 
 	/**
-	 * Renew `$contract` for the period due at `$anchor` under `$lock` (the dispatcher's or
-	 * Renew now's), registered as held in this request; every engine write passes it.
+	 * Renew an active subscription under the dispatcher's lock.
 	 *
-	 * @param ContractView      $contract The contract (read under the lock, with its items and addresses).
-	 * @param DateTimeImmutable $anchor   The due moment the period is anchored on.
+	 * @param ContractView      $contract The contract read under the lock.
+	 * @param DateTimeImmutable $anchor   The due moment.
 	 * @param DateTimeImmutable $now      The current moment.
-	 * @param bool              $manual   Whether a person asked for the renewal (retries a failed cycle).
-	 * @param ContractLock      $lock     The held lock on the contract.
-	 * @return WC_Order|null The renewal order; null when nothing was renewed (in flight,
-	 *                       awaiting payment, no valid billing terms, or the order could not be built).
+	 * @param ContractLock      $lock     The held lock.
 	 */
-	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock ): ?WC_Order {
+	public function renew( ContractView $contract, DateTimeImmutable $anchor, DateTimeImmutable $now, ContractLock $lock ): ?WC_Order {
+		if ( ContractStatus::ACTIVE !== $contract->get_status() || Package::EXTENSION_SLUG !== $contract->get_extension_slug() ) {
+			return null;
+		}
+
+		return $this->process_renewal( $contract, Cycles::get_latest( $contract->get_id() ), $anchor, $now, false, $lock );
+	}
+
+	/**
+	 * Bill the period or resume an interrupted renewal with the head read under the lock.
+	 *
+	 * @param ContractView      $contract The contract.
+	 * @param CycleView|null    $head     The newest cycle.
+	 * @param DateTimeImmutable $anchor   The due moment.
+	 * @param DateTimeImmutable $now      The current moment.
+	 * @param bool              $manual   Whether to retry a failed renewal.
+	 * @param ContractLock      $lock     The held lock.
+	 */
+	private function process_renewal( ContractView $contract, ?CycleView $head, DateTimeImmutable $anchor, DateTimeImmutable $now, bool $manual, ContractLock $lock ): ?WC_Order {
 		$contract_id = $contract->get_id();
 		$terms       = ContractTerms::get_billing_terms_for( $contract );
-		$head        = Cycles::get_latest( $contract_id );
 		if ( null === $terms || null === $head ) {
 			$this->log( 'warning', sprintf( 'contract %d cannot be renewed: it has no valid saved billing terms, or no billing chain; its next payment date is cleared.', $contract_id ), $contract_id );
 			Contracts::update(
@@ -103,15 +121,39 @@ final class RenewalProcessor {
 	}
 
 	/**
-	 * Renew a Lite contract now, on request (admin "Renew now"), under its lock: an active
-	 * contract bills its next period; an on-hold contract with an unpaid renewal retries that
-	 * renewal. The contract and its head are read after acquiring.
+	 * Forms share the same attempt until one submission consumes it.
 	 *
 	 * @param int $contract_id Contract id.
+	 * @throws RuntimeException If the stored attempt cannot be advanced safely.
+	 */
+	public static function get_next_manual_attempt( int $contract_id ): int {
+		$values = Contracts::get_meta( $contract_id, self::ATTEMPT_META_KEY );
+		if ( [] === $values ) {
+			return 1;
+		}
+
+		// Only a single canonical decimal value can identify the last attempt.
+		$value = $values[0] ?? null;
+		if ( 1 !== count( $values ) || ! is_string( $value ) || (string) (int) $value !== $value || (int) $value < 1 || PHP_INT_MAX === (int) $value ) {
+			throw new RuntimeException( 'Invalid manual renewal attempt.' );
+		}
+
+		return (int) $value + 1;
+	}
+
+	/**
+	 * Renew only the period the administrator saw. Settlement may have billed the
+	 * same cycle without changing the contract status while the form was open.
+	 *
+	 * @param int    $contract_id           Contract id.
+	 * @param string $expected_status       Displayed contract status.
+	 * @param int    $expected_cycle_id     Displayed newest cycle id.
+	 * @param string $expected_cycle_status Displayed newest cycle status.
+	 * @param int    $expected_attempt      Displayed manual attempt number.
 	 * @return WC_Order|WP_Error|null The renewal order; a lock conflict when another operation holds
 	 *                                the lock; null when the contract is not renewable now.
 	 */
-	public function renew_now( int $contract_id ) {
+	public function renew_now( int $contract_id, string $expected_status, int $expected_cycle_id, string $expected_cycle_status, int $expected_attempt ) {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
@@ -122,18 +164,32 @@ final class RenewalProcessor {
 		}
 
 		try {
-			// can_renew_now() also checks the contract is Lite's.
 			$contract = Contracts::get( $contract_id );
-			if ( null === $contract || ! self::can_renew_now( $contract ) ) {
+			if ( null === $contract || $contract->get_status() !== $expected_status ) {
+				return null;
+			}
+
+			$head = Cycles::get_latest( $contract_id );
+			if ( null === $head || $head->get_id() !== $expected_cycle_id || $head->get_status() !== $expected_cycle_status
+				|| ! self::can_renew_now( $contract, $head ) ) {
+				return null;
+			}
+
+			// An inconclusive charge can leave the contract and cycle unchanged.
+			// Consume this form before handing off, even if the gateway throws.
+			if ( self::get_next_manual_attempt( $contract_id ) !== $expected_attempt ) {
+				return null;
+			}
+			$claimed = Contracts::update_meta( $contract_id, Package::EXTENSION_SLUG, self::ATTEMPT_META_KEY, $expected_attempt, null, $lock );
+			if ( ! $claimed ) {
 				return null;
 			}
 
 			$utc    = new DateTimeZone( 'UTC' );
 			$now    = new DateTimeImmutable( 'now', $utc );
-			$head   = Cycles::get_latest( $contract_id );
-			$anchor = $contract->get_next_payment_gmt() ?? ( null === $head ? null : $head->get_ends_at_gmt() );
+			$anchor = $contract->get_next_payment_gmt() ?? $head->get_ends_at_gmt();
 
-			return $this->renew( $contract, null === $anchor ? $now : new DateTimeImmutable( $anchor, $utc ), $now, true, $lock );
+			return $this->process_renewal( $contract, $head, null === $anchor ? $now : new DateTimeImmutable( $anchor, $utc ), $now, true, $lock );
 		} finally {
 			if ( $acquired ) {
 				HeldLocks::release( $lock );
@@ -142,26 +198,31 @@ final class RenewalProcessor {
 	}
 
 	/**
-	 * Whether Renew now applies to a contract: a Lite contract that is active (bills its next
-	 * period now), or on hold with an unpaid renewal (retries that renewal).
+	 * An active subscription may start a new period after a billed cycle. Both
+	 * active and past due subscriptions can retry the newest unpaid renewal.
 	 *
-	 * @param ContractView $contract The contract.
+	 * @param ContractView   $contract The contract.
+	 * @param CycleView|null $head     Its newest cycle.
 	 */
-	public static function can_renew_now( ContractView $contract ): bool {
-		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug() ) {
+	public static function can_renew_now( ContractView $contract, ?CycleView $head ): bool {
+		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug() || null === $head || $contract->get_id() !== $head->get_contract_id() ) {
 			return false;
 		}
 
 		$status = $contract->get_status();
+		if ( CycleStatus::BILLED === $head->get_status() ) {
+			return ContractStatus::ACTIVE === $status;
+		}
 
-		return ContractStatus::ACTIVE === $status
-			|| ( ContractStatus::ON_HOLD === $status && Cycles::needs_payment( Cycles::get_latest( $contract->get_id() ) ) );
+		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true )
+			&& CycleStatus::PROCESSING !== $head->get_status()
+			&& Cycles::needs_payment( $head );
 	}
 
 	/**
 	 * Take the cycle this run renews: resume a pending or (manual) failed head, else append the
 	 * next one. Null when the head waits on a charge confirmation, or already settled and only
-	 * its contract write was lost: that write is re-applied here (re-arm or hold), so a
+	 * its contract write was lost: that write is re-applied here (re-arm or mark past due), so a
 	 * settlement cut short never bills the same period twice.
 	 *
 	 * @param ContractView      $contract The contract.
@@ -179,7 +240,7 @@ final class RenewalProcessor {
 				return $head;
 			case CycleStatus::FAILED:
 				if ( ! $manual ) {
-					$this->reapply_hold( $contract, $head, $lock );
+					$this->reapply_failure( $contract, $head, $lock );
 					return null;
 				}
 				$retried = Contracts::transition_cycle(
@@ -252,16 +313,15 @@ final class RenewalProcessor {
 	}
 
 	/**
-	 * Re-apply the contract write of a failed settlement: hold the contract until the
-	 * customer pays the failed order.
+	 * Re-apply the contract write of a failed settlement: mark the subscription past due.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $head     The failed newest cycle.
 	 * @param ContractLock $lock     The held lock.
 	 */
-	private function reapply_hold( ContractView $contract, CycleView $head, ContractLock $lock ): void {
-		$this->log( 'warning', sprintf( 'contract %d is due while its newest renewal failed; it is put on hold until the renewal is paid.', $contract->get_id() ), $contract->get_id() );
-		Hold::system_hold( $lock, $contract, $head, Hold::REASON_RENEWAL_FAILED );
+	private function reapply_failure( ContractView $contract, CycleView $head, ContractLock $lock ): void {
+		$this->log( 'warning', sprintf( 'contract %d is due while its newest renewal failed; it remains past due until the renewal is paid.', $contract->get_id() ), $contract->get_id() );
+		PastDue::mark( $lock, $contract, $head, PastDue::REASON_RENEWAL_FAILED );
 	}
 
 	/**
@@ -283,10 +343,10 @@ final class RenewalProcessor {
 		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract );
 		$order             = ( new RenewalOrderBuilder() )->build( $contract, $cycle );
 		if ( null === $order ) {
-			// The renewal is owed but cannot be billed: fail the cycle and hold the contract, as
+			// The renewal is owed but cannot be billed: fail the cycle and mark the contract past due, as
 			// for a dead order. Renew now retries it once the cause (a deleted product, a
 			// database error) is fixed.
-			$this->log( 'error', sprintf( 'contract %d: the renewal order could not be built; the renewal failed and the contract is on hold until it is renewed by hand.', $contract->get_id() ), $contract->get_id() );
+			$this->log( 'error', sprintf( 'contract %d: the renewal order could not be built; the renewal failed and the contract is past due until it is renewed by hand.', $contract->get_id() ), $contract->get_id() );
 			$failed = Contracts::transition_cycle(
 				$cycle->get_id(),
 				[
@@ -298,7 +358,7 @@ final class RenewalProcessor {
 				$lock
 			);
 			if ( $failed ) {
-				Hold::system_hold( $lock, $contract, $cycle, Hold::REASON_RENEWAL_FAILED );
+				PastDue::mark( $lock, $contract, $cycle, PastDue::REASON_RENEWAL_FAILED );
 			}
 			return null;
 		}
@@ -364,7 +424,7 @@ final class RenewalProcessor {
 				$contract,
 				$cycle,
 				$order,
-				__( 'Renewal order created for manual payment: the payment method cannot be charged automatically. The subscription is on hold until the customer pays this order.', 'woocommerce-subscriptions-lite' ),
+				__( 'Renewal order created for manual payment: the payment method cannot be charged automatically. The subscription is past due until the customer pays this order.', 'woocommerce-subscriptions-lite' ),
 				$lock
 			);
 			return;
@@ -381,8 +441,8 @@ final class RenewalProcessor {
 				$cycle,
 				$charged,
 				$handed_over
-					? __( 'Renewal payment not completed yet: the payment gateway did not report an outcome. The subscription is on hold until this order is paid.', 'woocommerce-subscriptions-lite' )
-					: __( 'Renewal payment not completed: the payment gateway reported an error. Check the payment gateway logs before taking a payment again. The subscription is on hold until this order is paid.', 'woocommerce-subscriptions-lite' ),
+					? __( 'Renewal payment not completed yet: the payment gateway did not report an outcome. The subscription is past due until this order is paid.', 'woocommerce-subscriptions-lite' )
+					: __( 'Renewal payment not completed: the payment gateway reported an error. Check the payment gateway logs before taking a payment again. The subscription is past due until this order is paid.', 'woocommerce-subscriptions-lite' ),
 				$lock
 			);
 			return;
@@ -393,9 +453,9 @@ final class RenewalProcessor {
 
 	/**
 	 * Leave a pending renewal order for payment: note it, confirm the cycle is still pending
-	 * on this order, and put the contract on the system hold, so it is not charged again.
+	 * on this order, and mark the contract past due, so it is not charged again.
 	 * Paying the order settles the cycle and resumes the contract. Under the lock the cycle
-	 * cannot move, so a lost compare-and-set is an anomaly: it is logged and nothing is held.
+	 * cannot move, so a lost compare-and-set is an anomaly: it is logged and the contract is left alone.
 	 *
 	 * @param ContractView $contract The contract.
 	 * @param CycleView    $cycle    The cycle the order bills.
@@ -416,11 +476,11 @@ final class RenewalProcessor {
 			$lock
 		);
 		if ( ! $pending ) {
-			$this->log( 'warning', sprintf( 'contract %d: cycle %d is no longer pending on order %d; the contract is not held for its payment.', $contract->get_id(), $cycle->get_id(), $order->get_id() ), $contract->get_id() );
+			$this->log( 'warning', sprintf( 'contract %d: cycle %d is no longer pending on order %d; the contract is unchanged.', $contract->get_id(), $cycle->get_id(), $order->get_id() ), $contract->get_id() );
 			return;
 		}
 
-		Hold::system_hold( $lock, $contract, $cycle, Hold::REASON_AWAITING_PAYMENT );
+		PastDue::mark( $lock, $contract, $cycle, PastDue::REASON_AWAITING_PAYMENT );
 	}
 
 	/**

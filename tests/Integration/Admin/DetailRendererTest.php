@@ -13,7 +13,13 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
+use Automattic\WooCommerce\Enums\OrderStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer;
+use Automattic\WooCommerce\SubscriptionsLite\Admin\Formatting;
+use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -28,6 +34,7 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 		parent::set_up();
 		require_once ABSPATH . 'wp-admin/includes/screen.php';
 		require_once ABSPATH . 'wp-admin/includes/template.php';
+		require_once ABSPATH . 'wp-admin/includes/post.php';
 	}
 
 	public function test_setup_registers_boxes_like_the_order_edit_screen(): void {
@@ -66,6 +73,69 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 		$this->assertArrayHasKey( 'wc-subs-lite-actions', $boxes['side']['high'] ?? [] );
 		$this->assertArrayHasKey( 'wc-subs-lite-schedule', $boxes['side']['default'] ?? [] );
 		$this->assertArrayHasKey( 'wc-subs-lite-customer', $boxes['side']['default'] ?? [] );
+	}
+
+	public function test_hidden_detail_ids_render_as_missing(): void {
+		$custom = $this->seed_contract();
+		$this->store_raw_status( $custom, 'extra-status' );
+		$draft = $this->seed_contract( [ 'status' => ContractStatus::DRAFT ] );
+
+		foreach ( [ $draft, $custom ] as $id ) {
+			$html = $this->render_detail( $id );
+			$this->assertStringContainsString( 'Subscription #' . $id . ' not found.', $html );
+			$this->assertStringNotContainsString( 'poststuff', $html );
+		}
+	}
+
+	public function test_visible_foreign_contract_is_read_only(): void {
+		$id   = $this->seed_foreign_contract( $this->create_customer() );
+		$html = $this->render_detail( $id );
+
+		$this->assertStringContainsString( 'Subscription #' . $id, $html );
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
+		$this->assertStringNotContainsString( PageController::ACTION_RENEW_NOW, $html );
+		$this->assertStringNotContainsString( PageController::ACTION_CANCEL, $html );
+		$this->assertStringNotContainsString( PageController::ACTION_ADD_NOTE, $html );
+	}
+
+	public function test_stopped_subscriptions_hide_a_stored_next_payment_date(): void {
+		foreach ( [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ] as $status ) {
+			$id   = $this->seed_contract( [ 'status' => $status ] );
+			$html = $this->render_detail( $id );
+
+			$this->assertStringContainsString( 'Next payment', $html );
+			$this->assertStringNotContainsString( Formatting::date( '2099-01-01 00:00:00' ), $html );
+			$this->assertStringNotContainsString( PageController::ACTION_RENEW_NOW, $html );
+		}
+	}
+
+	public function test_renew_now_targets_the_displayed_cycle_for_active_and_past_due_subscriptions(): void {
+		$customer = $this->create_customer();
+		$cycles   = [
+			ContractStatus::ACTIVE   => CycleStatus::BILLED,
+			ContractStatus::PAST_DUE => CycleStatus::FAILED,
+		];
+		foreach ( $cycles as $status => $cycle_status ) {
+			$id = $this->create_contract( $customer, [ 'status' => $status ] );
+			if ( ContractStatus::PAST_DUE === $status ) {
+				$this->create_renewal_order(
+					$id,
+					$customer,
+					[
+						'status'       => OrderStatus::FAILED,
+						'cycle_status' => $cycle_status,
+					]
+				);
+			}
+
+			$html = $this->render_detail( $id );
+			$head = Cycles::get_latest( $id );
+			$this->assertStringContainsString( PageController::ACTION_RENEW_NOW, $html );
+			$this->assertStringContainsString( 'name="expected_status" value="' . $status . '"', $html );
+			$this->assertStringContainsString( 'name="expected_cycle_id" value="' . $head->get_id() . '"', $html );
+			$this->assertStringContainsString( 'name="expected_cycle_status" value="' . $cycle_status . '"', $html );
+			$this->assertStringContainsString( 'name="expected_attempt" value="1"', $html );
+		}
 	}
 
 	public function test_locked_contract_renders_the_in_progress_notice(): void {
@@ -145,7 +215,6 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_collapsed_history_box_opens_while_a_note_outcome_waits(): void {
-		require_once ABSPATH . 'wp-admin/includes/post.php';
 		$id      = $this->create_contract( $this->create_customer() );
 		$user_id = self::factory()->user->create( [ 'role' => 'administrator' ] );
 		wp_set_current_user( $user_id );
@@ -204,6 +273,7 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		set_current_screen( 'subscriptions_page_wc-subscriptions-lite' );
 
+		DetailRenderer::setup( $id );
 		ob_start();
 		DetailRenderer::render( $id );
 		return (string) ob_get_clean();

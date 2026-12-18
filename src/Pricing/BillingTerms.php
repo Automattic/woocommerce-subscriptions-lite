@@ -27,7 +27,7 @@
  * keeps the due date's own day and returns it with the date ({@see BillingDate}) for the caller
  * to store.
  * Catch-up rule: a contract that comes back
- * due late (after a hold, an owner absence or a cron outage) bills one period - the one
+ * due late (after an owner absence or a cron outage) bills one period - the one
  * containing now - and its next due moment is the end of that period, always in the future.
  * Periods follow the cadence from the due anchor, never from the previous cycle's end.
  *
