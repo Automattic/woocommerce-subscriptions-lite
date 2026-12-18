@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use RuntimeException;
 use WC_Product_External;
 use WC_Product_Simple;
 
@@ -275,5 +276,72 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertNull( $resolver->get_plan( $foreign_id ), 'Another extension\'s plan does not resolve.' );
 		$this->assertNull( $resolver->get_plan( $unbillable_id ), 'A plan with no usable cadence does not resolve.' );
 		$this->assertNull( $resolver->get_plan( 0 ), 'A non-positive id does not resolve.' );
+	}
+
+	/**
+	 * Count the engine's plan reads from now on.
+	 *
+	 * @param int $reads Counter, increased by each plan read.
+	 */
+	private function count_plan_reads( int &$reads ): void {
+		add_filter(
+			'query',
+			static function ( $query ) use ( &$reads ) {
+				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
+					++$reads;
+				}
+				return $query;
+			}
+		);
+	}
+
+	public function test_products_that_pick_the_same_plans_share_one_plans_read(): void {
+		$this->make_plan();
+		$first  = $this->make_product();
+		$second = $this->make_product();
+		$store  = new ApplicabilityStore();
+		$store->set( $first, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$store->set( $second, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], true ) );
+		$reads = 0;
+		$this->count_plan_reads( $reads );
+
+		$resolver = new ProductPlanResolver();
+		$resolver->get_plans_for_product( $first );
+		$resolver->get_plans_for_product( $first );
+		( new ProductPlanResolver() )->get_plans_for_product( $second );
+
+		$this->assertSame( 1, $reads );
+	}
+
+	public function test_a_failed_plans_read_throws_and_is_not_kept(): void {
+		$plan_id    = $this->make_plan()->get_id();
+		$product_id = $this->make_product();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$resolver = new ProductPlanResolver();
+
+		$this->fail_next_query( self::plan_read() );
+		try {
+			$resolver->get_plans_for_product( $product_id );
+			$this->fail( 'A failed read throws.' );
+		} catch ( RuntimeException $e ) {
+			$this->assertNotSame( '', $e->getMessage() );
+		}
+
+		$this->assertSame( [ $plan_id ], self::plan_ids( $resolver->get_plans_for_product( $product_id ) ), 'The next call reads again.' );
+	}
+
+	public function test_reset_forgets_the_kept_plan_lists(): void {
+		$kept_id     = $this->make_plan()->get_id();
+		$archived_id = $this->make_plan( 'week' )->get_id();
+		$product_id  = $this->make_product();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$resolver = new ProductPlanResolver();
+		$resolver->get_plans_for_product( $product_id );
+
+		$this->set_plan_status( $archived_id, PlanStatus::ARCHIVED );
+		$this->assertSame( [ $kept_id, $archived_id ], self::plan_ids( $resolver->get_plans_for_product( $product_id ) ), 'Kept for the request.' );
+
+		ProductPlanResolver::reset();
+		$this->assertSame( [ $kept_id ], self::plan_ids( $resolver->get_plans_for_product( $product_id ) ) );
 	}
 }

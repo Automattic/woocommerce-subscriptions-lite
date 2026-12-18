@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Plans;
 
+use RuntimeException;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
@@ -26,9 +27,18 @@ defined( 'ABSPATH' ) || exit;
  * 'disable' yields no plans, 'inherit_all' every active Lite-owned plan,
  * 'inherit_select' the attached plans that are active. Plans without usable
  * billing terms are skipped, and the rest come back in the Lite plan order
- * ({@see PlanOrder}).
+ * ({@see PlanOrder}). A plan list read is kept for the request, so every caller
+ * shares it.
  */
 final class ProductPlanResolver {
+
+	/**
+	 * Per-request cache of plan lists keyed by {@see self::get_cache_key()}, so the products
+	 * that pick the same plans share one read. A failed read is not cached.
+	 *
+	 * @var array<string, array<int, PlanView>>
+	 */
+	private static $plans_cache = [];
 
 	/**
 	 * Applicability meta store.
@@ -51,12 +61,19 @@ final class ProductPlanResolver {
 	 *
 	 * An unknown product resolves to no plans. Otherwise the parent product's
 	 * applicability mode drives the lookup; an empty selection under
-	 * 'inherit_select' resolves to no plans.
+	 * 'inherit_select' resolves to no plans. Read once per request for all products
+	 * with the same {@see self::get_cache_key()}.
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 * @return array<int, PlanView> Plans in display order.
+	 * @throws RuntimeException When the plans cannot be read; the failure is not cached.
 	 */
 	public function get_plans_for_product( int $product_id ): array {
+		$key = $this->get_cache_key( $product_id );
+		if ( array_key_exists( $key, self::$plans_cache ) ) {
+			return self::$plans_cache[ $key ];
+		}
+
 		$plans = array_filter(
 			$this->get_applicable_plans( $product_id ),
 			static function ( PlanView $plan ): bool {
@@ -64,7 +81,18 @@ final class ProductPlanResolver {
 			}
 		);
 
-		return ( new PlanOrder() )->sort( array_values( $plans ) );
+		self::$plans_cache[ $key ] = ( new PlanOrder() )->sort( array_values( $plans ) );
+
+		return self::$plans_cache[ $key ];
+	}
+
+	/**
+	 * Forget the cached plan lists, so each test starts a fresh request.
+	 *
+	 * @internal For tests only.
+	 */
+	public static function reset(): void {
+		self::$plans_cache = [];
 	}
 
 	/**
