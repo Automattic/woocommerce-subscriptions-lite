@@ -9,6 +9,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage;
 
+use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
+use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -39,8 +41,9 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 		return wc_get_product( $product_id );
 	}
 
-	public function test_the_button_of_a_subscription_only_product_opens_its_page(): void {
+	public function test_the_button_of_a_product_sold_only_on_several_plans_opens_its_page(): void {
 		$this->make_plan();
+		$this->make_plan( 'week' );
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 
 		$this->assertSame( 'Select plan', $product->add_to_cart_text() );
@@ -48,6 +51,77 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 		$this->assertSame( $product->get_permalink(), $product->add_to_cart_url() );
 		$this->assertFalse( $product->supports( 'ajax_add_to_cart' ) );
 		$this->assertTrue( $product->has_options(), 'Block buttons and grouped products link to the page.' );
+	}
+
+	public function test_the_button_of_a_product_sold_only_on_one_plan_adds_it_on_that_plan(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+
+		$this->assertSame( 'Sign up', $product->add_to_cart_text() );
+		$this->assertSame( 'Sign up: &ldquo;Coffee Box&rdquo;', $product->add_to_cart_description() );
+		$this->assertStringContainsString( 'add-to-cart=' . $product->get_id(), $product->add_to_cart_url() );
+		$this->assertTrue( $product->supports( 'ajax_add_to_cart' ) );
+		$this->assertFalse( $product->has_options() );
+	}
+
+	public function test_the_button_of_a_one_plan_product_on_its_own_page_adds_it(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->go_to( $product->get_permalink() );
+
+		$this->assertSame( 'Sign up', $product->add_to_cart_text() );
+		$this->assertStringContainsString( 'add-to-cart=' . $product->get_id(), $product->add_to_cart_url() );
+		$this->assertFalse( $product->has_options() );
+	}
+
+	public function test_a_one_plan_product_a_container_renders_leads_to_its_page(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+
+		ContainerProducts::open_item_render();
+		$text        = $product->add_to_cart_text();
+		$has_options = $product->has_options();
+		ContainerProducts::close_item_render();
+
+		$this->assertSame( 'Select plan', $text );
+		$this->assertTrue( $has_options, 'The grouped form offers no quantity for it.' );
+	}
+
+	public function test_a_failed_plans_read_leads_to_the_product_page_and_logs_once(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+
+		$this->assertSame( 'Select plan', $product->add_to_cart_text() );
+		$this->assertSame( $product->get_permalink(), $product->add_to_cart_url() );
+		$this->assertFalse( $product->supports( 'ajax_add_to_cart' ) );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( 'AddToCartButton: failed to read the plans' ) );
+	}
+
+	public function test_a_one_plan_product_s_button_reads_its_plans_once(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$reads   = 0;
+		add_filter(
+			'query',
+			static function ( $query ) use ( &$reads ) {
+				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
+					++$reads;
+				}
+				return $query;
+			}
+		);
+
+		$product->add_to_cart_text();
+		$product->add_to_cart_description();
+		$product->add_to_cart_url();
+		$product->supports( 'ajax_add_to_cart' );
+		$product->has_options();
+		apply_filters( 'woocommerce_loop_add_to_cart_args', [ 'attributes' => [ 'type' => 'submit' ] ], $product );
+
+		$this->assertSame( 1, $reads );
 	}
 
 	public function test_a_button_on_the_product_s_own_page_scrolls_to_the_form(): void {
@@ -106,6 +180,7 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_product_without_a_price_keeps_its_button(): void {
+		$this->make_plan();
 		$unpriced = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$unpriced->set_regular_price( '' );
 		$unpriced->set_price( '' );
@@ -132,6 +207,7 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_an_out_of_stock_product_keeps_its_button(): void {
+		$this->make_plan();
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false, 'outofstock' );
 
 		$this->assertSame( 'Read more', $product->add_to_cart_text() );
