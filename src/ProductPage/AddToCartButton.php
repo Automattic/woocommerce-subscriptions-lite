@@ -1,6 +1,7 @@
 <?php
 /**
- * CatalogButton - the buttons of a subscription-only product outside its add-to-cart form.
+ * AddToCartButton - the add-to-cart button text, label, link and AJAX support of a product sold
+ * only on plans, in lists and in its form.
  *
  * The button of a simple product adds it to the cart without the form, where the plan is
  * chosen. For a product sold only on a plan it leads to the form instead: from the shop it opens
@@ -20,9 +21,9 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Catalog button text, link and AJAX support.
+ * Add-to-cart button text, label, link and AJAX support.
  */
-final class CatalogButton {
+final class AddToCartButton {
 
 	/**
 	 * Wire the button filters. Called once from the bootstrap.

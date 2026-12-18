@@ -1,6 +1,6 @@
 <?php
 /**
- * Integration tests for the shop and product grid button.
+ * Integration tests for the add-to-cart button in lists and in the product form.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -17,9 +17,9 @@ use WC_Product_Simple;
 use WC_Product_Variable;
 
 /**
- * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\CatalogButton
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\AddToCartButton
  */
-final class CatalogButtonTest extends LiteIntegrationTestCase {
+final class AddToCartButtonTest extends LiteIntegrationTestCase {
 
 	/**
 	 * A saved simple product with the given plan settings.
