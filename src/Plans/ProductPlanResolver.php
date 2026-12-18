@@ -191,6 +191,26 @@ final class ProductPlanResolver {
 	}
 
 	/**
+	 * The default plan: the plan a plan-less add of the product gets. Only a simple product
+	 * sold only on plans has one, and only when it lists exactly one plan; with several, none,
+	 * so Lite never picks a plan the shopper did not see. The one rule the list button and
+	 * the cart share.
+	 *
+	 * @param int $product_id Product id.
+	 * @throws RuntimeException When the plans cannot be read.
+	 */
+	public function get_default_plan( int $product_id ): ?PlanView {
+		$product = wc_get_product( $product_id );
+		if ( ! $product instanceof WC_Product || ! $product->is_type( 'simple' ) || ! $this->needs_plan( $product_id ) ) {
+			return null;
+		}
+
+		$plans = $this->get_plans_for_product( $product_id );
+
+		return 1 === count( $plans ) ? $plans[0] : null;
+	}
+
+	/**
 	 * A Lite plan by id, in any status, so a cart item keeps its plan when the plan is
 	 * archived after it was added, with billable terms ({@see BillingTerms::from_plan()}).
 	 * Null for a non-positive id, an unknown or foreign plan, or unusable billing. The one
