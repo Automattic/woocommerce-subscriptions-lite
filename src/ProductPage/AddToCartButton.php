@@ -35,6 +35,7 @@ final class AddToCartButton {
 	public static function register(): void {
 		$instance = new self();
 		add_filter( 'woocommerce_product_add_to_cart_text', [ $instance, 'get_text' ], 10, 2 );
+		add_filter( 'woocommerce_product_single_add_to_cart_text', [ $instance, 'get_single_text' ], 10, 2 );
 		add_filter( 'woocommerce_product_add_to_cart_description', [ $instance, 'get_description' ], 10, 2 );
 		add_filter( 'woocommerce_product_add_to_cart_url', [ $instance, 'get_url' ], 10, 2 );
 		add_filter( 'woocommerce_product_has_options', [ $instance, 'has_options' ], 10, 2 );
@@ -59,6 +60,35 @@ final class AddToCartButton {
 		}
 
 		return self::can_add_on_default_plan( $product ) ? self::get_sign_up_text() : $text;
+	}
+
+	/**
+	 * The product form's button text: "Sign up" for every product sold only on plans, simple or
+	 * variable, that has a plan, whatever their number. One with no plan left keeps WooCommerce's
+	 * text, since its add is refused; so does one whose plans cannot be read (logged).
+	 *
+	 * @param mixed $text    Button text.
+	 * @param mixed $product Product.
+	 * @return mixed
+	 */
+	public function get_single_text( $text, $product ) {
+		if ( ! $product instanceof WC_Product ) {
+			return $text;
+		}
+
+		$resolver = new ProductPlanResolver();
+		if ( ! $resolver->needs_plan( $product->get_id() ) ) {
+			return $text;
+		}
+		try {
+			$plans = $resolver->get_plans_for_product( $product->get_id() );
+		} catch ( RuntimeException $e ) {
+			$key = $resolver->get_cache_key( $product->get_id() );
+			PlanReadFailureLog::log( $key, sprintf( 'AddToCartButton: failed to read the plans for %s', $key ), $e );
+			return $text;
+		}
+
+		return [] === $plans ? $text : self::get_sign_up_text();
 	}
 
 	/**

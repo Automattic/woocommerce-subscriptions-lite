@@ -144,6 +144,8 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_only_the_form_s_submit_button_is_labelled_as_an_add(): void {
+		$this->make_plan();
+		$this->make_plan( 'week' );
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$label   = $product->add_to_cart_description();
 
@@ -159,12 +161,15 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 		);
 		$link   = apply_filters( 'woocommerce_loop_add_to_cart_args', [ 'attributes' => [ 'aria-label' => $label ] ], $product );
 
-		$this->assertSame( 'Add to cart: &ldquo;Coffee Box&rdquo;', $submit['attributes']['aria-label'] );
+		$this->assertSame( 'Sign up: &ldquo;Coffee Box&rdquo;', $submit['attributes']['aria-label'] );
 		$this->assertSame( $label, $link['attributes']['aria-label'] );
 	}
 
 	public function test_filters_leave_a_value_that_is_not_a_product_alone(): void {
 		$this->assertSame( 'Add to cart', apply_filters( 'woocommerce_product_add_to_cart_text', 'Add to cart', null ) );
+		$this->assertSame( 'Add to cart', apply_filters( 'woocommerce_product_single_add_to_cart_text', 'Add to cart', null ) );
+		$this->assertSame( 'Add to cart', apply_filters( 'woocommerce_product_add_to_cart_description', 'Add to cart', 'not-a-product' ) );
+		$this->assertSame( [ 'x' ], apply_filters( 'woocommerce_loop_add_to_cart_args', [ 'x' ], null ) );
 		$this->assertSame( '/?add-to-cart=1', apply_filters( 'woocommerce_product_add_to_cart_url', '/?add-to-cart=1', 'not-a-product' ) );
 		$this->assertFalse( apply_filters( 'woocommerce_product_has_options', false, null ) );
 		$this->assertTrue( apply_filters( 'woocommerce_product_supports', true, 'ajax_add_to_cart', null ) );
@@ -211,5 +216,52 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false, 'outofstock' );
 
 		$this->assertSame( 'Read more', $product->add_to_cart_text() );
+	}
+
+	/**
+	 * @testWith [1]
+	 *           [2]
+	 *
+	 * @param int $plan_count Plans the product is sold on.
+	 */
+	public function test_the_form_of_a_simple_product_sold_only_on_plans_says_sign_up( int $plan_count ): void {
+		for ( $i = 0; $i < $plan_count; $i++ ) {
+			$this->make_plan();
+		}
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+
+		$this->assertSame( 'Sign up', $product->single_add_to_cart_text() );
+	}
+
+	public function test_the_form_of_a_variable_product_sold_only_on_plans_says_sign_up(): void {
+		$this->make_plan();
+		[ $parent_id, $variation_id ] = $this->make_variable_product();
+		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
+
+		$this->assertSame( 'Sign up', wc_get_product( $parent_id )->single_add_to_cart_text() );
+		$this->assertSame( 'Sign up', wc_get_product( $variation_id )->single_add_to_cart_text() );
+	}
+
+	public function test_the_form_keeps_its_text_for_a_product_sold_both_ways_or_without_a_plan(): void {
+		$sold_both_ways = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, true );
+		$no_plan_left   = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$without_plans  = $this->make_product( ProductApplicability::MODE_DISABLE, false );
+
+		$this->assertSame( 'Add to cart', $no_plan_left->single_add_to_cart_text(), 'Its add is refused.' );
+
+		$this->make_plan();
+		$this->assertSame( 'Add to cart', $sold_both_ways->single_add_to_cart_text() );
+		$this->assertSame( 'Add to cart', $without_plans->single_add_to_cart_text() );
+	}
+
+	public function test_the_form_keeps_its_text_when_the_plans_cannot_be_read(): void {
+		$this->make_plan();
+		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->capture_log();
+
+		$this->fail_next_query( self::plan_read() );
+
+		$this->assertSame( 'Add to cart', $product->single_add_to_cart_text() );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( 'AddToCartButton: failed to read the plans' ) );
 	}
 }
