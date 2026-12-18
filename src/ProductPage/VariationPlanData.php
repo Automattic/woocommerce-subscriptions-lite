@@ -3,11 +3,12 @@
  * VariationPlanData - per-variation plan option HTML in variation payloads.
  *
  * Extends WooCommerce's `woocommerce_available_variation` payload with
- * pre-rendered plan option strings computed at each VARIATION's price:
+ * pre-rendered plan option strings computed at each VARIATION's price (its
+ * current price at the tax display price):
  *
  *   subscriptions_lite: {
  *     option_html: {
- *       <plan_id>: "<span ...>$27.00</span> every 1 month (10% off)",
+ *       <plan_id>: "<span ...>$27.00</span> / month (10% off)",
  *     }
  *   }
  *
@@ -87,8 +88,6 @@ final class VariationPlanData {
 			return $data;
 		}
 
-		$variation_price = (float) $variation->get_price();
-
 		$option_html = [];
 		foreach ( $plans as $plan ) {
 			$plan_id = $plan->get_id();
@@ -97,7 +96,7 @@ final class VariationPlanData {
 			}
 			// The view module injects these strings via innerHTML; KSES here
 			// is defense-in-depth over the formatter's wc_price() markup.
-			$option_html[ (string) $plan_id ] = wp_kses_post( PlanOptionFormatter::format( $plan, $variation_price ) );
+			$option_html[ (string) $plan_id ] = wp_kses_post( PlanOptionFormatter::format( $plan, $variation ) );
 		}
 
 		$data['subscriptions_lite'] = [

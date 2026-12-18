@@ -20,6 +20,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -28,9 +29,9 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Error;
 use Exception;
+use WC_Cart_Session;
 use WC_Order_Item_Product;
 use WC_Product_Attribute;
-use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
 
@@ -66,44 +67,6 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Create a saved simple product.
-	 *
-	 * @param string $regular_price Regular price.
-	 * @param string $sale_price    Optional sale price.
-	 */
-	private function make_product( string $regular_price = '20.00', string $sale_price = '' ): int {
-		$product = new WC_Product_Simple();
-		$product->set_name( 'Coffee beans' );
-		$product->set_regular_price( $regular_price );
-		if ( '' !== $sale_price ) {
-			$product->set_sale_price( $sale_price );
-		}
-
-		return (int) $product->save();
-	}
-
-	/**
-	 * Persist a plan carrying a percentage discount.
-	 *
-	 * @param float $percent Percentage off.
-	 */
-	private function make_percentage_plan( float $percent ): PlanView {
-		return $this->make_plan(
-			'month',
-			1,
-			null,
-			[
-				'pricing_policy' => [
-					'discount' => [
-						'type'  => 'percentage',
-						'value' => $percent,
-					],
-				],
-			]
-		);
-	}
-
-	/**
 	 * Add a product to the cart with the selected plan in `$_POST`, as the PDP
 	 * form submit carries it. This is a trusted programmatic add: it exercises
 	 * capture + pricing but not the `woocommerce_add_to_cart_validation` filter
@@ -124,7 +87,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_add_to_cart_with_a_valid_plan_captures_the_plan_id(): void {
-		$product_id = $this->make_product();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		$plan_id    = (int) $this->make_plan()->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
@@ -135,7 +98,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_same_product_on_two_plans_is_two_cart_rows(): void {
-		$product_id = $this->make_product();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		$plan_a     = (int) $this->make_plan( 'month' )->get_id();
 		$plan_b     = (int) $this->make_plan( 'week' )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
@@ -147,7 +110,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_one_time_add_carries_no_plan(): void {
-		$product_id = $this->make_product();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		$this->make_plan();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
@@ -161,7 +124,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		// The customer-facing add-to-cart paths (form handler, AJAX, Store API,
 		// order again) run this filter; `WC_Cart::add_to_cart()` itself does
 		// not, so validation is exercised through the filter as those paths do.
-		$product_id  = $this->make_product();
+		$product_id  = $this->make_priced_product( '20.00' )->get_id();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		$other_id    = (int) $this->make_plan( 'week' )->get_id();
 		( new ApplicabilityStore() )->set(
@@ -177,7 +140,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_validation_allows_an_applicable_plan(): void {
-		$product_id  = $this->make_product();
+		$product_id  = $this->make_priced_product( '20.00' )->get_id();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		( new ApplicabilityStore() )->set(
 			$product_id,
@@ -195,7 +158,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		// A trusted programmatic add bypasses the validation filter, so
 		// add_cart_item_data re-checks applicability: the item is added, but the
 		// non-applicable plan id is not attached (defense-in-depth).
-		$product_id  = $this->make_product();
+		$product_id  = $this->make_priced_product( '20.00' )->get_id();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		$other_id    = (int) $this->make_plan( 'week' )->get_id();
 		( new ApplicabilityStore() )->set(
@@ -213,7 +176,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	public function test_validation_rejects_a_store_api_injected_plan(): void {
 		// An extension can fill cart_item_data for the Store API or an order-again
 		// item (NOT $_POST); validation must read the plan there too.
-		$product_id  = $this->make_product();
+		$product_id  = $this->make_priced_product( '20.00' )->get_id();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		$other_id    = (int) $this->make_plan( 'week' )->get_id();
 		( new ApplicabilityStore() )->set(
@@ -238,7 +201,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	public function test_capture_strips_a_store_api_injected_non_applicable_plan(): void {
 		// Even if validation is bypassed, add_cart_item_data must not trust a
 		// client-supplied key: it strips it and only re-adds a validated plan.
-		$product_id  = $this->make_product();
+		$product_id  = $this->make_priced_product( '20.00' )->get_id();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		$other_id    = (int) $this->make_plan( 'week' )->get_id();
 		( new ApplicabilityStore() )->set(
@@ -256,7 +219,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_capture_keeps_a_valid_store_api_plan(): void {
-		$product_id  = $this->make_product();
+		$product_id  = $this->make_priced_product( '20.00' )->get_id();
 		$attached_id = (int) $this->make_plan( 'month' )->get_id();
 		( new ApplicabilityStore() )->set(
 			$product_id,
@@ -273,7 +236,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_an_array_shaped_plan_id_is_treated_as_one_time_not_fatal(): void {
-		$product_id = $this->make_product();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		$this->make_plan();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
@@ -287,8 +250,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_line_price_reflects_the_recurring_amount(): void {
-		$product_id = $this->make_product( '20.00' );
-		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
 		$this->add_to_cart( $product_id, $plan_id );
@@ -299,8 +262,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_pricing_is_idempotent_across_recalculations(): void {
-		$product_id = $this->make_product( '20.00' );
-		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
 		$this->add_to_cart( $product_id, $plan_id );
@@ -312,41 +275,262 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 18.0, (float) $item['data']->get_price(), 'The discount does not compound.' );
 	}
 
-	public function test_pricing_reads_the_regular_price_not_the_sale_price(): void {
-		$product_id = $this->make_product( '20.00', '12.00' );
-		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
+	/**
+	 * Add a $20 product on a $12 sale to the cart on a 10% plan.
+	 *
+	 * @return string Cart item key.
+	 */
+	private function add_sale_product_on_ten_percent_plan(): string {
+		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
+		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
-		$this->add_to_cart( $product_id, $plan_id );
+		return $this->add_to_cart( $product_id, $plan_id );
+	}
+
+	/**
+	 * The current price of a cart line's product.
+	 *
+	 * @param string $cart_item_key Cart item key.
+	 */
+	private static function line_price( string $cart_item_key ): float {
+		return (float) WC()->cart->get_cart()[ $cart_item_key ]['data']->get_price();
+	}
+
+	public function test_pricing_applies_the_plan_to_the_sale_price(): void {
+		$key = $this->add_sale_product_on_ten_percent_plan();
 		WC()->cart->calculate_totals();
 
-		$item = array_values( WC()->cart->get_cart() )[0];
-		$this->assertSame( 18.0, (float) $item['data']->get_price(), 'Plan discount applies to the regular price, not the sale price.' );
+		$this->assertSame( 10.8, self::line_price( $key ), 'Plan discount applies to the current price, the sale price.' );
+	}
+
+	public function test_sale_pricing_does_not_compound_across_recalculations(): void {
+		$key = $this->add_sale_product_on_ten_percent_plan();
+		WC()->cart->calculate_totals();
+		WC()->cart->calculate_totals();
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 10.8, self::line_price( $key ) );
+	}
+
+	public function test_a_price_another_plugin_sets_later_becomes_the_base(): void {
+		$key = $this->add_sale_product_on_ten_percent_plan();
+		WC()->cart->calculate_totals();
+
+		WC()->cart->get_cart()[ $key ]['data']->set_price( '15.00' );
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 13.5, self::line_price( $key ) );
+	}
+
+	/**
+	 * Raise every product price by 10% at a filter priority, as a currency or dynamic pricing
+	 * plugin does.
+	 *
+	 * @param int $priority Filter priority.
+	 */
+	private static function raise_prices_by_ten_percent( int $priority = 10 ): void {
+		add_filter(
+			'woocommerce_product_get_price',
+			static function ( $price ) {
+				return '' === $price ? $price : (string) ( (float) $price * 1.1 );
+			},
+			$priority
+		);
+	}
+
+	/**
+	 * Add a $20 product to the cart on a plan with $5 off.
+	 *
+	 * @return string Cart item key.
+	 */
+	private function add_product_on_five_off_plan(): string {
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$plan_id    = (int) $this->make_policy_plan( 'fixed_amount', 5.0 )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+
+		return $this->add_to_cart( $product_id, $plan_id );
+	}
+
+	public function test_the_plan_applies_to_the_price_an_earlier_filter_produced(): void {
+		self::raise_prices_by_ten_percent();
+		$key = $this->add_product_on_five_off_plan();
+		WC()->cart->calculate_totals();
+
+		$item = WC()->cart->get_cart()[ $key ];
+		$this->assertEqualsWithDelta( 17.0, self::line_price( $key ), 0.0001, '$5 off the filtered $22.' );
+		$this->assertSame( self::line_price( $key ), ( new StoreApiExtension() )->get_item_data( $item )['recurring_amount'], 'The Store API shows the amount the cart charges.' );
+		$this->assertEqualsWithDelta( 17.0, (float) WC()->cart->get_total( 'edit' ), 0.0001 );
+	}
+
+	public function test_a_filter_after_the_plan_applies_to_the_plan_price(): void {
+		self::raise_prices_by_ten_percent( 100 );
+		$key = $this->add_product_on_five_off_plan();
+		WC()->cart->calculate_totals();
+
+		$this->assertEqualsWithDelta( 16.5, self::line_price( $key ), 0.0001, '10% on $5 off $20.' );
+	}
+
+	public function test_the_filtered_plan_price_is_stable_across_totals_passes(): void {
+		self::raise_prices_by_ten_percent();
+		$key = $this->add_product_on_five_off_plan();
+
+		for ( $pass = 1; $pass <= 3; $pass++ ) {
+			WC()->cart->calculate_totals();
+			$this->assertEqualsWithDelta( 17.0, self::line_price( $key ), 0.0001, "Pass {$pass}." );
+			$this->assertEqualsWithDelta( 17.0, (float) WC()->cart->get_total( 'edit' ), 0.0001, "Pass {$pass}." );
+		}
+	}
+
+	public function test_a_line_loaded_from_the_session_is_on_its_plan_before_the_totals(): void {
+		$key           = $this->add_sale_product_on_ten_percent_plan();
+		$added_product = WC()->cart->get_cart()[ $key ]['data'];
+		$totals_so_far = did_action( 'woocommerce_before_calculate_totals' );
+
+		( new WC_Cart_Session( WC()->cart ) )->get_cart_from_session();
+
+		$loaded_product = WC()->cart->get_cart()[ $key ]['data'];
+		$this->assertNotSame( $added_product, $loaded_product, 'The session gives the line a new product object.' );
+		$this->assertSame( $totals_so_far, did_action( 'woocommerce_before_calculate_totals' ), 'The totals did not run.' );
+		$this->assertSame( 10.8, self::line_price( $key ) );
+	}
+
+	public function test_the_stored_price_of_a_line_is_never_changed(): void {
+		$key = $this->add_sale_product_on_ten_percent_plan();
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 12.0, (float) WC()->cart->get_cart()[ $key ]['data']->get_price( 'edit' ) );
+	}
+
+	public function test_a_quantity_change_keeps_the_unit_price(): void {
+		$key = $this->add_sale_product_on_ten_percent_plan();
+		WC()->cart->calculate_totals();
+
+		WC()->cart->set_quantity( $key, 3 );
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 10.8, self::line_price( $key ) );
+		$this->assertEqualsWithDelta( 32.4, (float) WC()->cart->get_cart()[ $key ]['line_subtotal'], 0.0001 );
 	}
 
 	public function test_line_price_reflects_a_fixed_amount_discount(): void {
-		$product_id = $this->make_product( '20.00' );
-		$plan       = $this->make_plan(
-			'month',
-			1,
-			null,
-			[
-				'pricing_policy' => [
-					'discount' => [
-						'type'  => 'fixed_amount',
-						'value' => 5.0,
-					],
-				],
-			]
-		);
-		$plan_id    = $plan->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$this->add_to_cart( $product_id, $plan_id );
+		$key = $this->add_product_on_five_off_plan();
 		WC()->cart->calculate_totals();
 
-		$item = array_values( WC()->cart->get_cart() )[0];
-		$this->assertSame( 15.0, (float) $item['data']->get_price(), '$5 off $20.' );
+		$this->assertSame( 15.0, self::line_price( $key ), '$5 off $20.' );
+	}
+
+	public function test_a_line_is_on_its_plan_when_the_add_to_cart_action_runs(): void {
+		$read = null;
+		add_action(
+			'woocommerce_add_to_cart',
+			static function ( $cart_item_key ) use ( &$read ): void {
+				$read = (float) WC()->cart->get_cart_contents()[ $cart_item_key ]['data']->get_price();
+			},
+			19
+		);
+
+		$this->add_product_on_five_off_plan();
+
+		// Registered after CartPlanHooks at the same priority, so it runs after the plan is attached.
+		$this->assertSame( 15.0, $read, 'Read after the line is put on its plan, before the totals.' );
+	}
+
+	public function test_a_line_is_not_on_its_plan_before_the_add_to_cart_attach_point(): void {
+		$read = null;
+		add_action(
+			'woocommerce_add_to_cart',
+			static function ( $cart_item_key ) use ( &$read ): void {
+				$read = (float) WC()->cart->get_cart_contents()[ $cart_item_key ]['data']->get_price();
+			},
+			18
+		);
+
+		$this->add_product_on_five_off_plan();
+
+		$this->assertSame( 20.0, $read, 'The plan is attached at priority 19, not earlier.' );
+	}
+
+	public function test_a_price_a_per_item_filter_sets_on_add_is_the_base_of_the_plan(): void {
+		add_filter(
+			'woocommerce_add_cart_item',
+			static function ( $cart_item ) {
+				$cart_item['data']->set_price( (float) $cart_item['data']->get_price() + 2 );
+				return $cart_item;
+			},
+			20
+		);
+
+		$key = $this->add_product_on_five_off_plan();
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 17.0, self::line_price( $key ), '$5 off $20 plus $2, the plan applied once.' );
+	}
+
+	public function test_a_price_a_per_item_filter_sets_on_session_load_is_the_base_of_the_plan(): void {
+		$key = $this->add_product_on_five_off_plan();
+		add_filter(
+			'woocommerce_get_cart_item_from_session',
+			static function ( $cart_item ) {
+				$cart_item['data']->set_price( (float) $cart_item['data']->get_price() + 2 );
+				return $cart_item;
+			}
+		);
+		$totals_so_far = did_action( 'woocommerce_before_calculate_totals' );
+
+		( new WC_Cart_Session( WC()->cart ) )->get_cart_from_session();
+
+		$this->assertSame( $totals_so_far, did_action( 'woocommerce_before_calculate_totals' ), 'The totals did not run.' );
+		$this->assertSame( 17.0, self::line_price( $key ), '$5 off $20 plus $2, the plan applied once.' );
+	}
+
+	public function test_a_cart_item_restored_after_its_removal_is_priced_on_its_plan(): void {
+		$key = $this->add_product_on_five_off_plan();
+		WC()->cart->remove_cart_item( $key );
+
+		WC()->cart->restore_cart_item( $key );
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 15.0, self::line_price( $key ), 'The new product object is on its plan once the totals run.' );
+
+		( new WC_Cart_Session( WC()->cart ) )->get_cart_from_session();
+
+		$this->assertSame( 15.0, self::line_price( $key ), 'And on the next load from the session.' );
+	}
+
+	public function test_a_plan_line_and_a_one_time_line_of_one_product_keep_their_own_prices(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		$plan_line                = $this->add_to_cart( $product_id, $plan_id );
+		$one_time_line            = $this->add_to_cart( $product_id, null );
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 18.0, self::line_price( $plan_line ) );
+		$this->assertSame( 20.0, self::line_price( $one_time_line ) );
+	}
+
+	public function test_lines_of_one_product_loaded_from_the_session_do_not_share_a_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		$plan_line                = $this->add_to_cart( $product_id, $plan_id );
+		$one_time_line            = $this->add_to_cart( $product_id, null );
+
+		( new WC_Cart_Session( WC()->cart ) )->get_cart_from_session();
+
+		$cart = WC()->cart->get_cart();
+		$this->assertNotSame( $cart[ $plan_line ]['data'], $cart[ $one_time_line ]['data'], 'Each line has its own product object.' );
+		$this->assertSame( 18.0, self::line_price( $plan_line ) );
+		$this->assertSame( 20.0, self::line_price( $one_time_line ) );
+	}
+
+	public function test_a_line_returns_to_its_own_price_when_its_plan_is_deleted(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		$key                      = $this->add_to_cart( $product_id, $plan_id );
+		WC()->cart->calculate_totals();
+		$this->assertSame( 18.0, self::line_price( $key ) );
+
+		( new PlanRepository() )->delete( $plan_id, Package::EXTENSION_SLUG );
+		WC()->cart->calculate_totals();
+
+		$this->assertSame( 20.0, self::line_price( $key ) );
 	}
 
 	public function test_copy_to_line_item_meta_skips_an_unresolvable_plan(): void {
@@ -435,12 +619,16 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		// hooks are bound verifies the production wiring, not a mocked seam.
 		remove_all_filters( 'woocommerce_add_to_cart_validation' );
 		remove_all_filters( 'woocommerce_add_cart_item_data' );
+		remove_all_actions( 'woocommerce_add_to_cart' );
+		remove_all_actions( 'woocommerce_cart_loaded_from_session' );
 		remove_all_actions( 'woocommerce_checkout_create_order_line_item' );
 
 		CartPlanHooks::register();
 
 		$this->assertNotFalse( has_filter( 'woocommerce_add_to_cart_validation' ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_add_cart_item_data' ) );
+		$this->assertSame( 19, $this->get_hook_priority( 'woocommerce_add_to_cart', CartPlanHooks::class ) );
+		$this->assertSame( 5, $this->get_hook_priority( 'woocommerce_cart_loaded_from_session', CartPlanHooks::class ) );
 		$this->assertNotFalse( has_filter( 'woocommerce_before_calculate_totals' ) );
 		$this->assertNotFalse( has_action( 'woocommerce_checkout_create_order_line_item' ) );
 	}
@@ -533,8 +721,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	 * @return array{0: int, 1: int} Product id, plan id.
 	 */
 	private function make_product_on_plan( bool $allow_one_time = true ): array {
-		$product_id = $this->make_product( '20.00' );
-		$plan_id    = (int) $this->make_percentage_plan( 10.0 )->get_id();
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], $allow_one_time ) );
 
 		return [ $product_id, $plan_id ];
@@ -597,7 +785,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	public function test_validation_handles_the_empty_variation_id_of_an_unchosen_variation(): void {
 		// The form handler passes '' until the shopper chooses a variation, then shows its own notice.
 		[ $parent_id ] = $this->make_subscription_only_variable_product();
-		$without_plans = $this->make_product();
+		$without_plans = $this->make_priced_product( '20.00' )->get_id();
 
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $parent_id, 1, '', [] ) );
 		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $without_plans, 1, '', [] ) );
@@ -631,7 +819,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 	public function test_validation_passes_a_plan_less_add_of_products_sold_one_time(): void {
 		[ $sold_both_ways ] = $this->make_product_on_plan();
-		$without_plans      = $this->make_product();
+		$without_plans      = $this->make_priced_product( '20.00' )->get_id();
 
 		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $sold_both_ways, 1 ) );
 		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $without_plans, 1 ) );
@@ -720,7 +908,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		[ $sold_both_ways ]              = $this->make_product_on_plan();
 		$this->add_to_cart( $subscription_only, $plan_id );
 		$this->add_to_cart( $sold_both_ways, null );
-		$this->add_to_cart( $this->make_product(), null );
+		$this->add_to_cart( $this->make_priced_product( '20.00' )->get_id(), null );
 		wc_clear_notices();
 
 		do_action( 'woocommerce_check_cart_items' );
@@ -778,7 +966,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->enable_only_gateways( [ 'cod' ] );
 		wp_set_current_user( $this->create_customer() );
 		[ $product_id ] = $this->make_product_on_plan( false );
-		$container_id   = $this->make_product();
+		$container_id   = $this->make_priced_product( '20.00' )->get_id();
 		$this->make_virtual( $product_id );
 		$this->make_virtual( $container_id );
 		$container_key = (string) WC()->cart->add_to_cart( $container_id );
@@ -1077,12 +1265,12 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->fail_every_query( self::plan_read() );
 
 		$cart_page = do_shortcode( '[woocommerce_cart]' );
-		$this->assertStringContainsString( 'Coffee beans', $cart_page, 'The cart page renders its line.' );
+		$this->assertStringContainsString( 'Coffee Box', $cart_page, 'The cart page renders its line.' );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', $cart_page );
 		wc_clear_notices();
 
 		$checkout_page = do_shortcode( '[woocommerce_checkout]' );
-		$this->assertStringContainsString( 'Coffee beans', $checkout_page, 'The checkout page renders its line.' );
+		$this->assertStringContainsString( 'Coffee Box', $checkout_page, 'The checkout page renders its line.' );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', $checkout_page );
 		wc_clear_notices();
 

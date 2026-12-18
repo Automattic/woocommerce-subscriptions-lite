@@ -17,6 +17,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage
 
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
+use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product;
@@ -110,9 +111,50 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertMatchesRegularExpression( '/^\s*hidden\s*$/m', $html, 'The plans block starts server-painted hidden.' );
 		$this->assertStringContainsString(
 			'$24.00 / month',
-			html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES ),
+			self::as_text( $html ),
 			'The option text carries the plan price at the product price.'
 		);
+	}
+
+	public function test_a_simple_product_on_sale_prices_its_options_on_the_sale_price(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+		$product->set_sale_price( '12.00' );
+		$product->save();
+
+		$this->assertStringContainsString( '$10.80 / month (10% off)', self::as_text( ( new PlanPicker() )->render( $product ) ) );
+	}
+
+	public function test_options_show_the_taxed_price_when_prices_display_with_tax(): void {
+		$this->enable_taxes( 'incl' );
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+
+		$this->assertStringContainsString( '$23.76 / month (10% off)', self::as_text( ( new PlanPicker() )->render( $product ) ) );
+	}
+
+	public function test_a_variable_product_seeds_its_options_from_the_cheapest_visible_variation(): void {
+		$this->enable_taxes( 'incl' );
+		$plan   = $this->make_policy_plan( 'percentage', 10 );
+		$parent = $this->subscribable_product( WC_Product_Variable::class );
+		foreach ( [
+			'30.00' => '',
+			'20.00' => 'reduced-rate',
+		] as $price => $tax_class ) {
+			$variation = new WC_Product_Variation();
+			$variation->set_parent_id( $parent->get_id() );
+			$variation->set_regular_price( (string) $price );
+			$variation->set_tax_class( $tax_class );
+			$variation->save();
+			$cheapest = $variation;
+		}
+		$parent = wc_get_product( $parent->get_id() );
+		$this->assertInstanceOf( WC_Product_Variable::class, $parent );
+
+		$text = self::as_text( ( new PlanPicker() )->render( $parent ) );
+
+		$this->assertStringContainsString( self::as_text( PlanOptionFormatter::format( $plan, $cheapest ) ), $text );
+		$this->assertStringContainsString( '$18.00 / month (10% off)', $text, 'The cheapest variation has no tax rate in its class.' );
 	}
 
 	public function test_render_paints_subscribe_only_when_one_time_is_disallowed(): void {

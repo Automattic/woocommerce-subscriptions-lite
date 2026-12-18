@@ -21,11 +21,10 @@ use RuntimeException;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -96,7 +95,7 @@ final class StoreApiExtension {
 	 */
 	public function get_item_data( array $cart_item ): array {
 		try {
-			$plan = $this->resolve_line_plan( $cart_item );
+			$plan = $this->resolve_cart_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			self::log_read_failure( $cart_item, $e );
 			return [];
@@ -106,8 +105,8 @@ final class StoreApiExtension {
 			return [];
 		}
 
+		// The cart item's product is priced on its plan (`Cart\CartItemPlanPrice`): the amount the cart charges.
 		$product = $cart_item['data'] ?? null;
-		$base    = $product instanceof WC_Product ? (float) $product->get_regular_price() : 0.0;
 
 		return [
 			'plan_id'          => (int) $plan->get_id(),
@@ -115,7 +114,7 @@ final class StoreApiExtension {
 			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $plan ),
 			'billing_period'   => $terms->get_period(),
 			'billing_interval' => $terms->get_interval(),
-			'recurring_amount' => PriceCalculator::for_plan( $plan )->unit_price( $base ),
+			'recurring_amount' => $product instanceof WC_Product ? (float) $product->get_price() : 0.0,
 		];
 	}
 
@@ -180,7 +179,7 @@ final class StoreApiExtension {
 			// pricing: a line whose plan no longer resolves is priced as one-time
 			// and must not read as a subscription here.
 			try {
-				$plan = $this->resolve_line_plan( $cart_item );
+				$plan = $this->resolve_cart_item_plan( $cart_item );
 			} catch ( RuntimeException $e ) {
 				self::log_read_failure( $cart_item, $e );
 				continue;
@@ -221,15 +220,15 @@ final class StoreApiExtension {
 	}
 
 	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_line_plan()}),
-	 * or null for a one-time line.
+	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_plan()}),
+	 * or null for a one-time cart item.
 	 *
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @throws RuntimeException When the plan cannot be read.
 	 */
-	private function resolve_line_plan( array $cart_item ): ?PlanView {
+	private function resolve_cart_item_plan( array $cart_item ): ?PlanView {
 		$plan_id = isset( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] : 0;
 
-		return $plan_id > 0 ? $this->resolver->get_line_plan( $plan_id ) : null;
+		return $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
 	}
 }

@@ -133,11 +133,38 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ $plan_id ], array_keys( $expensive['subscriptions_lite']['option_html'] ) );
 		$this->assertSame(
 			'$27.00 / month (10% off)',
-			html_entity_decode( wp_strip_all_tags( $expensive['subscriptions_lite']['option_html'][ $plan_id ] ), ENT_QUOTES )
+			self::as_text( $expensive['subscriptions_lite']['option_html'][ $plan_id ] )
 		);
 		$this->assertSame(
 			'$18.00 / month (10% off)',
-			html_entity_decode( wp_strip_all_tags( $cheap['subscriptions_lite']['option_html'][ $plan_id ] ), ENT_QUOTES )
+			self::as_text( $cheap['subscriptions_lite']['option_html'][ $plan_id ] )
+		);
+	}
+
+	public function test_a_variation_on_sale_is_priced_on_its_sale_price(): void {
+		$plan      = $this->discounted_plan();
+		$parent    = $this->subscribable_parent();
+		$variation = $this->variation_of( $parent, '20.00' );
+		$variation->set_sale_price( '12.00' );
+		$variation->save();
+
+		$payload = $this->dispatch_payload( [], $parent, $variation );
+
+		$this->assertSame(
+			'$10.80 / month (10% off)',
+			self::as_text( $payload['subscriptions_lite']['option_html'][ (int) $plan->get_id() ] )
+		);
+	}
+
+	public function test_option_html_carries_the_taxed_price_when_prices_display_with_tax(): void {
+		$this->enable_taxes( 'incl' );
+		$plan    = $this->discounted_plan();
+		$parent  = $this->subscribable_parent();
+		$payload = $this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
+
+		$this->assertSame(
+			'$19.80 / month (10% off)',
+			self::as_text( $payload['subscriptions_lite']['option_html'][ (int) $plan->get_id() ] )
 		);
 	}
 

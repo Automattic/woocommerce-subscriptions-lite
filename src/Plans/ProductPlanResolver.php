@@ -68,6 +68,30 @@ final class ProductPlanResolver {
 	}
 
 	/**
+	 * A key for the plan list of a product, from the fields that pick its plans: the mode,
+	 * and the sorted plan ids of a selection. Products with the same key get the same
+	 * {@see self::get_plans_for_product()} list in a request.
+	 *
+	 * @param int $product_id Product (or variation) id.
+	 */
+	public function get_cache_key( int $product_id ): string {
+		$applicability = $this->get_applicability( $product_id );
+		if ( null === $applicability ) {
+			return ProductApplicability::MODE_DISABLE;
+		}
+
+		$mode = $applicability->get_mode();
+		if ( ProductApplicability::MODE_INHERIT_SELECT !== $mode ) {
+			return $mode;
+		}
+
+		$plan_ids = $applicability->get_plan_ids();
+		sort( $plan_ids );
+
+		return $mode . ':' . implode( ',', $plan_ids );
+	}
+
+	/**
 	 * The applicability of a product, read from its parent for a variation; null
 	 * for an unknown product or a product type that cannot carry plans, whose meta
 	 * can remain from an earlier type.
@@ -139,15 +163,15 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * The plan a cart line carries: a Lite plan in any status, so a line keeps its
-	 * plan when the plan is archived after it was added, with billable terms
-	 * ({@see BillingTerms::from_plan()}). Null for a non-positive id, an unknown or
-	 * foreign plan, or unusable billing. The one rule cart pricing, the Store API and
-	 * checkout share; an order line keeps the plan's terms ({@see PlanSnapshot}).
+	 * A Lite plan by id, in any status, so a cart item keeps its plan when the plan is
+	 * archived after it was added, with billable terms ({@see BillingTerms::from_plan()}).
+	 * Null for a non-positive id, an unknown or foreign plan, or unusable billing. The one
+	 * rule cart pricing, the Store API and checkout share; an order line item keeps the
+	 * plan's terms ({@see PlanSnapshot}).
 	 *
-	 * @param int $plan_id Plan id on the cart line.
+	 * @param int $plan_id Plan id.
 	 */
-	public function get_line_plan( int $plan_id ): ?PlanView {
+	public function get_plan( int $plan_id ): ?PlanView {
 		$plan = Plans::get( $plan_id );
 		if ( null === $plan || Package::EXTENSION_SLUG !== $plan->get_extension_slug() ) {
 			return null;
