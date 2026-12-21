@@ -5,7 +5,6 @@
  * The payload paths run END TO END: real variable products and variations,
  * plans resolved through Lite's plan resolver from real applicability meta,
  * and the bootstrap-registered filter dispatched through the real hook table.
- * The memoization case observes resolution reuse across a parent's variations.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -17,10 +16,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\VariationPlanData;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
-use ReflectionProperty;
 use WC_Product_Variable;
 use WC_Product_Variation;
 
@@ -28,17 +25,6 @@ use WC_Product_Variation;
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\VariationPlanData
  */
 final class VariationPlanDataTest extends LiteIntegrationTestCase {
-
-	public function set_up(): void {
-		parent::set_up();
-
-		// The per-request plans cache is per-suite-process here; reset it so a
-		// parent product id from one test can never satisfy another test's
-		// resolution.
-		$cache = new ReflectionProperty( VariationPlanData::class, 'plans_cache' );
-		$cache->setAccessible( true );
-		$cache->setValue( null, [] );
-	}
 
 	/**
 	 * Persist a Lite-owned monthly plan with a 10% discount, or without a
@@ -169,42 +155,16 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		);
 	}
 
-	/**
-	 * Resolution is memoized per parent product: a parent's variations reuse a
-	 * single resolution. A plan that joins the catalog after the first
-	 * variation is serialized is absent from a later variation of the same
-	 * parent, while a different parent resolves afresh and sees it.
-	 */
-	public function test_plan_resolution_is_memoized_per_parent_product(): void {
-		$first_plan = $this->discounted_plan();
+	public function test_a_parent_s_variations_share_one_plans_read(): void {
+		$this->discounted_plan();
+		$parent = $this->subscribable_parent();
+		$reads  = 0;
+		$this->count_plan_reads( $reads );
 
-		$data     = new VariationPlanData();
-		$parent_a = $this->subscribable_parent();
+		$this->dispatch_payload( [], $parent, $this->variation_of( $parent, '30.00' ) );
+		$this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
 
-		$before = $data->filter_available_variation( [], $parent_a, $this->variation_of( $parent_a, '30.00' ) );
-		$this->assertSame( [ (int) $first_plan->get_id() ], array_keys( $before['subscriptions_lite']['option_html'] ) );
-
-		// A second plan joins the storewide catalog after parent A is cached.
-		$second_plan = $this->discounted_plan( false );
-		// Forget the resolver's shared plan lists, so only this class's per-parent cache keeps parent A's.
-		ProductPlanResolver::reset();
-
-		// Parent A's next variation reuses the memoized resolution: no new plan.
-		$again = $data->filter_available_variation( [], $parent_a, $this->variation_of( $parent_a, '20.00' ) );
-		$this->assertSame(
-			[ (int) $first_plan->get_id() ],
-			array_keys( $again['subscriptions_lite']['option_html'] ),
-			'A parent reuses one resolution across its variations, so a later-added plan does not appear.'
-		);
-
-		// A different parent resolves afresh and sees both plans.
-		$parent_b = $this->subscribable_parent();
-		$fresh    = $data->filter_available_variation( [], $parent_b, $this->variation_of( $parent_b, '10.00' ) );
-		$this->assertEqualsCanonicalizing(
-			[ (int) $first_plan->get_id(), (int) $second_plan->get_id() ],
-			array_keys( $fresh['subscriptions_lite']['option_html'] ),
-			'A different parent resolves afresh and sees the plan added after parent A was cached.'
-		);
+		$this->assertSame( 1, $reads );
 	}
 
 	/**
