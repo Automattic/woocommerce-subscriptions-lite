@@ -296,7 +296,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 	public function test_another_site_reads_its_own_plans(): void {
 		global $blog_id;
 		$this->make_plan();
-		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL );
 		$reads      = 0;
 		$this->count_plan_reads( $reads );
 		$resolver = new ProductPlanResolver();
@@ -315,7 +315,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 
 	public function test_a_failed_plans_read_throws_and_is_not_kept(): void {
 		$plan_id    = $this->make_plan()->get_id();
-		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL );
 		$resolver   = new ProductPlanResolver();
 
 		$this->fail_next_query( self::plan_read() );
@@ -332,7 +332,7 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 	public function test_reset_forgets_the_kept_plan_lists(): void {
 		$kept_id     = $this->make_plan()->get_id();
 		$archived_id = $this->make_plan( 'week' )->get_id();
-		$product_id  = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$product_id  = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL );
 		$resolver    = new ProductPlanResolver();
 		$resolver->get_plans_for_product( $product_id );
 
