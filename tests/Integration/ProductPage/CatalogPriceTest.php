@@ -233,15 +233,7 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$first  = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
 		$second = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, true );
 		$reads  = 0;
-		add_filter(
-			'query',
-			static function ( $query ) use ( &$reads ) {
-				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
-					++$reads;
-				}
-				return $query;
-			}
-		);
+		$this->count_plan_reads( $reads );
 
 		$first->get_price_html();
 		$second->get_price_html();

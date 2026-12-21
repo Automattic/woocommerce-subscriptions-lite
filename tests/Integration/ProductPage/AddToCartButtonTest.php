@@ -104,15 +104,7 @@ final class AddToCartButtonTest extends LiteIntegrationTestCase {
 		$this->make_plan();
 		$product = $this->make_product( ProductApplicability::MODE_INHERIT_ALL, false );
 		$reads   = 0;
-		add_filter(
-			'query',
-			static function ( $query ) use ( &$reads ) {
-				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
-					++$reads;
-				}
-				return $query;
-			}
-		);
+		$this->count_plan_reads( $reads );
 
 		$product->add_to_cart_text();
 		$product->add_to_cart_description();

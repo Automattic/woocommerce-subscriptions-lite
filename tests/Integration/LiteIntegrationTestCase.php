@@ -1356,6 +1356,23 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Count the engine's plan reads from now on.
+	 *
+	 * @param int $reads Counter, increased by each plan read.
+	 */
+	protected function count_plan_reads( int &$reads ): void {
+		add_filter(
+			'query',
+			static function ( $query ) use ( &$reads ) {
+				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
+					++$reads;
+				}
+				return $query;
+			}
+		);
+	}
+
+	/**
 	 * Regex for the engine's snapshot reads, for {@see self::fail_next_query()}.
 	 */
 	protected static function snapshot_read(): string {

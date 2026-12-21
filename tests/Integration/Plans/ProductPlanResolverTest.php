@@ -278,23 +278,6 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertNull( $resolver->get_plan( 0 ), 'A non-positive id does not resolve.' );
 	}
 
-	/**
-	 * Count the engine's plan reads from now on.
-	 *
-	 * @param int $reads Counter, increased by each plan read.
-	 */
-	private function count_plan_reads( int &$reads ): void {
-		add_filter(
-			'query',
-			static function ( $query ) use ( &$reads ) {
-				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
-					++$reads;
-				}
-				return $query;
-			}
-		);
-	}
-
 	public function test_products_that_pick_the_same_plans_share_one_plans_read(): void {
 		$this->make_plan();
 		$first  = $this->make_product();
