@@ -104,21 +104,18 @@ final class ProductPlanResolver {
 	 * @param int $product_id Product (or variation) id.
 	 */
 	private function get_cache_key( int $product_id ): string {
-		$site_key      = get_current_blog_id() . ':';
 		$applicability = $this->get_applicability( $product_id );
-		if ( null === $applicability ) {
-			return $site_key . ProductApplicability::MODE_DISABLE;
+		$plans_key     = ProductApplicability::MODE_DISABLE;
+		if ( null !== $applicability ) {
+			$plans_key = $applicability->get_mode();
+			if ( ProductApplicability::MODE_INHERIT_SELECT === $plans_key ) {
+				$plan_ids = $applicability->get_plan_ids();
+				sort( $plan_ids );
+				$plans_key .= ':' . implode( ',', $plan_ids );
+			}
 		}
 
-		$mode = $applicability->get_mode();
-		if ( ProductApplicability::MODE_INHERIT_SELECT !== $mode ) {
-			return $site_key . $mode;
-		}
-
-		$plan_ids = $applicability->get_plan_ids();
-		sort( $plan_ids );
-
-		return $site_key . $mode . ':' . implode( ',', $plan_ids );
+		return get_current_blog_id() . ':' . $plans_key;
 	}
 
 	/**
