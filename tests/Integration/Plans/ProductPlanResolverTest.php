@@ -296,6 +296,27 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( 1, $reads );
 	}
 
+	public function test_another_site_reads_its_own_plans(): void {
+		global $blog_id;
+		$this->make_plan();
+		$product_id = $this->make_product();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$reads = 0;
+		$this->count_plan_reads( $reads );
+		$resolver = new ProductPlanResolver();
+		$resolver->get_plans_for_product( $product_id );
+
+		$site_before = $blog_id;
+		$blog_id     = $site_before + 1; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Stands in for switch_to_blog() on a single-site test install.
+		try {
+			$resolver->get_plans_for_product( $product_id );
+		} finally {
+			$blog_id = $site_before; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited
+		}
+
+		$this->assertSame( 2, $reads );
+	}
+
 	public function test_a_failed_plans_read_throws_and_is_not_kept(): void {
 		$plan_id    = $this->make_plan()->get_id();
 		$product_id = $this->make_product();

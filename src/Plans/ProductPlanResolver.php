@@ -34,7 +34,7 @@ final class ProductPlanResolver {
 
 	/**
 	 * Per-request cache of plan lists keyed by {@see self::get_cache_key()}, so the products
-	 * that pick the same plans share one read. A failed read is not cached.
+	 * of a site that pick the same plans share one read. A failed read is not cached.
 	 *
 	 * @var array<string, array<int, PlanView>>
 	 */
@@ -62,7 +62,7 @@ final class ProductPlanResolver {
 	 * An unknown product resolves to no plans. Otherwise the parent product's
 	 * applicability mode drives the lookup; an empty selection under
 	 * 'inherit_select' resolves to no plans. Read once per request for all products
-	 * that pick the same plans (the same mode and selection).
+	 * of the site that pick the same plans (the same mode and selection).
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 * @return array<int, PlanView> Plans in display order.
@@ -96,27 +96,29 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * A key for the plan list of a product, from the fields that pick its plans: the mode,
-	 * and the sorted plan ids of a selection. Products with the same key get the same
-	 * {@see self::get_plans_for_product()} list in a request.
+	 * A key for the plan list of a product, from the site and the fields that pick its plans:
+	 * the mode, and the sorted plan ids of a selection. Products with the same key get the
+	 * same {@see self::get_plans_for_product()} list in a request; the site keeps a multisite
+	 * request that switches blogs from reusing another site's plans.
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 */
 	private function get_cache_key( int $product_id ): string {
+		$site_key      = get_current_blog_id() . ':';
 		$applicability = $this->get_applicability( $product_id );
 		if ( null === $applicability ) {
-			return ProductApplicability::MODE_DISABLE;
+			return $site_key . ProductApplicability::MODE_DISABLE;
 		}
 
 		$mode = $applicability->get_mode();
 		if ( ProductApplicability::MODE_INHERIT_SELECT !== $mode ) {
-			return $mode;
+			return $site_key . $mode;
 		}
 
 		$plan_ids = $applicability->get_plan_ids();
 		sort( $plan_ids );
 
-		return $mode . ':' . implode( ',', $plan_ids );
+		return $site_key . $mode . ':' . implode( ',', $plan_ids );
 	}
 
 	/**
