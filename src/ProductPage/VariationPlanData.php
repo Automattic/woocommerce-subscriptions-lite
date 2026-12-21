@@ -28,7 +28,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\ProductPage;
 use RuntimeException;
 use WC_Product;
 use WC_Product_Variation;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 
 defined( 'ABSPATH' ) || exit;
@@ -37,16 +37,6 @@ defined( 'ABSPATH' ) || exit;
  * Variation-payload filter for the PDP picker.
  */
 final class VariationPlanData {
-
-	/**
-	 * Per-request cache of resolved plans keyed by parent product id.
-	 * WooCommerce serializes every variation's payload in one request, and
-	 * the plans belong to the shared parent - without the cache each
-	 * variation would re-run the same resolution.
-	 *
-	 * @var array<int, array<int, \Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView>>
-	 */
-	private static $plans_cache = [];
 
 	/**
 	 * Wire the payload filter. Called once from the bootstrap.
@@ -60,8 +50,9 @@ final class VariationPlanData {
 	 *
 	 * Returns the payload untouched when the parent resolves no plans (the
 	 * picker is absent, nothing consumes the map), and when the plans cannot be
-	 * read (logged, not cached, so the next variation reads again). Plans
-	 * without an id cannot be keyed and are skipped.
+	 * read (logged once per product; the next variation reads again). The
+	 * resolver keeps the plan list for the request, so a parent's variations
+	 * share one read. Plans without an id cannot be keyed and are skipped.
 	 *
 	 * @param array<string, mixed> $data      Variation payload WooCommerce emits.
 	 * @param WC_Product           $product   Parent variable product.
@@ -70,20 +61,13 @@ final class VariationPlanData {
 	 */
 	public function filter_available_variation( array $data, WC_Product $product, WC_Product_Variation $variation ): array {
 		$product_id = (int) $product->get_id();
-		if ( ! array_key_exists( $product_id, self::$plans_cache ) ) {
-			try {
-				$resolved_plans = ( new ProductPlanResolver() )->get_plans_for_product( $product_id );
-			} catch ( RuntimeException $e ) {
-				wc_get_logger()->error(
-					sprintf( 'VariationPlanData: failed to read the plans of product %d: %s', $product_id, $e->getMessage() ),
-					[ 'source' => Package::EXTENSION_SLUG ]
-				);
-				return $data;
-			}
-			self::$plans_cache[ $product_id ] = $resolved_plans;
+		try {
+			$plans = ( new ProductPlanResolver() )->get_plans_for_product( $product_id );
+		} catch ( RuntimeException $e ) {
+			PlanReadFailureLog::log( 'product:' . $product_id, sprintf( 'VariationPlanData: failed to read the plans for product %d', $product_id ), $e );
+			return $data;
 		}
 
-		$plans = self::$plans_cache[ $product_id ];
 		if ( empty( $plans ) ) {
 			return $data;
 		}

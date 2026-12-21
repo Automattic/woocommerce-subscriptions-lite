@@ -196,7 +196,7 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$html = $product->get_price_html();
 
 		$this->assertSame( self::woocommerce_price_html( $product ), $html );
-		$this->assertTrue( $this->has_logged( 'CatalogPrice: failed to read the plans for inherit_all:' ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'CatalogPrice: failed to read the plans for product %d:', $product->get_id() ) ) );
 		$this->assertSame( [ Package::EXTENSION_SLUG ], array_values( array_unique( $this->logged_sources_of( 'CatalogPrice:' ) ) ) );
 	}
 
@@ -233,15 +233,7 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$first  = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
 		$second = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, true );
 		$reads  = 0;
-		add_filter(
-			'query',
-			static function ( $query ) use ( &$reads ) {
-				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
-					++$reads;
-				}
-				return $query;
-			}
-		);
+		$this->count_plan_reads( $reads );
 
 		$first->get_price_html();
 		$second->get_price_html();
@@ -260,6 +252,31 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$product->get_price_html();
 
 		$this->assertCount( 1, $this->logged_sources_of( 'CatalogPrice:' ) );
+	}
+
+	public function test_each_product_whose_plans_cannot_be_read_logs(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$first  = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
+		$second = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+		$first->get_price_html();
+		$second->get_price_html();
+
+		$this->assertCount( 2, $this->logged_sources_of( 'CatalogPrice: failed to read the plans' ) );
+	}
+
+	public function test_a_product_whose_plans_cannot_be_read_logs_once_for_its_price_and_button(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+		$product->get_price_html();
+		$product->add_to_cart_text();
+
+		$this->assertCount( 1, $this->logged_sources_of( sprintf( 'failed to read the plans for product %d:', $product->get_id() ) ) );
 	}
 
 	public function test_a_read_after_a_failure_shows_the_plan_price(): void {

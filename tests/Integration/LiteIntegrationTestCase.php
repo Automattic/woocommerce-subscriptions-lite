@@ -48,7 +48,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
-use Automattic\WooCommerce\SubscriptionsLite\ProductPage\CatalogPrice;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -1286,13 +1286,13 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	/**
 	 * Pin the store time zone to UTC, so date tests never depend on the site's setting, and start
 	 * each test as a fresh request for the once-per-request plan read failure log, the
-	 * catalog price plans cache and the open container item renders.
+	 * product plan lists cache and the open container item renders.
 	 */
 	public function set_up(): void {
 		parent::set_up();
 		$this->set_store_timezone( 'UTC' );
 		PlanReadFailureLog::reset();
-		CatalogPrice::reset();
+		ProductPlanResolver::reset();
 		ContainerProducts::reset();
 	}
 
@@ -1353,6 +1353,23 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 */
 	protected static function plan_read(): string {
 		return '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_PLANS ), '/' ) . ' /';
+	}
+
+	/**
+	 * Count the engine's plan reads from now on.
+	 *
+	 * @param int $reads Counter, increased by each plan read.
+	 */
+	protected function count_plan_reads( int &$reads ): void {
+		add_filter(
+			'query',
+			static function ( $query ) use ( &$reads ) {
+				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
+					++$reads;
+				}
+				return $query;
+			}
+		);
 	}
 
 	/**

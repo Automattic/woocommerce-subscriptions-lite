@@ -25,15 +25,18 @@ use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Error;
 use Exception;
 use WC_Cart_Session;
+use WC_Form_Handler;
 use WC_Order_Item_Product;
 use WC_Product_Attribute;
 use WC_Product_Variable;
 use WC_Product_Variation;
+use WP_REST_Response;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks
@@ -715,17 +718,22 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A product with a plan that applies to it, and the plan id.
+	 * A product with plans that apply to it, and the first plan's id. With one plan, a product sold
+	 * only on plans gets that plan on a plan-less add; with two, it is refused.
 	 *
 	 * @param bool $allow_one_time Whether the product also sells one-time.
-	 * @return array{0: int, 1: int} Product id, plan id.
+	 * @param int  $plan_count     Plans the product is sold on: the first one at 10% off, then 20%.
+	 * @return array{0: int, 1: int} Product id, first plan id.
 	 */
-	private function make_product_on_plan( bool $allow_one_time = true ): array {
+	private function make_product_on_plan( bool $allow_one_time = true, int $plan_count = 1 ): array {
 		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], $allow_one_time ) );
+		$plan_ids   = [];
+		for ( $i = 1; $i <= $plan_count; $i++ ) {
+			$plan_ids[] = (int) $this->make_policy_plan( 'percentage', 10.0 * $i )->get_id();
+		}
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, $plan_ids, $allow_one_time ) );
 
-		return [ $product_id, $plan_id ];
+		return [ $product_id, $plan_ids[0] ];
 	}
 
 	/**
@@ -756,13 +764,16 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		return [ $parent_id, $variation_id, $plan_id ];
 	}
 
-	public function test_validation_refuses_a_subscription_only_product_without_a_plan(): void {
-		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+	public function test_validation_refuses_a_subscription_only_product_on_several_plans_without_a_plan(): void {
+		[ $product_id ] = $this->make_product_on_plan( false, 2 );
 
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ) );
 		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
 
-		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
+		foreach ( ( new ApplicabilityStore() )->get( $product_id )->get_plan_ids() as $selected_id ) {
+			$this->set_plan_status( $selected_id, PlanStatus::ARCHIVED );
+		}
+		ProductPlanResolver::reset(); // A later request.
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ), 'Not sold one-time when no plan is left either.' );
 	}
 
@@ -792,7 +803,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_validation_accepts_arguments_of_other_types_from_the_filter(): void {
-		[ $product_id ] = $this->make_product_on_plan( false );
+		[ $product_id ] = $this->make_product_on_plan( false, 2 );
 
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', 1, (string) $product_id, '1', '', null, null ), 'A numeric string is the product id.' );
 		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', 1, 'not-a-product', 1 ), 'No product id: the earlier answer stands.' );
@@ -856,7 +867,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->enable_only_gateways( [ 'cod' ] );
 		$this->support_engine_charges( 'cod' );
 		wp_set_current_user( $this->create_customer() );
-		[ $product_id, $plan_id ] = $this->make_product_on_plan( $allow_one_time );
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( $allow_one_time, 'direct' === $how ? 2 : 1 );
 		$this->make_virtual( $product_id );
 		$this->add_to_cart( $product_id, 'deleted' === $how ? $plan_id : null );
 		$this->assertCount( 1, WC()->cart->get_cart(), 'A direct add is not refused.' );
@@ -925,7 +936,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 	 * @param string $parent_key Key that names the container on a child line.
 	 */
 	public function test_a_container_key_does_not_pass_an_add_without_a_plan( string $parent_key ): void {
-		[ $product_id ] = $this->make_product_on_plan( false );
+		[ $product_id ] = $this->make_product_on_plan( false, 2 );
 
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1, 0, [], [ $parent_key => 'x' ] ) );
 	}
@@ -973,6 +984,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$child_key     = (string) WC()->cart->add_to_cart( $product_id, 1, 0, [], [ $parent_key => $container_key ] + $child_data );
 		$child         = WC()->cart->get_cart_item( $child_key );
 		wc_clear_notices();
+		$this->assertArrayNotHasKey( CartPlanHooks::SELLING_PLAN_ID_KEY, $child, 'A child gets no default plan.' );
 
 		do_action( 'woocommerce_check_cart_items' );
 		$this->assertSame( '', self::error_notices() );
@@ -988,8 +1000,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 409, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 	}
 
-	public function test_the_store_api_refuses_a_subscription_only_product_without_a_plan(): void {
-		[ $product_id ]     = $this->make_product_on_plan( false );
+	public function test_the_store_api_refuses_a_plan_less_add_of_several_plans_or_a_variation(): void {
+		[ $product_id ]     = $this->make_product_on_plan( false, 2 );
 		[ , $variation_id ] = $this->make_subscription_only_variable_product();
 		$simple_response    = $this->dispatch_store_api(
 			'POST',
@@ -1300,5 +1312,151 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 				}
 			)
 		);
+	}
+
+	/**
+	 * The plan id on the only cart line, or null when it has none.
+	 */
+	private static function plan_id_of_the_only_line(): ?int {
+		$lines = WC()->cart->get_cart();
+		self::assertCount( 1, $lines );
+		$line = reset( $lines );
+
+		return $line[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ?? null;
+	}
+
+	/**
+	 * Add a product through the Store API without a plan.
+	 *
+	 * @param int $product_id Product id.
+	 */
+	private function add_through_the_store_api( int $product_id ): WP_REST_Response {
+		return $this->dispatch_store_api(
+			'POST',
+			'/cart/add-item',
+			[
+				'id'       => $product_id,
+				'quantity' => 1,
+			]
+		);
+	}
+
+	public function test_validation_passes_a_plan_less_add_of_a_product_sold_only_on_one_plan(): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
+
+		$this->assertTrue( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ) );
+		$this->assertSame( '', self::error_notices() );
+	}
+
+	public function test_a_direct_plan_less_add_of_a_product_sold_only_on_one_plan_gets_that_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+
+		$this->add_to_cart( $product_id, null );
+
+		$this->assertSame( $plan_id, self::plan_id_of_the_only_line() );
+	}
+
+	public function test_the_store_api_adds_a_product_sold_only_on_one_plan_on_that_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+
+		$response = $this->add_through_the_store_api( $product_id );
+
+		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
+		$this->assertSame( $plan_id, self::plan_id_of_the_only_line() );
+	}
+
+	public function test_an_add_to_cart_link_adds_a_product_sold_only_on_one_plan_on_that_plan(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+		// phpcs:disable WordPress.Security.NonceVerification -- The test builds the request; add-to-cart links carry no nonce.
+		$_REQUEST['add-to-cart'] = (string) $product_id;
+		try {
+			WC_Form_Handler::add_to_cart_action();
+		} finally {
+			unset( $_REQUEST['add-to-cart'] );
+		}
+		// phpcs:enable WordPress.Security.NonceVerification
+
+		$this->assertSame( '', self::error_notices() );
+		$this->assertSame( $plan_id, self::plan_id_of_the_only_line() );
+	}
+
+	public function test_a_posted_plan_that_does_not_apply_is_not_replaced_by_the_default_plan(): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
+		[ , $other_id ] = $this->make_product_on_plan( false );
+
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $other_id;
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ) );
+		$this->assertStringContainsString( 'The selected subscription plan is not available', self::error_notices() );
+
+		$data = ( new CartPlanHooks() )->add_cart_item_data( [], $product_id );
+		$this->assertArrayNotHasKey( CartPlanHooks::SELLING_PLAN_ID_KEY, $data );
+	}
+
+	public function test_a_direct_plan_less_add_of_a_product_on_several_plans_gets_no_plan(): void {
+		[ $product_id ] = $this->make_product_on_plan( false, 2 );
+
+		$this->add_to_cart( $product_id, null );
+
+		$this->assertNull( self::plan_id_of_the_only_line(), 'Checkout refuses it (provide_lines_without_a_valid_plan).' );
+	}
+
+	public function test_a_direct_plan_less_add_of_a_variation_on_one_plan_gets_no_plan(): void {
+		[ $parent_id, $variation_id ] = $this->make_subscription_only_variable_product();
+
+		WC()->cart->add_to_cart( $parent_id, 1, $variation_id, [ 'attribute_size' => 'Small' ] );
+
+		$this->assertNull( self::plan_id_of_the_only_line() );
+	}
+
+	public function test_a_plan_less_add_of_a_product_sold_both_ways_on_one_plan_stays_one_time(): void {
+		[ $product_id ] = $this->make_product_on_plan();
+
+		$this->add_to_cart( $product_id, null );
+
+		$this->assertNull( self::plan_id_of_the_only_line() );
+	}
+
+	public function test_a_plan_less_add_whose_plans_cannot_be_read_is_refused(): void {
+		[ $product_id ] = $this->make_product_on_plan( false );
+
+		$this->fail_next_query( self::plan_read() );
+		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ) );
+		$this->assertStringContainsString( 'The subscription could not be added right now.', self::error_notices() );
+		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices() );
+		wc_clear_notices();
+
+		$this->fail_next_query( self::plan_read() );
+		$key = $this->add_to_cart( $product_id, null );
+		$this->assertSame( '', $key, 'Not added as a one-time purchase either.' );
+		$this->assertSame( [], WC()->cart->get_cart() );
+	}
+
+	public function test_a_line_on_the_default_plan_is_priced_and_saved_as_if_the_plan_was_chosen(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan( false );
+
+		$this->add_through_the_store_api( $product_id );
+		[ $defaulted, $defaulted_terms ] = $this->price_and_terms_of_the_only_line();
+		WC()->cart->empty_cart();
+		$this->add_to_cart( $product_id, $plan_id );
+		[ $chosen, $chosen_terms ] = $this->price_and_terms_of_the_only_line();
+
+		$this->assertSame( '18', (string) $defaulted );
+		$this->assertSame( $chosen, $defaulted );
+		$this->assertSame( $chosen_terms, $defaulted_terms );
+	}
+
+	/**
+	 * The price of the only cart line after the totals, and the plan terms its order line would save.
+	 *
+	 * @return array{0: mixed, 1: mixed}
+	 */
+	private function price_and_terms_of_the_only_line(): array {
+		WC()->cart->calculate_totals();
+		$lines = WC()->cart->get_cart();
+		$line  = reset( $lines );
+		$item  = new WC_Order_Item_Product();
+		( new CartPlanHooks() )->copy_to_line_item_meta( $item, (string) $line['key'], $line );
+
+		return [ $line['data']->get_price(), $item->get_meta( PlanSnapshot::ORDER_ITEM_META_KEY ) ];
 	}
 }

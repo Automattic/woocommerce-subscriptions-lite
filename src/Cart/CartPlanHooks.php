@@ -7,12 +7,15 @@
  *
  *  1. `woocommerce_add_to_cart_validation` - reject the add when the posted plan
  *     id does not apply to the product (URL-tamper defense), or when a
- *     subscription-only product comes without a plan. Applicability is
+ *     subscription-only product comes without a plan and has no default plan
+ *     ({@see ProductPlanResolver::get_default_plan()}). Applicability is
  *     Lite-owned, so the engine is not a backstop; the resolver is the gate.
  *  2. `woocommerce_add_cart_item_data` - attach the validated plan id to the
- *     cart item (a plain int; part of the cart_id hash, so the same product on
- *     two plans is two rows, and it survives session restore with no hydration
- *     filter).
+ *     cart item, or for a plan-less add the product's default plan, on every add
+ *     path, a direct `WC_Cart::add_to_cart()` included; a container's child gets
+ *     none. A plain int; part of the cart_id hash, so the same product on two
+ *     plans is two rows, and it survives session restore with no hydration
+ *     filter.
  *  3. `woocommerce_add_to_cart` (19), `woocommerce_cart_loaded_from_session` (5) and
  *     `woocommerce_before_calculate_totals` - update the plan of each cart item's product
  *     object in {@see CartItemPlanPrice}, once other plugins' per-item filters have run, so
@@ -128,7 +131,8 @@ final class CartPlanHooks {
 
 	/**
 	 * Block the add when the selected plan does not apply to this product, or when a
-	 * subscription-only product comes without a plan. Runs for the product form, AJAX,
+	 * subscription-only product comes without a plan and has no default plan, which
+	 * {@see self::add_cart_item_data()} then gives it. Runs for the product form, AJAX,
 	 * the Store API and "order again"; a direct `WC_Cart::add_to_cart()` skips it, and
 	 * {@see self::get_cart_item_error()} checks its line at checkout.
 	 *
@@ -149,17 +153,22 @@ final class CartPlanHooks {
 		if ( 0 === $product_id ) {
 			return $passed;
 		}
-		$plan_id = $this->get_candidate_plan_id_for_cart_item( is_array( $cart_item_data ) ? $cart_item_data : [] );
-		if ( null === $plan_id ) {
-			if ( ! $this->resolver->needs_plan( $product_id ) ) {
-				return $passed;
-			}
-			/* translators: %s: product name */
-			$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
-			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
-			return false;
-		}
+		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : [];
+		$plan_id        = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		try {
+			if ( null === $plan_id ) {
+				if ( ! $this->resolver->needs_plan( $product_id ) ) {
+					return $passed;
+				}
+				$default_plan_id = $this->get_default_plan_id( $product_id, $cart_item_data );
+				if ( null !== $default_plan_id ) {
+					return $passed;
+				}
+				/* translators: %s: product name */
+				$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
+				wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
+				return false;
+			}
 			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( '', sprintf( 'CartPlanHooks: failed to read the plans of product %d on add to cart', $product_id ), $e );
@@ -184,7 +193,7 @@ final class CartPlanHooks {
 	 * paths and never modifies this accumulator, and it does not fire at all on a
 	 * direct `WC()->cart->add_to_cart()`. So any `_wcsl_selling_plan_id` already in
 	 * this accumulator is dropped first and re-added only when it applies to the
-	 * product.
+	 * product. A plan-less add gets the product's default plan, if it has one.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data accumulator.
 	 * @param int                  $product_id     Parent product id (plans attach to the parent).
@@ -195,10 +204,14 @@ final class CartPlanHooks {
 	public function add_cart_item_data( array $cart_item_data, int $product_id ): array {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		unset( $cart_item_data[ self::SELLING_PLAN_ID_KEY ] );
-		if ( null === $plan_id ) {
-			return $cart_item_data;
-		}
 		try {
+			if ( null === $plan_id ) {
+				$default_plan_id = $this->get_default_plan_id( $product_id, $cart_item_data );
+				if ( null !== $default_plan_id ) {
+					$cart_item_data[ self::SELLING_PLAN_ID_KEY ] = $default_plan_id;
+				}
+				return $cart_item_data;
+			}
 			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( '', sprintf( 'CartPlanHooks: failed to read the plans of product %d on add to cart', $product_id ), $e );
@@ -425,6 +438,24 @@ final class CartPlanHooks {
 		}
 
 		return null;
+	}
+
+	/**
+	 * The id of the plan a plan-less add of the product gets ({@see ProductPlanResolver::get_default_plan()}),
+	 * or null. A container's child gets none: Lite does not sell plans inside containers.
+	 *
+	 * @param int                  $product_id     Product id.
+	 * @param array<string, mixed> $cart_item_data Cart item data of the add.
+	 * @throws RuntimeException When the plans cannot be read.
+	 */
+	private function get_default_plan_id( int $product_id, array $cart_item_data ): ?int {
+		if ( ContainerProducts::is_child_cart_item( $cart_item_data ) ) {
+			return null;
+		}
+
+		$plan = $this->resolver->get_default_plan( $product_id );
+
+		return null !== $plan ? $plan->get_id() : null;
 	}
 
 	/**
