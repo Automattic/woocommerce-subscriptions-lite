@@ -254,6 +254,31 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$this->assertCount( 1, $this->logged_sources_of( 'CatalogPrice:' ) );
 	}
 
+	public function test_each_product_whose_plans_cannot_be_read_logs(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$first  = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
+		$second = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+		$first->get_price_html();
+		$second->get_price_html();
+
+		$this->assertCount( 2, $this->logged_sources_of( 'CatalogPrice: failed to read the plans' ) );
+	}
+
+	public function test_a_product_whose_plans_cannot_be_read_logs_once_for_its_price_and_button(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+		$product->get_price_html();
+		$product->add_to_cart_text();
+
+		$this->assertCount( 1, $this->logged_sources_of( sprintf( 'failed to read the plans for product %d:', $product->get_id() ) ) );
+	}
+
 	public function test_a_read_after_a_failure_shows_the_plan_price(): void {
 		$this->make_policy_plan( 'percentage', 10 );
 		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
