@@ -40,6 +40,7 @@ export function usePlans( view ) {
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ error, setError ] = useState( '' );
 
+	// Resolves true when the list was loaded, false when the load failed.
 	const load = useCallback( async () => {
 		setIsLoading( true );
 		setError( '' );
@@ -50,6 +51,7 @@ export function usePlans( view ) {
 				totalItems: response.totalItems,
 				totalPages: response.totalPages,
 			} );
+			return true;
 		} catch ( fetchError ) {
 			setError(
 				fetchError?.message ||
@@ -58,6 +60,7 @@ export function usePlans( view ) {
 						'woocommerce-subscriptions-lite'
 					)
 			);
+			return false;
 		} finally {
 			setIsLoading( false );
 		}

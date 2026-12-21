@@ -96,7 +96,7 @@ function useTableFields( registry, definitions ) {
  * @param {Object}        props.paginationInfo   Pagination info.
  * @param {boolean}       props.isLoading        Whether the list is loading.
  * @param {Function}      props.onEdit           Edit callback.
- * @param {Function}      props.onDelete         Delete callback; the confirmation awaits it.
+ * @param {Function}      props.onDelete         Delete callback; the confirmation awaits it. Resolves true when the list was reloaded.
  * @param {Function}      props.onReorder        Reorder callback, receives id array.
  * @param {Object}        props.fallbackFocusRef Ref to focus after a delete empties the list.
  * @return {Object} PlansTable component.
@@ -140,27 +140,29 @@ export function PlansTable( {
 		onReorderRef.current = onReorder;
 	}, [ onReorder ] );
 
-	// The plan the delete confirmation is open for, and where focus goes once
-	// a delete removes its row: the row now at that index, else the last row,
-	// else the fallback target when the list is empty.
+	// The plan the delete confirmation is open for, and where focus goes when it
+	// closes: back to that row's actions. After a delete, once the row is gone,
+	// the row now at that index, else the last row, else the fallback target
+	// when the list is empty.
 	const [ deleteTarget, setDeleteTarget ] = useState( null );
+	const confirmIndexRef = useRef( -1 );
 	const pendingFocusRef = useRef( null );
 	const isConfirmOpenRef = useRef( false );
 
-	const focusAfterDelete = useCallback( () => {
+	const focusAfterConfirm = useCallback( () => {
 		const pending = pendingFocusRef.current;
 		const wrapper = wrapperRef.current;
 		const current = localPlansRef.current;
 		if ( ! pending || ! wrapper || isConfirmOpenRef.current ) {
 			return;
 		}
-		// Wait until the deleted plan is gone from the data and from the
-		// rendered rows (DataViews renders rows after the data changes).
+		// Wait until a deleted plan is gone from the data, and the rendered
+		// rows match the data (DataViews renders rows after the data changes).
 		const rows = wrapper.querySelectorAll(
 			'.dataviews-view-table tbody tr'
 		);
 		if (
-			current.some( ( plan ) => plan.id === pending.id ) ||
+			current.some( ( plan ) => plan.id === pending.removedId ) ||
 			rows.length !== current.length
 		) {
 			return;
@@ -173,20 +175,36 @@ export function PlansTable( {
 		target?.focus();
 	}, [ fallbackFocusRef ] );
 
-	const focusAfterDeleteRef = useRef( focusAfterDelete );
 	useEffect( () => {
-		focusAfterDeleteRef.current = focusAfterDelete;
 		isConfirmOpenRef.current = deleteTarget !== null;
-		focusAfterDelete();
-	}, [ focusAfterDelete, localPlans, deleteTarget ] );
+		focusAfterConfirm();
+	}, [ focusAfterConfirm, localPlans, deleteTarget ] );
+
+	const openConfirm = useCallback( ( plan ) => {
+		pendingFocusRef.current = null;
+		confirmIndexRef.current = localPlansRef.current.findIndex(
+			( item ) => item.id === plan.id
+		);
+		setDeleteTarget( plan );
+	}, [] );
+
+	const closeConfirm = useCallback( () => {
+		// A delete has set its own target; a close without one returns to the row.
+		if ( ! pendingFocusRef.current ) {
+			pendingFocusRef.current = { index: confirmIndexRef.current };
+		}
+		setDeleteTarget( null );
+	}, [] );
 
 	const confirmDelete = useCallback(
 		async ( plan ) => {
-			const index = localPlansRef.current.findIndex(
-				( item ) => item.id === plan.id
-			);
-			await onDelete( plan );
-			pendingFocusRef.current = { id: plan.id, index };
+			const isReloaded = await onDelete( plan );
+			// When the list could not be reloaded the plan stays listed, so
+			// focus returns to its row rather than waiting for it to go.
+			pendingFocusRef.current = {
+				index: confirmIndexRef.current,
+				removedId: isReloaded ? plan.id : undefined,
+			};
 		},
 		[ onDelete ]
 	);
@@ -221,10 +239,7 @@ export function PlansTable( {
 				label: __( 'Delete', 'woocommerce-subscriptions-lite' ),
 				icon: <Icon icon={ trash } />,
 				isDestructive: true,
-				callback: ( items ) => {
-					pendingFocusRef.current = null;
-					setDeleteTarget( items[ 0 ] );
-				},
+				callback: ( items ) => openConfirm( items[ 0 ] ),
 			},
 			{
 				id: 'move-up',
@@ -250,7 +265,7 @@ export function PlansTable( {
 				callback: ( items ) => move( items[ 0 ], 'down' ),
 			},
 		],
-		[ move, onEdit, localPlans ]
+		[ move, onEdit, openConfirm, localPlans ]
 	);
 
 	// HTML5 drag-and-drop, wired outside JSX because DataViews owns its DOM.
@@ -315,7 +330,7 @@ export function PlansTable( {
 
 		const handleRowsChanged = () => {
 			stampRows();
-			focusAfterDeleteRef.current();
+			focusAfterConfirm();
 		};
 
 		const handleDragEnd = () => {
@@ -351,7 +366,7 @@ export function PlansTable( {
 			wrapper.removeEventListener( 'dragover', handleDragOver );
 			wrapper.removeEventListener( 'dragend', handleDragEnd );
 		};
-	}, [] );
+	}, [ focusAfterConfirm ] );
 
 	const tableView = useMemo(
 		() => ( {
@@ -393,7 +408,7 @@ export function PlansTable( {
 			{ deleteTarget && (
 				<DeletePlanModal
 					plan={ deleteTarget }
-					onClose={ () => setDeleteTarget( null ) }
+					onClose={ closeConfirm }
 					onDelete={ confirmDelete }
 				/>
 			) }

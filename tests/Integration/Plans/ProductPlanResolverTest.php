@@ -446,9 +446,11 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ $on_all_plans ], $resolver->get_off_sale_product_ids( $plan_id ), 'Another extension\'s plan does not count.' );
 
 		$second_id = $this->make_plan( 'week' )->get_id();
+		ProductPlanResolver::reset(); // A later request.
 		$this->assertSame( [], $resolver->get_off_sale_product_ids( $plan_id ), 'A second Lite plan keeps it on sale.' );
 
 		$this->delete_plan( $second_id );
+		ProductPlanResolver::reset(); // A later request.
 		$this->assertSame( [ $on_all_plans ], $resolver->get_off_sale_product_ids( $plan_id ) );
 	}
 

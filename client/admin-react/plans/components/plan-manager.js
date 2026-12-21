@@ -141,21 +141,22 @@ export function PlanManager() {
 				showSuccess(
 					__( 'Plan deleted.', 'woocommerce-subscriptions-lite' )
 				);
-				await reload();
 			} catch ( deleteError ) {
-				const message = getSaveErrorMessages(
-					deleteError,
-					__(
-						'The plan could not be deleted.',
-						'woocommerce-subscriptions-lite'
-					)
-				).join( ' ' );
-				showError( message );
-				// The confirmation shows the same message inline.
-				throw new Error( message );
+				// The confirmation shows the reason inline.
+				throw new Error(
+					getSaveErrorMessages(
+						deleteError,
+						__(
+							'The plan could not be deleted.',
+							'woocommerce-subscriptions-lite'
+						)
+					).join( ' ' )
+				);
 			}
+
+			return reload();
 		},
-		[ deletePlan, reload, showError, showSuccess ]
+		[ deletePlan, reload, showSuccess ]
 	);
 
 	const handleReorder = useCallback(

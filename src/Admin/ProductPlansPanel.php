@@ -400,15 +400,17 @@ final class ProductPlansPanel {
 			$plan_ids           = [];
 		} else {
 			$applicability_mode = ProductApplicability::MODE_INHERIT_SELECT;
-			if ( [] === $plan_ids ) {
-				// Empty select submission: reuse the stored selection instead of
-				// detaching every plan. The store's set() contract stays honest -
-				// the retain decision is this panel's save mapping.
-				$plan_ids = $store->get( $product->get_id() )->get_plan_ids();
-			}
 		}
 
 		try {
+			if ( ProductApplicability::MODE_INHERIT_SELECT === $applicability_mode && [] === $plan_ids ) {
+				// Empty select submission: reuse the stored selection instead of
+				// detaching every plan, minus deleted plans, whose ids stay in meta
+				// and which the panel no longer lists. The store's set() contract
+				// stays honest - the retain decision is this panel's save mapping.
+				$plan_ids = self::get_existing_plan_ids( $store->get( $product->get_id() )->get_plan_ids() );
+			}
+
 			$store->set(
 				$product->get_id(),
 				new ProductApplicability( $applicability_mode, $plan_ids, $allow_one_time )
@@ -430,6 +432,41 @@ final class ProductPlansPanel {
 			self::log_read_failure( sprintf( 'failed to read the plans to save product %d', $product->get_id() ), $e );
 			WC_Admin_Meta_Boxes::add_error( __( 'The subscription plans could not be saved right now. Please try again.', 'woocommerce-subscriptions-lite' ) );
 		}
+	}
+
+	/**
+	 * The ids, in their order, that are still Lite plans.
+	 *
+	 * @param array<int, int> $plan_ids Plan ids.
+	 * @return array<int, int> The ids of plans that exist.
+	 * @throws RuntimeException When the plans cannot be read.
+	 */
+	private static function get_existing_plan_ids( array $plan_ids ): array {
+		if ( [] === $plan_ids ) {
+			return [];
+		}
+
+		$existing = [];
+		foreach (
+			Plans::list(
+				[
+					'extension_slug' => Package::EXTENSION_SLUG,
+					'ids'            => $plan_ids,
+					'limit'          => count( $plan_ids ),
+				]
+			) as $plan
+		) {
+			$existing[ $plan->get_id() ] = true;
+		}
+
+		return array_values(
+			array_filter(
+				$plan_ids,
+				static function ( int $plan_id ) use ( $existing ): bool {
+					return isset( $existing[ $plan_id ] );
+				}
+			)
+		);
 	}
 
 	/**

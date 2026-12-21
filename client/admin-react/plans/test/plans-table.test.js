@@ -100,7 +100,7 @@ describe( 'PlansTable delete action', () => {
 	beforeEach( () => {
 		fetchOffSaleProducts.mockReset();
 		fetchOffSaleProducts.mockResolvedValue( { products: [], total: 0 } );
-		onDelete = jest.fn( () => Promise.resolve() );
+		onDelete = jest.fn( () => Promise.resolve( true ) );
 		fallbackFocusRef = createRef();
 		container = document.createElement( 'div' );
 		document.body.appendChild( container );
@@ -126,13 +126,32 @@ describe( 'PlansTable delete action', () => {
 		expect( document.body.textContent ).not.toContain( 'Delete plan?' );
 	} );
 
-	it( 'closes without deleting on Cancel', async () => {
+	it( 'closes without deleting on Cancel and returns focus to the row actions', async () => {
 		await render( PLANS );
-		await openDelete( 0 );
+		await openDelete( 1 );
 		await click( modalButton( 'Cancel' ) );
 
 		expect( onDelete ).not.toHaveBeenCalled();
 		expect( document.body.textContent ).not.toContain( 'Delete plan?' );
+		expect( document.activeElement ).toBe( actionsButtons()[ 1 ] );
+	} );
+
+	it( 'returns focus to the row actions when closed with Escape', async () => {
+		await render( PLANS );
+		await openDelete( 1 );
+		await act( async () => {
+			document.querySelector( '.components-modal__frame' ).dispatchEvent(
+				new window.KeyboardEvent( 'keydown', {
+					key: 'Escape',
+					bubbles: true,
+				} )
+			);
+			// Escape closes after the modal's exit animation, or its timeout.
+			await new Promise( ( resolve ) => setTimeout( resolve, 500 ) );
+		} );
+
+		expect( document.body.textContent ).not.toContain( 'Delete plan?' );
+		expect( document.activeElement ).toBe( actionsButtons()[ 1 ] );
 	} );
 
 	it( 'focuses the next row actions after a delete removes the row', async () => {
@@ -142,6 +161,23 @@ describe( 'PlansTable delete action', () => {
 		await render( [ PLANS[ 1 ] ] );
 
 		expect( document.activeElement ).toBe( actionsButtons()[ 0 ] );
+	} );
+
+	it( 'returns focus to the row and moves it no later when the list could not be reloaded', async () => {
+		onDelete = jest.fn( () => Promise.resolve( false ) );
+		await render( PLANS );
+		await openDelete( 1 );
+		await click( modalButton( 'Delete' ) );
+
+		expect( document.activeElement ).toBe( actionsButtons()[ 1 ] );
+
+		const elsewhere = document.createElement( 'button' );
+		document.body.appendChild( elsewhere );
+		elsewhere.focus();
+		await render( [ PLANS[ 0 ] ] );
+
+		expect( document.activeElement ).toBe( elsewhere );
+		elsewhere.remove();
 	} );
 
 	it( 'focuses the fallback target after deleting the last plan', async () => {

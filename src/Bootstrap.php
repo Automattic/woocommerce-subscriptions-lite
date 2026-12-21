@@ -81,8 +81,9 @@ final class Bootstrap {
 		// the engine's plans REST route (REST requests are not is_admin()).
 		Pricing\PlanWriteValidation::register();
 
-		// Plans: the REST route that saves Lite's plan display order, used by
-		// the plans manager (REST requests are not is_admin()).
+		// Plans: the REST routes the plans manager uses, one that saves Lite's
+		// plan display order and one that lists the products a plan delete takes
+		// off sale (REST requests are not is_admin()).
 		Plans\PlanOrderController::register();
 		Plans\OffSaleProductsController::register();
 

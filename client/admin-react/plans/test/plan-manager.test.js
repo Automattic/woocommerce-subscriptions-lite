@@ -3,7 +3,8 @@
  *
  * Renders the real manager, hooks and notices store against a mocked REST
  * client. Asserts a delete sends the forced DELETE, shows its notice and reloads
- * the list, that a refused delete shows the refusal's reasons and rejects, and
+ * the list, that a refused delete rejects with the refusal's reasons and no
+ * snackbar (the confirmation shows them inline), and
  * that a save matching any loaded plan is held back as a duplicate. The table
  * and modal are stubs exposing the row actions and a save button.
  */
@@ -41,8 +42,8 @@ jest.mock( '../components/plans-table', () => ( {
 					data-plan-id={ plan.id }
 					onClick={ () => {
 						deleteResult = onDelete( plan ).then(
-							() => 'resolved',
-							() => 'rejected'
+							( isReloaded ) => ( { isReloaded } ),
+							( error ) => ( { rejected: error.message } )
 						);
 					} }
 				>
@@ -206,20 +207,21 @@ describe( 'PlanManager', () => {
 				method: 'DELETE',
 			},
 		] );
-		await expect( deleteResult ).resolves.toBe( 'resolved' );
+		await expect( deleteResult ).resolves.toEqual( { isReloaded: true } );
 		expect( getNotices( 'success' ) ).toEqual( [ 'Plan deleted.' ] );
 		expect( getListCalls().length ).toBe( listsBefore + 1 );
 	} );
 
-	it( 'shows every reason when a delete is refused and rejects', async () => {
+	it( 'rejects with every reason when a delete is refused, for the confirmation to show', async () => {
 		deleteResponse = () => Promise.reject( REFUSAL );
 		await render( [ PLAN ] );
 		await click( 'Delete' );
 
-		await expect( deleteResult ).resolves.toBe( 'rejected' );
-		expect( getNotices( 'error' ) ).toEqual( [
-			'billing_policy.period: Must be one of day, week, month, and year. billing_policy.interval: Must be 1 or greater.',
-		] );
+		await expect( deleteResult ).resolves.toEqual( {
+			rejected:
+				'billing_policy.period: Must be one of day, week, month, and year. billing_policy.interval: Must be 1 or greater.',
+		} );
+		expect( getNotices( 'error' ) ).toEqual( [] );
 	} );
 
 	it( 'falls back to its own message when a delete fails without reasons', async () => {
@@ -227,10 +229,10 @@ describe( 'PlanManager', () => {
 		await render( [ PLAN ] );
 		await click( 'Delete' );
 
-		await expect( deleteResult ).resolves.toBe( 'rejected' );
-		expect( getNotices( 'error' ) ).toEqual( [
-			'The plan could not be deleted.',
-		] );
+		await expect( deleteResult ).resolves.toEqual( {
+			rejected: 'The plan could not be deleted.',
+		} );
+		expect( getNotices( 'error' ) ).toEqual( [] );
 	} );
 
 	it( 'does not save an edit that matches another loaded plan', async () => {
