@@ -2,7 +2,7 @@
  * PlanManager - orchestrates the plan list, editor modal, and CRUD.
  */
 
-import { useCallback, useMemo, useState } from '@wordpress/element';
+import { useCallback, useMemo, useRef, useState } from '@wordpress/element';
 import { Button, Flex, FlexItem, Notice } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { plus } from '@wordpress/icons';
@@ -38,6 +38,7 @@ const CLOSED_EDITOR = {
 export function PlanManager() {
 	const [ view, setView ] = useState( DEFAULT_VIEW );
 	const [ editor, setEditor ] = useState( CLOSED_EDITOR );
+	const addPlanButtonRef = useRef( null );
 
 	const definitions = useMemo(
 		() => normalizeDefinitions( config.definitions ),
@@ -142,16 +143,16 @@ export function PlanManager() {
 				);
 				await reload();
 			} catch ( deleteError ) {
-				showError(
-					getSaveErrorMessages(
-						deleteError,
-						__(
-							'The plan could not be deleted.',
-							'woocommerce-subscriptions-lite'
-						)
-					).join( ' ' )
-				);
-				throw deleteError;
+				const message = getSaveErrorMessages(
+					deleteError,
+					__(
+						'The plan could not be deleted.',
+						'woocommerce-subscriptions-lite'
+					)
+				).join( ' ' );
+				showError( message );
+				// The confirmation shows the same message inline.
+				throw new Error( message );
 			}
 		},
 		[ deletePlan, reload, showError, showSuccess ]
@@ -204,11 +205,13 @@ export function PlanManager() {
 					onEdit={ openEdit }
 					onDelete={ handleDelete }
 					onReorder={ handleReorder }
+					fallbackFocusRef={ addPlanButtonRef }
 				/>
 
 				<Flex className="wc-subscriptions-lite-plans__add-plan-button">
 					<FlexItem>
 						<Button
+							ref={ addPlanButtonRef }
 							variant="secondary"
 							icon={ plus }
 							onClick={ openCreate }

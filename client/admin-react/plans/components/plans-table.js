@@ -87,17 +87,18 @@ function useTableFields( registry, definitions ) {
 }
 
 /**
- * @param {Object}        props                Component props.
- * @param {Array}         props.plans          Loaded plans for the current page.
- * @param {Array<Object>} props.registry       Field descriptors.
- * @param {Object}        props.definitions    Normalized engine definitions.
- * @param {Object}        props.view           DataViews view state.
- * @param {Function}      props.onChangeView   View change handler.
- * @param {Object}        props.paginationInfo Pagination info.
- * @param {boolean}       props.isLoading      Whether the list is loading.
- * @param {Function}      props.onEdit         Edit callback.
- * @param {Function}      props.onDelete       Delete callback; the confirmation awaits it.
- * @param {Function}      props.onReorder      Reorder callback, receives id array.
+ * @param {Object}        props                  Component props.
+ * @param {Array}         props.plans            Loaded plans for the current page.
+ * @param {Array<Object>} props.registry         Field descriptors.
+ * @param {Object}        props.definitions      Normalized engine definitions.
+ * @param {Object}        props.view             DataViews view state.
+ * @param {Function}      props.onChangeView     View change handler.
+ * @param {Object}        props.paginationInfo   Pagination info.
+ * @param {boolean}       props.isLoading        Whether the list is loading.
+ * @param {Function}      props.onEdit           Edit callback.
+ * @param {Function}      props.onDelete         Delete callback; the confirmation awaits it.
+ * @param {Function}      props.onReorder        Reorder callback, receives id array.
+ * @param {Object}        props.fallbackFocusRef Ref to focus after a delete empties the list.
  * @return {Object} PlansTable component.
  */
 export function PlansTable( {
@@ -111,6 +112,7 @@ export function PlansTable( {
 	onEdit,
 	onDelete,
 	onReorder,
+	fallbackFocusRef,
 } ) {
 	const { fields, columnIds } = useTableFields( registry, definitions );
 
@@ -137,6 +139,57 @@ export function PlansTable( {
 	useEffect( () => {
 		onReorderRef.current = onReorder;
 	}, [ onReorder ] );
+
+	// The plan the delete confirmation is open for, and where focus goes once
+	// a delete removes its row: the row now at that index, else the last row,
+	// else the fallback target when the list is empty.
+	const [ deleteTarget, setDeleteTarget ] = useState( null );
+	const pendingFocusRef = useRef( null );
+	const isConfirmOpenRef = useRef( false );
+
+	const focusAfterDelete = useCallback( () => {
+		const pending = pendingFocusRef.current;
+		const wrapper = wrapperRef.current;
+		const current = localPlansRef.current;
+		if ( ! pending || ! wrapper || isConfirmOpenRef.current ) {
+			return;
+		}
+		// Wait until the deleted plan is gone from the data and from the
+		// rendered rows (DataViews renders rows after the data changes).
+		const rows = wrapper.querySelectorAll(
+			'.dataviews-view-table tbody tr'
+		);
+		if (
+			current.some( ( plan ) => plan.id === pending.id ) ||
+			rows.length !== current.length
+		) {
+			return;
+		}
+		pendingFocusRef.current = null;
+		const row = rows[ Math.min( pending.index, rows.length - 1 ) ];
+		const target =
+			row?.querySelector( '.dataviews-all-actions-button' ) ??
+			fallbackFocusRef?.current;
+		target?.focus();
+	}, [ fallbackFocusRef ] );
+
+	const focusAfterDeleteRef = useRef( focusAfterDelete );
+	useEffect( () => {
+		focusAfterDeleteRef.current = focusAfterDelete;
+		isConfirmOpenRef.current = deleteTarget !== null;
+		focusAfterDelete();
+	}, [ focusAfterDelete, localPlans, deleteTarget ] );
+
+	const confirmDelete = useCallback(
+		async ( plan ) => {
+			const index = localPlansRef.current.findIndex(
+				( item ) => item.id === plan.id
+			);
+			await onDelete( plan );
+			pendingFocusRef.current = { id: plan.id, index };
+		},
+		[ onDelete ]
+	);
 
 	const move = useCallback(
 		( plan, direction ) => {
@@ -168,17 +221,10 @@ export function PlansTable( {
 				label: __( 'Delete', 'woocommerce-subscriptions-lite' ),
 				icon: <Icon icon={ trash } />,
 				isDestructive: true,
-				modalHeader: __(
-					'Delete plan?',
-					'woocommerce-subscriptions-lite'
-				),
-				RenderModal: ( { items, closeModal } ) => (
-					<DeletePlanModal
-						items={ items }
-						closeModal={ closeModal }
-						onDelete={ onDelete }
-					/>
-				),
+				callback: ( items ) => {
+					pendingFocusRef.current = null;
+					setDeleteTarget( items[ 0 ] );
+				},
 			},
 			{
 				id: 'move-up',
@@ -204,7 +250,7 @@ export function PlansTable( {
 				callback: ( items ) => move( items[ 0 ], 'down' ),
 			},
 		],
-		[ move, onDelete, onEdit, localPlans ]
+		[ move, onEdit, localPlans ]
 	);
 
 	// HTML5 drag-and-drop, wired outside JSX because DataViews owns its DOM.
@@ -267,6 +313,11 @@ export function PlansTable( {
 			setLocalPlans( next );
 		};
 
+		const handleRowsChanged = () => {
+			stampRows();
+			focusAfterDeleteRef.current();
+		};
+
 		const handleDragEnd = () => {
 			if ( draggedIndexRef.current === null ) {
 				return;
@@ -287,7 +338,7 @@ export function PlansTable( {
 
 		stampRows();
 		// childList only: re-stamping attributes must not retrigger it.
-		const observer = new window.MutationObserver( stampRows );
+		const observer = new window.MutationObserver( handleRowsChanged );
 		observer.observe( wrapper, { childList: true, subtree: true } );
 
 		wrapper.addEventListener( 'dragstart', handleDragStart );
@@ -339,6 +390,13 @@ export function PlansTable( {
 				     filters, view config, pagination) with just the table. */ }
 				<DataViews.Layout />
 			</DataViews>
+			{ deleteTarget && (
+				<DeletePlanModal
+					plan={ deleteTarget }
+					onClose={ () => setDeleteTarget( null ) }
+					onDelete={ confirmDelete }
+				/>
+			) }
 		</div>
 	);
 }

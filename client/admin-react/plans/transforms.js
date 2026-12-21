@@ -47,12 +47,10 @@ export function planToFormData( registry, plan = {} ) {
  * @return {Object} Engine REST payload.
  */
 export function formDataToPayload( registry, formData, plan = null ) {
-	const base = { extension_slug: config.extensionSlug };
-
 	return registry.reduce(
 		( acc, field ) =>
 			field.toPayload ? field.toPayload( formData, acc, plan ) : acc,
-		base
+		{ extension_slug: config.extensionSlug }
 	);
 }
 
