@@ -28,7 +28,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\ProductPage;
 use RuntimeException;
 use WC_Product;
 use WC_Product_Variation;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 
 defined( 'ABSPATH' ) || exit;
@@ -50,9 +50,9 @@ final class VariationPlanData {
 	 *
 	 * Returns the payload untouched when the parent resolves no plans (the
 	 * picker is absent, nothing consumes the map), and when the plans cannot be
-	 * read (logged; the next variation reads again). The resolver keeps the plan
-	 * list for the request, so a parent's variations share one read. Plans
-	 * without an id cannot be keyed and are skipped.
+	 * read (logged once per product; the next variation reads again). The
+	 * resolver keeps the plan list for the request, so a parent's variations
+	 * share one read. Plans without an id cannot be keyed and are skipped.
 	 *
 	 * @param array<string, mixed> $data      Variation payload WooCommerce emits.
 	 * @param WC_Product           $product   Parent variable product.
@@ -64,10 +64,7 @@ final class VariationPlanData {
 		try {
 			$plans = ( new ProductPlanResolver() )->get_plans_for_product( $product_id );
 		} catch ( RuntimeException $e ) {
-			wc_get_logger()->error(
-				sprintf( 'VariationPlanData: failed to read the plans of product %d: %s', $product_id, $e->getMessage() ),
-				[ 'source' => Package::EXTENSION_SLUG ]
-			);
+			PlanReadFailureLog::log( 'product:' . $product_id, sprintf( 'VariationPlanData: failed to read the plans for product %d', $product_id ), $e );
 			return $data;
 		}
 

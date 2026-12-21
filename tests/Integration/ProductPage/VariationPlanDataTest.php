@@ -210,4 +210,16 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$next = $data->filter_available_variation( [], $parent, $this->variation_of( $parent, '20.00' ) );
 		$this->assertSame( [ (int) $plan->get_id() ], array_keys( $next['subscriptions_lite']['option_html'] ) );
 	}
+
+	public function test_a_parent_whose_plans_cannot_be_read_logs_once(): void {
+		$this->discounted_plan();
+		$parent = $this->subscribable_parent();
+		$this->capture_log();
+
+		$this->fail_every_query( self::plan_read() );
+		$this->dispatch_payload( [], $parent, $this->variation_of( $parent, '30.00' ) );
+		$this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
+
+		$this->assertCount( 1, $this->logged_sources_of( sprintf( 'VariationPlanData: failed to read the plans for product %d:', $parent->get_id() ) ) );
+	}
 }
