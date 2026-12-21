@@ -155,26 +155,20 @@ final class CartPlanHooks {
 		}
 		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : [];
 		$plan_id        = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
-		if ( null === $plan_id ) {
-			if ( ! $this->resolver->needs_plan( $product_id ) ) {
-				return $passed;
-			}
-			try {
+		try {
+			if ( null === $plan_id ) {
+				if ( ! $this->resolver->needs_plan( $product_id ) ) {
+					return $passed;
+				}
 				$default_plan_id = $this->get_default_plan_id( $product_id, $cart_item_data );
-			} catch ( RuntimeException $e ) {
-				PlanReadFailureLog::log( '', sprintf( 'CartPlanHooks: failed to read the plans of product %d on add to cart', $product_id ), $e );
-				wc_add_notice( self::get_add_failed_message(), 'error' );
+				if ( null !== $default_plan_id ) {
+					return $passed;
+				}
+				/* translators: %s: product name */
+				$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
+				wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
 				return false;
 			}
-			if ( null !== $default_plan_id ) {
-				return $passed;
-			}
-			/* translators: %s: product name */
-			$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
-			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
-			return false;
-		}
-		try {
 			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( '', sprintf( 'CartPlanHooks: failed to read the plans of product %d on add to cart', $product_id ), $e );
