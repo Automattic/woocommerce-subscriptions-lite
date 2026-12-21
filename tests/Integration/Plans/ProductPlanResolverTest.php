@@ -280,12 +280,9 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 
 	public function test_products_that_pick_the_same_plans_share_one_plans_read(): void {
 		$this->make_plan();
-		$first  = $this->make_product();
-		$second = $this->make_product();
-		$store  = new ApplicabilityStore();
-		$store->set( $first, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$store->set( $second, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], true ) );
-		$reads = 0;
+		$first  = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$second = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL );
+		$reads  = 0;
 		$this->count_plan_reads( $reads );
 
 		$resolver = new ProductPlanResolver();
@@ -299,9 +296,8 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 	public function test_another_site_reads_its_own_plans(): void {
 		global $blog_id;
 		$this->make_plan();
-		$product_id = $this->make_product();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$reads = 0;
+		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$reads      = 0;
 		$this->count_plan_reads( $reads );
 		$resolver = new ProductPlanResolver();
 		$resolver->get_plans_for_product( $product_id );
@@ -319,9 +315,8 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 
 	public function test_a_failed_plans_read_throws_and_is_not_kept(): void {
 		$plan_id    = $this->make_plan()->get_id();
-		$product_id = $this->make_product();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$resolver = new ProductPlanResolver();
+		$product_id = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$resolver   = new ProductPlanResolver();
 
 		$this->fail_next_query( self::plan_read() );
 		try {
@@ -337,9 +332,8 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 	public function test_reset_forgets_the_kept_plan_lists(): void {
 		$kept_id     = $this->make_plan()->get_id();
 		$archived_id = $this->make_plan( 'week' )->get_id();
-		$product_id  = $this->make_product();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$resolver = new ProductPlanResolver();
+		$product_id  = $this->make_product_on( ProductApplicability::MODE_INHERIT_ALL, [], true );
+		$resolver    = new ProductPlanResolver();
 		$resolver->get_plans_for_product( $product_id );
 
 		$this->set_plan_status( $archived_id, PlanStatus::ARCHIVED );
@@ -398,7 +392,6 @@ final class ProductPlanResolverTest extends LiteIntegrationTestCase {
 		$this->assertNull( $resolver->get_default_plan( 999999 ), 'Unknown product.' );
 
 		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
-		ProductPlanResolver::reset(); // A later request.
 		$this->assertNull( $resolver->get_default_plan( $no_plan_left ), 'No plan left.' );
 	}
 
