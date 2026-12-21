@@ -108,8 +108,7 @@ final class CatalogPrice {
 		try {
 			return $resolver->get_plans_for_product( $product_id );
 		} catch ( RuntimeException $e ) {
-			$key = $resolver->get_cache_key( $product_id );
-			PlanReadFailureLog::log( $key, sprintf( 'CatalogPrice: failed to read the plans for %s', $key ), $e );
+			PlanReadFailureLog::log( 'product:' . $product_id, sprintf( 'CatalogPrice: failed to read the plans for product %d', $product_id ), $e );
 			return [];
 		}
 	}

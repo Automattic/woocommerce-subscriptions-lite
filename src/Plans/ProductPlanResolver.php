@@ -62,7 +62,7 @@ final class ProductPlanResolver {
 	 * An unknown product resolves to no plans. Otherwise the parent product's
 	 * applicability mode drives the lookup; an empty selection under
 	 * 'inherit_select' resolves to no plans. Read once per request for all products
-	 * with the same {@see self::get_cache_key()}.
+	 * that pick the same plans (the same mode and selection).
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 * @return array<int, PlanView> Plans in display order.
@@ -102,7 +102,7 @@ final class ProductPlanResolver {
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 */
-	public function get_cache_key( int $product_id ): string {
+	private function get_cache_key( int $product_id ): string {
 		$applicability = $this->get_applicability( $product_id );
 		if ( null === $applicability ) {
 			return ProductApplicability::MODE_DISABLE;

@@ -83,8 +83,7 @@ final class AddToCartButton {
 		try {
 			$plans = $resolver->get_plans_for_product( $product->get_id() );
 		} catch ( RuntimeException $e ) {
-			$key = $resolver->get_cache_key( $product->get_id() );
-			PlanReadFailureLog::log( $key, sprintf( 'AddToCartButton: failed to read the plans for %s', $key ), $e );
+			PlanReadFailureLog::log( 'product:' . $product->get_id(), sprintf( 'AddToCartButton: failed to read the plans for product %d', $product->get_id() ), $e );
 			return $text;
 		}
 
@@ -207,8 +206,7 @@ final class AddToCartButton {
 		try {
 			$plan = $resolver->get_default_plan( $product->get_id() );
 		} catch ( RuntimeException $e ) {
-			$key = $resolver->get_cache_key( $product->get_id() );
-			PlanReadFailureLog::log( $key, sprintf( 'AddToCartButton: failed to read the plans for %s', $key ), $e );
+			PlanReadFailureLog::log( 'product:' . $product->get_id(), sprintf( 'AddToCartButton: failed to read the plans for product %d', $product->get_id() ), $e );
 			return false;
 		}
 

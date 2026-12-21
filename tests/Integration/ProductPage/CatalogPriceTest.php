@@ -196,7 +196,7 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$html = $product->get_price_html();
 
 		$this->assertSame( self::woocommerce_price_html( $product ), $html );
-		$this->assertTrue( $this->has_logged( 'CatalogPrice: failed to read the plans for inherit_all:' ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'CatalogPrice: failed to read the plans for product %d:', $product->get_id() ) ) );
 		$this->assertSame( [ Package::EXTENSION_SLUG ], array_values( array_unique( $this->logged_sources_of( 'CatalogPrice:' ) ) ) );
 	}
 
