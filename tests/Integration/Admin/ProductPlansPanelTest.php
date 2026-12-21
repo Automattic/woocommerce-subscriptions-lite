@@ -132,6 +132,34 @@ final class ProductPlansPanelTest extends LiteIntegrationTestCase {
 		$this->assertSame( ProductPlansPanel::PANEL_ID, $tab['target'] );
 		$this->assertContains( 'show_if_simple', $tab['class'] );
 		$this->assertContains( 'show_if_variable', $tab['class'] );
+		$this->assertNotContains( 'hide_if_simple', $tab['class'] );
+		$this->assertNotContains( 'hide_if_variable', $tab['class'] );
+	}
+
+	public function test_add_tab_hides_the_tab_for_core_types_lite_does_not_support(): void {
+		$tab = ( new ProductPlansPanel() )->add_tab( [] )[ ProductPlansPanel::TAB_ID ];
+
+		$this->assertContains( 'hide_if_grouped', $tab['class'] );
+		$this->assertContains( 'hide_if_external', $tab['class'] );
+	}
+
+	/**
+	 * A container type (Product Bundles here) copies `show_if_simple` onto its own
+	 * type unless the tab already hides for it, so the tab must carry `hide_if_bundle`.
+	 */
+	public function test_add_tab_hides_the_tab_for_a_type_another_plugin_registers(): void {
+		add_filter(
+			'product_type_selector',
+			static function ( array $types ): array {
+				$types['bundle'] = 'Product bundle';
+				return $types;
+			}
+		);
+
+		$tab = ( new ProductPlansPanel() )->add_tab( [] )[ ProductPlansPanel::TAB_ID ];
+
+		$this->assertContains( 'hide_if_bundle', $tab['class'] );
+		$this->assertNotContains( 'show_if_bundle', $tab['class'] );
 	}
 
 	public function test_register_binds_the_tab_panel_save_and_asset_hooks(): void {
