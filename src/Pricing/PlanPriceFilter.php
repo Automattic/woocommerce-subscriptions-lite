@@ -1,6 +1,9 @@
 <?php
 /**
- * CartItemPlanPrice - a cart item's price on its plan.
+ * PlanPriceFilter - a product object's price on a plan.
+ *
+ * It applies a plan's price to the product objects it was given: cart item products, and the
+ * product page clones that `ProductPage\PlanChoicePrices` renders.
  *
  * The plan is applied inside WooCommerce's price filters at priority 99, as Premium does: the
  * plan's unit price on the price the earlier filters produced. A filter that runs after
@@ -8,40 +11,39 @@
  * after the totals, gives the same price, and a price another plugin sets is the new base.
  *
  * The filter gets only the product, and a cart item keeps its plan id beside its product, not
- * on it. So {@see CartPlanHooks} maps each cart item's product object to its plan's calculator
- * here, where it has both. Premium stores the plan on the product object instead; Lite keeps
- * it off the object, which needs no dynamic property and no meta that a save could write.
+ * on it. So each caller maps a product object to its plan's calculator here, where it has
+ * both. Premium stores the plan on the product object instead; Lite keeps it off the object,
+ * which needs no dynamic property and no meta that a save could write.
  *
- * @package Automattic\WooCommerce\SubscriptionsLite\Cart
+ * @package Automattic\WooCommerce\SubscriptionsLite\Pricing
  */
 
 declare( strict_types=1 );
 
-namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
+namespace Automattic\WooCommerce\SubscriptionsLite\Pricing;
 
 use SplObjectStorage;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * The plans of the cart item products in this request, and the price filter that applies them.
+ * The plans of the product objects priced in this request, and the price filter that applies them.
  */
-final class CartItemPlanPrice {
+final class PlanPriceFilter {
 
 	/**
-	 * The plan's price calculator of each cart item's product. Keyed by the object, as each cart item
-	 * has its own, so two cart items of one product keep their own plans; holding it keeps its id
-	 * from being reused.
+	 * The plan's price calculator of each product object. Keyed by the object, as each cart item
+	 * or clone has its own, so two objects of one product keep their own plans; holding it keeps
+	 * its id from being reused.
 	 *
 	 * @var SplObjectStorage<WC_Product, PriceCalculator>
 	 */
 	private $calculators;
 
 	/**
-	 * Start with no cart item products.
+	 * Start with no product objects.
 	 */
 	public function __construct() {
 		$this->calculators = new SplObjectStorage();
@@ -56,27 +58,27 @@ final class CartItemPlanPrice {
 	}
 
 	/**
-	 * Price a cart item's product on a plan.
+	 * Price a product object on a plan.
 	 *
-	 * @param WC_Product $product The cart item's product object.
-	 * @param PlanView   $plan    The cart item's plan.
+	 * @param WC_Product $product The product object.
+	 * @param PlanView   $plan    The plan.
 	 */
 	public function set_plan( WC_Product $product, PlanView $plan ): void {
 		$this->calculators[ $product ] = PriceCalculator::for_plan( $plan );
 	}
 
 	/**
-	 * Price a cart item's product at its own price again.
+	 * Price a product object at its own price again.
 	 *
-	 * @param WC_Product $product The cart item's product object.
+	 * @param WC_Product $product The product object.
 	 */
 	public function remove_plan( WC_Product $product ): void {
 		unset( $this->calculators[ $product ] );
 	}
 
 	/**
-	 * The plan's unit price for a cart item's product on a plan; any other product, and a
-	 * product without a price, keeps the filtered price.
+	 * The plan's unit price for a product object on a plan; any other product, and a product
+	 * without a price, keeps the filtered price.
 	 *
 	 * The arguments are untyped and checked here, because a filter guarantees no types.
 	 *

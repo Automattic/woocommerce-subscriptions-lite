@@ -18,7 +18,7 @@
  *     filter.
  *  3. `woocommerce_add_to_cart` (19), `woocommerce_cart_loaded_from_session` (5) and
  *     `woocommerce_before_calculate_totals` - update the plan of each cart item's product
- *     object in {@see CartItemPlanPrice}, once other plugins' per-item filters have run, so
+ *     object in {@see PlanPriceFilter}, once other plugins' per-item filters have run, so
  *     every read of its price gives the plan's cycle-1 recurring amount and cart, checkout,
  *     and the order total reflect what the picker promised. The plan id sits beside the
  *     product on the cart item, not on it, and the price filter sees only the product.
@@ -60,6 +60,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\PlanPriceFilter;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -88,7 +89,7 @@ final class CartPlanHooks {
 	/**
 	 * The plans the cart item products are priced on.
 	 *
-	 * @var CartItemPlanPrice
+	 * @var PlanPriceFilter
 	 */
 	private $cart_item_prices;
 
@@ -107,7 +108,7 @@ final class CartPlanHooks {
 	 */
 	public function __construct( ?ProductPlanResolver $resolver = null ) {
 		$this->resolver         = $resolver ?? new ProductPlanResolver();
-		$this->cart_item_prices = new CartItemPlanPrice();
+		$this->cart_item_prices = new PlanPriceFilter();
 	}
 
 	/**
@@ -258,7 +259,7 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Set the plan of a cart item's product object ({@see CartItemPlanPrice}), or remove it when
+	 * Set the plan of a cart item's product object ({@see PlanPriceFilter}), or remove it when
 	 * the cart item has no plan or its plan is no longer available. A plan that cannot be read
 	 * leaves the cart item as it is, without throwing, and records it so checkout is refused; a
 	 * later read that succeeds clears the record.
@@ -316,7 +317,7 @@ final class CartPlanHooks {
 	/**
 	 * Append the cadence to the classic cart/checkout unit price
 	 * ("$21.60 every 1 month"). The price value is already the line's plan price
-	 * ({@see CartItemPlanPrice}).
+	 * ({@see PlanPriceFilter}).
 	 *
 	 * @param string               $price_html Formatted price HTML.
 	 * @param array<string, mixed> $cart_item  Cart item row.

@@ -105,7 +105,7 @@ final class StoreApiExtension {
 			return [];
 		}
 
-		// The cart item's product is priced on its plan (`Cart\CartItemPlanPrice`): the amount the cart charges.
+		// The cart item's product is priced on its plan (`Pricing\PlanPriceFilter`): the amount the cart charges.
 		$product = $cart_item['data'] ?? null;
 
 		return [
