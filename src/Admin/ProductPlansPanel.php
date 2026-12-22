@@ -30,6 +30,7 @@ use RuntimeException;
 use WC_Admin_Meta_Boxes;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
@@ -349,8 +350,8 @@ final class ProductPlansPanel {
 	 * carry applicability (the panel markup renders for every type, so its
 	 * fields post even when the tab is hidden). Mode and scope pass an
 	 * allow-list with tampered values falling back to the defaults
-	 * (one-time, all). An empty select-scope submission keeps the previously
-	 * stored plan ids (mode and allow-one-time still save): clearing every
+	 * (one-time, all). An empty select-scope submission keeps the stored plans
+	 * that still exist (mode and allow-one-time still save): clearing every
 	 * checkbox is treated as "nothing chosen yet", not as detaching all
 	 * plans. Never throws: core fires
 	 * `woocommerce_admin_process_product_object` unwrapped, so an exception
@@ -408,7 +409,15 @@ final class ProductPlansPanel {
 				// detaching every plan, minus deleted plans, whose ids stay in meta
 				// and which the panel no longer lists. The store's set() contract
 				// stays honest - the retain decision is this panel's save mapping.
-				$plan_ids = self::get_existing_plan_ids( $store->get( $product->get_id() )->get_plan_ids() );
+				$stored_ids = $store->get( $product->get_id() )->get_plan_ids();
+				$lite_plans = Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
+				$lite_ids   = array_map(
+					static function ( PlanView $plan ): int {
+						return $plan->get_id();
+					},
+					$lite_plans
+				);
+				$plan_ids   = array_values( array_intersect( $stored_ids, $lite_ids ) );
 			}
 
 			$store->set(
@@ -432,41 +441,6 @@ final class ProductPlansPanel {
 			self::log_read_failure( sprintf( 'failed to read the plans to save product %d', $product->get_id() ), $e );
 			WC_Admin_Meta_Boxes::add_error( __( 'The subscription plans could not be saved right now. Please try again.', 'woocommerce-subscriptions-lite' ) );
 		}
-	}
-
-	/**
-	 * The ids, in their order, that are still Lite plans.
-	 *
-	 * @param array<int, int> $plan_ids Plan ids.
-	 * @return array<int, int> The ids of plans that exist.
-	 * @throws RuntimeException When the plans cannot be read.
-	 */
-	private static function get_existing_plan_ids( array $plan_ids ): array {
-		if ( [] === $plan_ids ) {
-			return [];
-		}
-
-		$existing = [];
-		foreach (
-			Plans::list(
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'ids'            => $plan_ids,
-					'limit'          => count( $plan_ids ),
-				]
-			) as $plan
-		) {
-			$existing[ $plan->get_id() ] = true;
-		}
-
-		return array_values(
-			array_filter(
-				$plan_ids,
-				static function ( int $plan_id ) use ( $existing ): bool {
-					return isset( $existing[ $plan_id ] );
-				}
-			)
-		);
 	}
 
 	/**

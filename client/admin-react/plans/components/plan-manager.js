@@ -143,15 +143,14 @@ export function PlanManager() {
 				);
 			} catch ( deleteError ) {
 				// The confirmation shows the reason inline.
-				throw new Error(
-					getSaveErrorMessages(
-						deleteError,
-						__(
-							'The plan could not be deleted.',
-							'woocommerce-subscriptions-lite'
-						)
-					).join( ' ' )
+				const messages = getSaveErrorMessages(
+					deleteError,
+					__(
+						'The plan could not be deleted.',
+						'woocommerce-subscriptions-lite'
+					)
 				);
+				throw new Error( messages.join( ' ' ) );
 			}
 
 			return reload();
