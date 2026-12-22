@@ -70,6 +70,7 @@ $wcsl_context = (string) wp_json_encode(
 	class="<?php echo esc_attr( $wcsl_picker_classes ); ?>"
 	data-wp-interactive="woocommerce-subscriptions-lite/plan-picker"
 	data-wp-context="<?php echo esc_attr( $wcsl_context ); ?>"
+	data-wcsl-product-id="<?php echo esc_attr( (string) $wcsl_product_id ); ?>"
 	<?php if ( $is_variable ) : ?>
 		data-wp-init="callbacks.initVariationBridge"
 	<?php else : ?>

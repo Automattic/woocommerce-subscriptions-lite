@@ -225,6 +225,7 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertSame( 2, substr_count( $html, 'type="radio"' ) );
 		$this->assertStringNotContainsString( 'wc-subscriptions-lite-plan-picker__mode-label', $html );
 		$this->assertStringContainsString( 'data-wp-init="callbacks.initPriceBridge"', $html );
+		$this->assertStringContainsString( sprintf( 'data-wcsl-product-id="%d"', $product->get_id() ), $html, 'The script finds the product\'s price markers by its id.' );
 	}
 
 	public function test_a_variable_product_starts_with_no_plan_prices_and_the_subscribe_label(): void {
@@ -410,5 +411,37 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( '', ( new PlanPicker() )->render( $product ) );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
+	}
+
+	public function test_server_directive_processing_keeps_the_painted_state_of_a_product_sold_both_ways(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+
+		$html = wp_interactivity_process_directives( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe &amp; save</span>#', $html );
+		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html, 'The plans block stays hidden on the one-time option.' );
+		$this->assertMatchesRegularExpression( '/<select[^>]*\sdisabled/s', $html, 'The plan select stays disabled on the one-time option.' );
+	}
+
+	public function test_server_directive_processing_keeps_the_painted_state_of_a_subscription_only_product(): void {
+		$this->make_policy_plan( null );
+		$product = $this->subscribable_product( WC_Product_Simple::class, false );
+
+		$html = wp_interactivity_process_directives( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertMatchesRegularExpression( '#data-wp-text="state.subscribeLabel">Subscribe</p>#', $html );
+		$this->assertDoesNotMatchRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html );
+		$this->assertDoesNotMatchRegularExpression( '/<select[^>]*\sdisabled/s', $html );
+	}
+
+	public function test_server_directive_processing_keeps_a_variable_product_s_picker_hidden(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product( WC_Product_Variable::class );
+
+		$html = wp_interactivity_process_directives( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__body"[^>]*\shidden/s', $html );
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe</span>#', $html );
 	}
 }

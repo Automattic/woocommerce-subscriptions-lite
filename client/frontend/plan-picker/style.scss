@@ -34,10 +34,16 @@
 		margin: 0 0 variables.$grid-unit-05;
 	}
 
+	&__mode-label {
+		margin: 0 0 variables.$grid-unit-10;
+	}
+
 	&__select {
-		// Block-level, so no inline line-box leading pads the gap above.
+		// Block-level, so no inline line-box leading pads the gap above;
+		// the form's full width, so a long plan name shows whole.
 		display: block;
 		max-width: 100%;
+		width: 100%;
 	}
 
 	&__noscript {

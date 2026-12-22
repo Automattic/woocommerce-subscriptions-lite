@@ -36,6 +36,11 @@ defined( 'ABSPATH' ) || exit;
 final class PlanPicker {
 
 	/**
+	 * The picker's Interactivity API store namespace.
+	 */
+	const STORE_NAMESPACE = 'woocommerce-subscriptions-lite/plan-picker';
+
+	/**
 	 * Script-module id for the Interactivity API view module.
 	 */
 	const MODULE_ID = 'woocommerce-subscriptions-lite/plan-picker-view';
@@ -110,6 +115,7 @@ final class PlanPicker {
 
 		$applicability = ( new ApplicabilityStore() )->get( $product_id );
 		$is_variable   = 'variable' === $product->get_type();
+		self::seed_server_state();
 
 		ob_start();
 		wc_get_template(
@@ -132,6 +138,38 @@ final class PlanPicker {
 		);
 
 		return (string) ob_get_clean();
+	}
+
+	/**
+	 * The store's derived state for WordPress's server-side directive processing, which runs on
+	 * block themes: without it `data-wp-bind` and `data-wp-text` read undefined state and drop the
+	 * server-painted `hidden`, `disabled` and label. Each getter mirrors view.js's on the context.
+	 */
+	private static function seed_server_state(): void {
+		wp_interactivity_state(
+			self::STORE_NAMESPACE,
+			[
+				'isOneTime'      => static function (): bool {
+					$context = wp_interactivity_get_context();
+
+					return 'one-time' === ( $context['mode'] ?? '' );
+				},
+				'isPickerHidden' => static function (): bool {
+					$context = wp_interactivity_get_context();
+
+					return ! empty( $context['isVariable'] ) && empty( $context['variationChosen'] );
+				},
+				'subscribeLabel' => static function (): string {
+					$context = wp_interactivity_get_context();
+					$plan_id = (string) ( $context['planId'] ?? '' );
+					$labels  = (array) ( $context['labels'] ?? [] );
+
+					return ! empty( $context['plans'][ $plan_id ]['saves'] )
+						? (string) ( $labels['subscribeAndSave'] ?? '' )
+						: (string) ( $labels['subscribe'] ?? '' );
+				},
+			]
+		);
 	}
 
 	/**
