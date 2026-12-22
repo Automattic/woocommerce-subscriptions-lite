@@ -91,6 +91,19 @@ final class PlanDisplayPrice {
 	}
 
 	/**
+	 * Whether a plan's display price is lower than the one-time display price, compared at the
+	 * store's price decimals so float noise never reads as a saving.
+	 *
+	 * @param float $plan_price     The plan's display price.
+	 * @param float $one_time_price The one-time display price.
+	 */
+	public static function is_lower_display_price( float $plan_price, float $one_time_price ): bool {
+		$decimals = wc_get_price_decimals();
+
+		return round( $plan_price, $decimals ) < round( $one_time_price, $decimals );
+	}
+
+	/**
 	 * The plan with the lowest price; a tie keeps the earlier plan in display order.
 	 */
 	public function get_base_plan(): PlanView {

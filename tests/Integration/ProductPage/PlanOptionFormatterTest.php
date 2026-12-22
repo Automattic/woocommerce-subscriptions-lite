@@ -406,4 +406,28 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( "\u{2014}", $html );
 		$this->assertStringNotContainsString( '&mdash;', $html );
 	}
+
+	public function test_format_plan_price_without_a_crossed_out_price(): void {
+		$html = PlanOptionFormatter::format_plan_price( 18.0, null, '' );
+
+		$this->assertSame( '$18.00', self::as_text( $html ) );
+		$this->assertStringContainsString( 'woocommerce-Price-amount', $html );
+		$this->assertStringNotContainsString( '<del', $html );
+	}
+
+	public function test_format_plan_price_crosses_out_the_given_price(): void {
+		$html = PlanOptionFormatter::format_plan_price( 18.0, 20.0, '' );
+
+		$this->assertSame( wc_format_sale_price( 20.0, 18.0 ), $html );
+		$this->assertMatchesRegularExpression( '#<del[^>]*>.*20\.00.*</del>#s', $html );
+		$this->assertMatchesRegularExpression( '#<ins[^>]*>.*18\.00.*</ins>#s', $html );
+	}
+
+	public function test_format_plan_price_appends_the_suffix(): void {
+		$suffix = ' <small class="woocommerce-price-suffix">incl. VAT</small>';
+
+		$html = PlanOptionFormatter::format_plan_price( 18.0, 20.0, $suffix );
+
+		$this->assertStringEndsWith( $suffix, $html );
+	}
 }

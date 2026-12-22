@@ -135,4 +135,25 @@ final class PlanDisplayPriceTest extends LiteIntegrationTestCase {
 		$this->assertFalse( $prices->has_differing_savings() );
 		$this->assertEqualsWithDelta( 5.5, $prices->get_base_plan_saving(), 0.0001 );
 	}
+
+	public function test_is_lower_display_price_needs_a_lower_shown_price(): void {
+		$this->assertTrue( PlanDisplayPrice::is_lower_display_price( 17.99, 18.0 ), 'Lower by a cent.' );
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 18.0, 18.0 ), 'Equal.' );
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 18.01, 18.0 ), 'Higher.' );
+	}
+
+	public function test_is_lower_display_price_ignores_float_noise_below_the_store_decimals(): void {
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 17.999999, 18.0 ) );
+	}
+
+	public function test_is_lower_display_price_rounds_at_the_store_decimals(): void {
+		add_filter(
+			'wc_get_price_decimals',
+			static function () {
+				return 0;
+			}
+		);
+
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 17.6, 18.0 ), 'Both show as 18.' );
+	}
 }

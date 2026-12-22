@@ -64,6 +64,25 @@ final class PlanOptionFormatter {
 	}
 
 	/**
+	 * A plan's price on the product page: the crossed-out price followed by the plan price when a
+	 * crossed-out price is given (`wc_format_sale_price()`), else the plan price alone, then the
+	 * price suffix as given. No cadence. Unfiltered; the caller decides whether to cross out.
+	 * Carries wc_price() HTML.
+	 *
+	 * @param float      $plan_display_price The plan's price at the tax display price.
+	 * @param float|null $crossed_out_price  The one-time price to cross out, or null for none.
+	 * @param string     $suffix             The product's price suffix HTML for the plan price.
+	 * @return string Price HTML; escape with wp_kses_post() when rendering.
+	 */
+	public static function format_plan_price( float $plan_display_price, ?float $crossed_out_price, string $suffix ): string {
+		$price = null === $crossed_out_price
+			? wc_price( $plan_display_price )
+			: wc_format_sale_price( $crossed_out_price, $plan_display_price );
+
+		return $price . $suffix;
+	}
+
+	/**
 	 * Catalog price of a product sold only on plans: the base (cheapest) plan's display price
 	 * and cadence (`$18.00 / month`), led by WooCommerce's "From:" text when the product has
 	 * several plans, and followed by the store's price display suffix. Carries wc_price() HTML.
