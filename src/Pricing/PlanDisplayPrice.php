@@ -81,16 +81,6 @@ final class PlanDisplayPrice {
 	}
 
 	/**
-	 * One plan's unit price on the product's current price, at the tax display price.
-	 *
-	 * @param PlanView   $plan    Plan.
-	 * @param WC_Product $product Product the plan applies to.
-	 */
-	public static function get( PlanView $plan, WC_Product $product ): float {
-		return ( new self( [ $plan ], $product ) )->get_base_plan_price();
-	}
-
-	/**
 	 * Whether a plan's display price is lower than the one-time display price, compared at the
 	 * store's price decimals so float noise never reads as a saving.
 	 *

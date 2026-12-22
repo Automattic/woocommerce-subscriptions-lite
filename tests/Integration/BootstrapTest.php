@@ -79,7 +79,7 @@ final class BootstrapTest extends LiteIntegrationTestCase {
 		);
 		$this->assertTrue(
 			$this->hook_has_callback_on( 'woocommerce_available_variation', VariationPlanData::class ),
-			'Variation payloads carry the per-plan option HTML.'
+			'Variation payloads carry the per-plan prices.'
 		);
 		$this->assertTrue(
 			$this->hook_has_callback_on( 'woocommerce_get_price_html', ProductPagePrice::class ),

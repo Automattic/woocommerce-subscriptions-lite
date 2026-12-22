@@ -59,7 +59,7 @@ final class Bootstrap {
 		}
 
 		// Product detail page: the plan picker on the add-to-cart form and the
-		// per-variation option HTML in variation payloads. Both register
+		// per-variation plan prices in variation payloads. Both register
 		// unconditionally - variation payloads are also assembled in admin
 		// contexts (product previews).
 		ProductPage\PlanPicker::register();

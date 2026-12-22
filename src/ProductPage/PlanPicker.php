@@ -24,7 +24,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\ProductPage;
 
 use RuntimeException;
 use WC_Product;
-use WC_Product_Variable;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
@@ -110,6 +109,7 @@ final class PlanPicker {
 		}
 
 		$applicability = ( new ApplicabilityStore() )->get( $product_id );
+		$is_variable   = 'variable' === $product->get_type();
 
 		ob_start();
 		wc_get_template(
@@ -117,11 +117,13 @@ final class PlanPicker {
 			[
 				'product'           => $product,
 				'plans'             => $plans,
-				// A variable product seeds the first paint from its cheapest visible
-				// variation; variation selection swaps in the per-variation strings
-				// from the variation payload.
-				'price_product'     => $this->get_price_product( $product ),
-				'is_variable'       => 'variable' === $product->get_type(),
+				// A variable product's plan prices come with the chosen variation's data.
+				'plan_choices'      => $is_variable ? [] : PlanChoicePrices::get_plan_choices( $plans, $product ),
+				'labels'            => [
+					'subscribe'          => __( 'Subscribe', 'woocommerce-subscriptions-lite' ),
+					'subscribe_and_save' => __( 'Subscribe & save', 'woocommerce-subscriptions-lite' ),
+				],
+				'is_variable'       => $is_variable,
 				'one_time_allowed'  => $applicability->allows_one_time(),
 				'plan_select_label' => $this->plan_select_label( $product ),
 			],
@@ -130,25 +132,6 @@ final class PlanPicker {
 		);
 
 		return (string) ob_get_clean();
-	}
-
-	/**
-	 * The product whose price seeds the option strings: for a variable product its cheapest
-	 * visible variation, so tax follows that variation's tax class; otherwise the product.
-	 *
-	 * @param WC_Product $product Product the picker is rendering.
-	 */
-	private function get_price_product( WC_Product $product ): WC_Product {
-		if ( ! $product instanceof WC_Product_Variable ) {
-			return $product;
-		}
-
-		// Visible variations' prices, sorted cheapest first.
-		$prices       = $product->get_variation_prices( true );
-		$variation_id = array_key_first( $prices['price'] ?? [] );
-		$variation    = null === $variation_id ? null : wc_get_product( $variation_id );
-
-		return $variation instanceof WC_Product ? $variation : $product;
 	}
 
 	/**
