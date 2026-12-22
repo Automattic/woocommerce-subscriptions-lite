@@ -123,6 +123,11 @@ final class Bootstrap {
 		Privacy\Exporter::register();
 		Privacy\Eraser::register();
 
+		// Settings: the form of the settings page and the REST route of its record. WordPress
+		// serves the form over REST too, and REST requests are not is_admin().
+		Settings\SettingsForm::register();
+		Settings\SettingsController::register();
+
 		// Admin (back office only): the WooCommerce > Subscriptions list + detail
 		// page, its Renew now / Cancel handlers (Lite's renewal and cancel flows)
 		// and its add-note handler.
@@ -132,7 +137,7 @@ final class Bootstrap {
 			Admin\RowActionController::register();
 			Admin\NoteController::register();
 
-			// Register the WooCommerce Settings > Subscriptions tab (plans manager).
+			// The settings page (plans manager) and the WooCommerce settings tab leading to it.
 			Admin\SettingsPage::register();
 
 			// Product edit screen: the Subscriptions product-data tab writing
