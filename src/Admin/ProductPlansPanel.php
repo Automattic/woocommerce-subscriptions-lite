@@ -116,18 +116,36 @@ final class ProductPlansPanel {
 	}
 
 	/**
-	 * Add the Subscriptions tab to the product-data metabox. The `show_if_*`
-	 * classes make WooCommerce's product-type JS show the tab for simple and
-	 * variable products only - the two types that may carry applicability.
+	 * Add the Subscriptions tab to the product-data metabox, shown only for the
+	 * product types that may carry applicability. Every other registered type
+	 * gets a `hide_if_*` class: container plugins (Product Bundles, Composite
+	 * Products, Mix and Match) copy `show_if_simple` to their own type unless
+	 * the element already hides for it, and WooCommerce applies `hide_if_*` last.
 	 *
 	 * @param array<string, array<string, mixed>> $tabs Existing tab definitions.
 	 * @return array<string, array<string, mixed>> Tabs with the Subscriptions entry.
 	 */
 	public function add_tab( array $tabs ): array {
+		$unsupported = array_diff( array_keys( wc_get_product_types() ), ApplicabilityStore::SUPPORTED_PRODUCT_TYPES );
+		$classes     = array_merge(
+			array_map(
+				static function ( string $type ): string {
+					return 'show_if_' . $type;
+				},
+				ApplicabilityStore::SUPPORTED_PRODUCT_TYPES
+			),
+			array_map(
+				static function ( $type ): string {
+					return 'hide_if_' . $type;
+				},
+				$unsupported
+			)
+		);
+
 		$tabs[ self::TAB_ID ] = [
 			'label'    => __( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
 			'target'   => self::PANEL_ID,
-			'class'    => [ 'show_if_simple', 'show_if_variable' ],
+			'class'    => $classes,
 			'priority' => 65,
 		];
 
