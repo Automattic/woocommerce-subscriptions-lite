@@ -4,6 +4,7 @@
 
 import { Notice } from '@wordpress/components';
 import { RawHTML } from '@wordpress/element';
+import { decodeEntities } from '@wordpress/html-entities';
 
 /**
  * @param {Object} props      Component props.
@@ -11,9 +12,16 @@ import { RawHTML } from '@wordpress/element';
  * @return {Object} RenewalGatewayNotice component.
  */
 export function RenewalGatewayNotice( { item } ) {
+	const message = item.renewal_gateway_notice;
+
 	return (
-		<Notice status="warning" isDismissible={ false }>
-			<RawHTML>{ item.renewal_gateway_notice }</RawHTML>
+		<Notice
+			status="warning"
+			isDismissible={ false }
+			// Notice announces HTML without its tags, but with its entities as they are.
+			spokenMessage={ decodeEntities( message ) }
+		>
+			<RawHTML>{ message }</RawHTML>
 		</Notice>
 	);
 }

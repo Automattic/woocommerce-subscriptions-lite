@@ -29,8 +29,6 @@ defined( 'ABSPATH' ) || exit;
  */
 final class SettingsPage {
 
-	const CAPABILITY = 'manage_woocommerce';
-
 	/**
 	 * Slug of the WooCommerce settings tab that leads to the page.
 	 *
@@ -60,7 +58,8 @@ final class SettingsPage {
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-admin-react';
 
 	/**
-	 * Register WordPress hooks.
+	 * Register WordPress hooks. Must run before `plugins_loaded` priority 9, when WooCommerce
+	 * reads the feature flag to decide whether to load the screen.
 	 */
 	public static function register(): void {
 		$instance = new self();
@@ -83,7 +82,7 @@ final class SettingsPage {
 	 */
 	public function add_screen_feature( $features ): array {
 		$features = is_array( $features ) ? $features : [];
-		if ( self::is_settings_request() && ! in_array( self::SCREEN_FEATURE, $features, true ) ) {
+		if ( self::is_settings_request() ) {
 			$features[] = self::SCREEN_FEATURE;
 		}
 

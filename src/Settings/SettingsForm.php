@@ -39,14 +39,15 @@ final class SettingsForm {
 	public static function register(): void {
 		$instance = new self();
 
+		add_action( 'init', [ $instance, 'register_script_module' ] );
 		add_action( 'wp_entity_fields_api_init', [ $instance, 'register_fields' ] );
 		add_filter( 'get_entity_view_config_woo_settings_subscriptions_general', [ $instance, 'add_form_layout' ] );
 	}
 
 	/**
-	 * Register the page's fields with WordPress.
+	 * Register the script module with the JavaScript parts of the fields.
 	 */
-	public function register_fields(): void {
+	public function register_script_module(): void {
 		$asset_path = Package::get_path() . '/build/modules/settings-fields.asset.php';
 		$asset      = is_readable( $asset_path ) ? require $asset_path : [
 			'dependencies' => [],
@@ -59,7 +60,12 @@ final class SettingsForm {
 			$asset['dependencies'],
 			$asset['version']
 		);
+	}
 
+	/**
+	 * Register the page's fields with WordPress. They have no labels: the layout shows none.
+	 */
+	public function register_fields(): void {
 		wp_register_entity_fields(
 			Package::EXTENSION_SLUG,
 			self::ENTITY_KIND,
@@ -68,13 +74,9 @@ final class SettingsForm {
 				[
 					'id'       => 'renewal_gateway_notice',
 					'type'     => 'text',
-					'label'    => __( 'Payment method warning', 'woocommerce-subscriptions-lite' ),
 					'readOnly' => true,
 				],
-				[
-					'id'    => 'plans',
-					'label' => __( 'Storewide subscription plans', 'woocommerce-subscriptions-lite' ),
-				],
+				[ 'id' => 'plans' ],
 			],
 			self::FIELDS_MODULE_ID
 		);

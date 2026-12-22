@@ -2,8 +2,7 @@
 /**
  * Integration tests for the settings page's form.
  *
- * The fields and the layout are read back through WordPress's own REST routes, the way the
- * settings screen loads them.
+ * The fields, their script module and the layout are read back from WordPress.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -28,32 +27,15 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $fields[0]['readOnly'], 'The warning is not a setting.' );
 		$this->assertSame( [ 'woocommerce-subscriptions-lite/settings-fields' ], array_column( $modules, 'id' ) );
 		$this->assertSame( [ 'renewal_gateway_notice', 'plans' ], $modules[0]['fields'] );
+
+		$module = wp_script_modules()->get_registered( $modules[0]['id'] );
+		$this->assertNotNull( $module, 'WordPress loads the module by this id.' );
+		$this->assertStringEndsWith( '/build/modules/settings-fields.js', $module['src'] );
 	}
 
 	public function test_the_layout_puts_the_warning_above_the_plans_card(): void {
-		$config = new class() {
-			/**
-			 * What the layout merged.
-			 *
-			 * @var array
-			 */
-			public $merged = [];
+		[ $notice, $card ] = wp_get_entity_view_config( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME )['form']['fields'];
 
-			/**
-			 * Record the merge, like WordPress's view config container.
-			 *
-			 * @param array $config Config to merge.
-			 */
-			public function merge( array $config ): self {
-				$this->merged = $config;
-				return $this;
-			}
-		};
-
-		$result = apply_filters( 'get_entity_view_config_woo_settings_subscriptions_general', $config );
-
-		$this->assertSame( $config, $result );
-		[ $notice, $card ] = $config->merged['form']['fields'];
 		$this->assertSame( 'renewal_gateway_notice', $notice['id'] );
 		$this->assertSame( 'card', $card['layout']['type'] );
 		$this->assertSame( 'Storewide subscription plans', $card['label'] );

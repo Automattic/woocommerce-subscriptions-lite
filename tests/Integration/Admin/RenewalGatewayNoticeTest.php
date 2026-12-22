@@ -12,8 +12,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RenewalGatewayNotice;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product_Simple;
 
@@ -34,17 +32,6 @@ final class RenewalGatewayNoticeTest extends LiteIntegrationTestCase {
 		parent::tear_down();
 	}
 
-	/**
-	 * Publish a simple product that sells on every Lite plan.
-	 */
-	private function publish_product_on_plans(): void {
-		$product = new WC_Product_Simple();
-		$product->set_name( 'Coffee beans' );
-		$product->set_regular_price( '24.00' );
-		$product_id = (int) $product->save();
-
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-	}
 
 	/**
 	 * Run the notice's admin_notices callback and return what it prints.

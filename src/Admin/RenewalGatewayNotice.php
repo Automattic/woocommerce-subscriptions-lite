@@ -27,6 +27,8 @@ defined( 'ABSPATH' ) || exit;
  */
 final class RenewalGatewayNotice {
 
+	private const CAPABILITY = 'manage_woocommerce';
+
 	/**
 	 * Register WordPress hooks.
 	 */
@@ -38,7 +40,7 @@ final class RenewalGatewayNotice {
 	 * Print the warning when it applies.
 	 */
 	public function render(): void {
-		if ( ! current_user_can( SettingsPage::CAPABILITY ) || ! self::is_targeted_screen() || ! self::is_needed() ) {
+		if ( ! current_user_can( self::CAPABILITY ) || ! self::is_targeted_screen() || ! self::is_needed() ) {
 			return;
 		}
 

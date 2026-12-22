@@ -1,14 +1,11 @@
 /**
- * Script-modules build (ALL Interactivity API view modules, and the settings
- * page's fields module).
+ * Script-modules build (every script module of the package).
  *
  * Run via `wp-scripts build --experimental-modules --config
  * webpack.modules.config.js`: the flag makes @wordpress/scripts expose its
  * module build variant (ESM output, `@wordpress/interactivity` externalized
  * as an import-mapped dependency), which this config narrows to the
- * Interactivity API view-module entries - the PDP plan picker and the
- * customer-portal store - and the settings page's fields module, and emits
- * into `build/modules/`.
+ * entries below and emits into `build/modules/`.
  *
  * Two deliberate additions over the upstream module variant:
  *

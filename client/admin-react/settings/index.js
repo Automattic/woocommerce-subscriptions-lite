@@ -13,10 +13,6 @@ import { fieldParts } from './field-parts';
  */
 export function registerSettingsPage() {
 	const settings = window.wcSubscriptionsLiteSettings;
-	if ( ! settings ) {
-		return;
-	}
-
 	settings.fieldParts = fieldParts;
 
 	const { entity } = settings;

@@ -1,9 +1,8 @@
 /**
  * useNotifications - snackbar notifications for the plan manager.
  *
- * Dispatches to the WordPress notices store with the snackbar type; the
- * WooCommerce admin layout renders the snackbar queue on settings screens,
- * matching the released plans UI.
+ * Dispatches to the WordPress notices store with the snackbar type; the page
+ * WordPress renders the settings screen in shows the snackbar queue.
  */
 
 import { useCallback } from '@wordpress/element';

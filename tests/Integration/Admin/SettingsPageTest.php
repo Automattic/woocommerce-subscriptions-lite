@@ -27,21 +27,13 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 
 	private const FEATURE = 'experimental-admin-screens';
 
-	/**
-	 * WooCommerce's version before a test changes it.
-	 *
-	 * @var string
-	 */
-	private $wc_version;
-
 	public function set_up(): void {
 		parent::set_up();
-		$this->wc_version = WC()->version;
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 	}
 
 	public function tear_down(): void {
-		WC()->version = $this->wc_version;
+		WC()->version = WC_VERSION;
 		unset( $_GET['page'], $_GET['p'], $_GET['tab'], $GLOBALS['hide_save_button'] );
 		wp_dequeue_script( self::SCRIPT_HANDLE );
 		wp_deregister_script( self::SCRIPT_HANDLE );
@@ -75,7 +67,7 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 
 		add_filter( 'wp_redirect', $intercept );
 		try {
-			( new SettingsPage() )->redirect_from_tab();
+			do_action( 'load-woocommerce_page_wc-settings' ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WordPress's hook name.
 		} catch ( \RuntimeException $e ) {
 			$this->assertSame( 'Redirected.', $e->getMessage() );
 		} finally {
@@ -95,6 +87,8 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_tab_opens_the_settings_page(): void {
+		SettingsPage::register();
+
 		$this->assertSame(
 			admin_url( 'admin.php?page=wc-settings-screen-wp-admin&p=%2Fsettings%2Fsubscriptions%2Fgeneral' ),
 			$this->get_tab_redirect( 'subscriptions' )
@@ -134,27 +128,24 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_site_that_turned_the_screen_on_keeps_it(): void {
-		$page = new SettingsPage();
-
 		$this->request_screen( '/settings/payments/cheque' );
-		$this->assertSame( [ self::FEATURE ], $page->add_screen_feature( [ self::FEATURE ] ) );
 
-		$this->request_screen( '/settings/subscriptions/general' );
-		$this->assertSame( [ self::FEATURE ], $page->add_screen_feature( [ self::FEATURE ] ), 'Not added twice.' );
+		$this->assertSame( [ self::FEATURE ], ( new SettingsPage() )->add_screen_feature( [ self::FEATURE ] ) );
 	}
 
 	public function test_enqueue_assets_only_runs_on_lites_settings(): void {
-		$page = new SettingsPage();
+		SettingsPage::register();
 
 		$this->request_screen( '/settings/payments/cheque' );
-		$page->enqueue_assets();
+		do_action( 'wc-settings-screen-wp-admin_init' ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WooCommerce's hook name.
 		$this->assertFalse( wp_script_is( self::SCRIPT_HANDLE, 'enqueued' ), 'Other settings areas get no Lite assets.' );
 
 		$this->request_screen( '/settings/subscriptions/general' );
 		update_option( PlanOrder::OPTION, [ 7, 3 ] );
-		$page->enqueue_assets();
+		do_action( 'wc-settings-screen-wp-admin_init' ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WooCommerce's hook name.
 
 		$this->assertTrue( wp_script_is( self::SCRIPT_HANDLE, 'enqueued' ) );
+		$this->assertTrue( wp_style_is( self::SCRIPT_HANDLE, 'enqueued' ) );
 		foreach ( [ wp_scripts(), wp_styles() ] as $dependencies ) {
 			$asset = $dependencies->query( self::SCRIPT_HANDLE );
 			$this->assertNotFalse( $asset );

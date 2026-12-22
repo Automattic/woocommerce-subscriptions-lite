@@ -1,8 +1,8 @@
 /**
  * Settings page registration and warning tests.
  *
- * Asserts the entity PHP prints is added to core-data before the screen looks it up, the field
- * parts reach the fields module, and the warning shows only when the record carries one.
+ * Asserts loading the script adds the entity PHP prints to core-data and hands the field parts to
+ * the fields module, both at once because the screen and the module run right after it, and the warning shows only when the record carries one.
  */
 
 // React.act is test-only and not re-exported by @wordpress/element; react
@@ -11,7 +11,9 @@
 import { act } from 'react';
 import { createReduxStore, register } from '@wordpress/data';
 import { createRoot } from '@wordpress/element';
-import { registerSettingsPage } from '..';
+// Notice announces its message with it; @wordpress/components brings it.
+// eslint-disable-next-line import/no-extraneous-dependencies
+import { speak } from '@wordpress/a11y';
 import { fieldParts } from '../field-parts';
 import { PlanManager } from '../../plans/components/plan-manager';
 
@@ -30,6 +32,8 @@ register(
 	} )
 );
 
+jest.mock( '@wordpress/a11y', () => ( { speak: jest.fn() } ) );
+
 jest.mock( '../../plans/components/plan-manager', () => ( {
 	PlanManager: () => null,
 } ) );
@@ -42,39 +46,21 @@ const entity = {
 	meta: { section: { label: 'Settings', url: 'admin.php?page=wc-settings' } },
 };
 
-describe( 'registerSettingsPage', () => {
-	beforeEach( () => {
-		jest.clearAllMocks();
-		jest.resetModules();
-	} );
-
-	afterEach( () => {
-		delete window.wcSubscriptionsLiteSettings;
+describe( 'loading the admin script', () => {
+	beforeAll( () => {
+		window.wcSubscriptionsLiteSettings = { entity };
+		require( '../..' );
 	} );
 
 	it( 'adds the entity PHP prints, titled with its label', () => {
-		window.wcSubscriptionsLiteSettings = { entity };
-
-		registerSettingsPage();
-
+		expect( addEntities ).toHaveBeenCalledTimes( 1 );
 		const [ [ added ] ] = addEntities.mock.calls[ 0 ];
 		expect( added ).toMatchObject( { ...entity, key: 'id' } );
 		expect( added.getTitle() ).toBe( 'Subscriptions' );
 	} );
 
 	it( 'hands the field parts to the fields module', () => {
-		window.wcSubscriptionsLiteSettings = { entity };
-
-		registerSettingsPage();
-
 		expect( require( '../fields-module' ).default ).toBe( fieldParts );
-	} );
-
-	it( 'does nothing on a screen without the settings config', () => {
-		registerSettingsPage();
-
-		expect( addEntities ).not.toHaveBeenCalled();
-		expect( require( '../fields-module' ).default ).toEqual( {} );
 	} );
 } );
 
@@ -92,7 +78,7 @@ describe( 'fieldParts', () => {
 		);
 	} );
 
-	it( 'renders the warning with its link and no dismiss button', () => {
+	it( 'shows and announces the warning, with its link and no dismiss button', () => {
 		const Render = fieldParts.renewal_gateway_notice.render;
 		const container = document.createElement( 'div' );
 		const root = createRoot( container );
@@ -102,19 +88,22 @@ describe( 'fieldParts', () => {
 				<Render
 					item={ {
 						renewal_gateway_notice:
-							'<strong>No sales.</strong> See <a href="/payments">Payments settings</a>.',
+							'<strong>Can&#039;t sell.</strong> See <a href="/payments">Payments settings</a>.',
 					} }
 				/>
 			)
 		);
 
 		expect( container.querySelector( 'strong' ).textContent ).toBe(
-			'No sales.'
+			"Can't sell."
 		);
 		expect( container.querySelector( 'a' ).getAttribute( 'href' ) ).toBe(
 			'/payments'
 		);
 		expect( container.querySelector( 'button' ) ).toBeNull();
+		expect( speak.mock.calls[ 0 ][ 0 ].replace( /<[^>]*>/g, '' ) ).toBe(
+			"Can't sell. See Payments settings."
+		);
 
 		act( () => root.unmount() );
 	} );

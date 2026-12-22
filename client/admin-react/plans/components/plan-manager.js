@@ -193,37 +193,35 @@ export function PlanManager() {
 				</Notice>
 			) }
 
-			<div className="wc-subscriptions-lite-plans__panel">
-				<PlansTable
-					plans={ plans }
-					registry={ registry }
-					definitions={ definitions }
-					view={ view }
-					onChangeView={ setView }
-					paginationInfo={ paginationInfo }
-					isLoading={ isLoading }
-					onEdit={ openEdit }
-					onDelete={ handleDelete }
-					onReorder={ handleReorder }
-					fallbackFocusRef={ addPlanButtonRef }
-				/>
+			<PlansTable
+				plans={ plans }
+				registry={ registry }
+				definitions={ definitions }
+				view={ view }
+				onChangeView={ setView }
+				paginationInfo={ paginationInfo }
+				isLoading={ isLoading }
+				onEdit={ openEdit }
+				onDelete={ handleDelete }
+				onReorder={ handleReorder }
+				fallbackFocusRef={ addPlanButtonRef }
+			/>
 
-				<Flex className="wc-subscriptions-lite-plans__add-plan-button">
-					<FlexItem>
-						<Button
-							ref={ addPlanButtonRef }
-							variant="secondary"
-							icon={ plus }
-							onClick={ openCreate }
-						>
-							{ __(
-								'Add subscription plan',
-								'woocommerce-subscriptions-lite'
-							) }
-						</Button>
-					</FlexItem>
-				</Flex>
-			</div>
+			<Flex className="wc-subscriptions-lite-plans__add-plan-button">
+				<FlexItem>
+					<Button
+						ref={ addPlanButtonRef }
+						variant="secondary"
+						icon={ plus }
+						onClick={ openCreate }
+					>
+						{ __(
+							'Add subscription plan',
+							'woocommerce-subscriptions-lite'
+						) }
+					</Button>
+				</FlexItem>
+			</Flex>
 
 			{ editor.isOpen && (
 				<PlanModal
