@@ -713,7 +713,6 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 
 	/**
 	 * @testWith ["edited"]
-	 *           ["archived"]
 	 *           ["deleted"]
 	 *
 	 * @param string $change What happened to the plan.

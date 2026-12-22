@@ -9,16 +9,6 @@
 import { __ } from '@wordpress/i18n';
 
 export const DEFAULT_DEFINITIONS = {
-	statuses: [
-		{
-			value: 'active',
-			label: __( 'Active', 'woocommerce-subscriptions-lite' ),
-		},
-		{
-			value: 'archived',
-			label: __( 'Archived', 'woocommerce-subscriptions-lite' ),
-		},
-	],
 	billingUnits: [
 		{
 			value: 'day',
@@ -65,7 +55,6 @@ export const DEFAULT_DEFINITIONS = {
  */
 export function normalizeDefinitions( definitions ) {
 	return {
-		statuses: definitions?.statuses || DEFAULT_DEFINITIONS.statuses,
 		billingUnits:
 			definitions?.billing_units || DEFAULT_DEFINITIONS.billingUnits,
 		pricingTypes:

@@ -24,12 +24,12 @@ import {
 	dragHandle,
 	pencil,
 	trash,
-	undo,
 } from '@wordpress/icons';
+import { DeletePlanModal } from './delete-plan-modal';
 
 /**
- * Build DataViews fields from the registry's list columns plus status,
- * prefixed with a synthetic drag-handle (grip) column.
+ * Build DataViews fields from the registry's list columns, prefixed with a
+ * synthetic drag-handle (grip) column.
  *
  * All columns are plain: no sorting, hiding, or filtering affordances -
  * the Lite plan display order is the only ordering.
@@ -80,18 +80,6 @@ function useTableFields( registry, definitions ) {
 				} );
 			} );
 
-		fields.push( {
-			id: 'status',
-			label: __( 'Status', 'woocommerce-subscriptions-lite' ),
-			getValue: ( { item } ) =>
-				definitions.statuses.find(
-					( status ) => status.value === item.status
-				)?.label || item.status,
-			enableSorting: false,
-			enableHiding: false,
-			filterBy: false,
-		} );
-
 		const columnIds = fields.map( ( field ) => field.id );
 
 		return { fields, columnIds };
@@ -99,18 +87,18 @@ function useTableFields( registry, definitions ) {
 }
 
 /**
- * @param {Object}        props                Component props.
- * @param {Array}         props.plans          Loaded plans for the current page.
- * @param {Array<Object>} props.registry       Field descriptors.
- * @param {Object}        props.definitions    Normalized engine definitions.
- * @param {Object}        props.view           DataViews view state.
- * @param {Function}      props.onChangeView   View change handler.
- * @param {Object}        props.paginationInfo Pagination info.
- * @param {boolean}       props.isLoading      Whether the list is loading.
- * @param {Function}      props.onEdit         Edit callback.
- * @param {Function}      props.onArchive      Archive callback.
- * @param {Function}      props.onRestore      Restore callback.
- * @param {Function}      props.onReorder      Reorder callback, receives id array.
+ * @param {Object}        props                  Component props.
+ * @param {Array}         props.plans            Loaded plans for the current page.
+ * @param {Array<Object>} props.registry         Field descriptors.
+ * @param {Object}        props.definitions      Normalized engine definitions.
+ * @param {Object}        props.view             DataViews view state.
+ * @param {Function}      props.onChangeView     View change handler.
+ * @param {Object}        props.paginationInfo   Pagination info.
+ * @param {boolean}       props.isLoading        Whether the list is loading.
+ * @param {Function}      props.onEdit           Edit callback.
+ * @param {Function}      props.onDelete         Delete callback; the confirmation awaits it. Resolves true when the list was reloaded.
+ * @param {Function}      props.onReorder        Reorder callback, receives id array.
+ * @param {Object}        props.fallbackFocusRef Ref to focus after a delete empties the list.
  * @return {Object} PlansTable component.
  */
 export function PlansTable( {
@@ -122,9 +110,9 @@ export function PlansTable( {
 	paginationInfo,
 	isLoading,
 	onEdit,
-	onArchive,
-	onRestore,
+	onDelete,
 	onReorder,
+	fallbackFocusRef,
 } ) {
 	const { fields, columnIds } = useTableFields( registry, definitions );
 
@@ -152,6 +140,75 @@ export function PlansTable( {
 		onReorderRef.current = onReorder;
 	}, [ onReorder ] );
 
+	// The plan the delete confirmation is open for, and where focus goes when it
+	// closes: back to that row's actions. After a delete, once the row is gone,
+	// the row now at that index, else the last row, else the fallback target
+	// when the list is empty.
+	const [ deleteTarget, setDeleteTarget ] = useState( null );
+	const confirmIndexRef = useRef( -1 );
+	const pendingFocusRef = useRef( null );
+	const isConfirmOpenRef = useRef( false );
+
+	const focusAfterConfirm = useCallback( () => {
+		const pending = pendingFocusRef.current;
+		const wrapper = wrapperRef.current;
+		const current = localPlansRef.current;
+		if ( ! pending || ! wrapper || isConfirmOpenRef.current ) {
+			return;
+		}
+		// Wait until a deleted plan is gone from the data, and the rendered
+		// rows match the data (DataViews renders rows after the data changes).
+		const rows = wrapper.querySelectorAll(
+			'.dataviews-view-table tbody tr'
+		);
+		if (
+			current.some( ( plan ) => plan.id === pending.removedId ) ||
+			rows.length !== current.length
+		) {
+			return;
+		}
+		pendingFocusRef.current = null;
+		const row = rows[ Math.min( pending.index, rows.length - 1 ) ];
+		const target =
+			row?.querySelector( '.dataviews-all-actions-button' ) ??
+			fallbackFocusRef?.current;
+		target?.focus();
+	}, [ fallbackFocusRef ] );
+
+	useEffect( () => {
+		isConfirmOpenRef.current = deleteTarget !== null;
+		focusAfterConfirm();
+	}, [ focusAfterConfirm, localPlans, deleteTarget ] );
+
+	const openConfirm = useCallback( ( plan ) => {
+		pendingFocusRef.current = null;
+		confirmIndexRef.current = localPlansRef.current.findIndex(
+			( item ) => item.id === plan.id
+		);
+		setDeleteTarget( plan );
+	}, [] );
+
+	const closeConfirm = useCallback( () => {
+		// A delete has set its own target; a close without one returns to the row.
+		if ( ! pendingFocusRef.current ) {
+			pendingFocusRef.current = { index: confirmIndexRef.current };
+		}
+		setDeleteTarget( null );
+	}, [] );
+
+	const confirmDelete = useCallback(
+		async ( plan ) => {
+			const isReloaded = await onDelete( plan );
+			// When the list could not be reloaded the plan stays listed, so
+			// focus returns to its row rather than waiting for it to go.
+			pendingFocusRef.current = {
+				index: confirmIndexRef.current,
+				removedId: isReloaded ? plan.id : undefined,
+			};
+		},
+		[ onDelete ]
+	);
+
 	const move = useCallback(
 		( plan, direction ) => {
 			const current = localPlansRef.current;
@@ -178,18 +235,11 @@ export function PlansTable( {
 				callback: ( items ) => onEdit( items[ 0 ] ),
 			},
 			{
-				id: 'archive',
-				label: __( 'Archive', 'woocommerce-subscriptions-lite' ),
+				id: 'delete',
+				label: __( 'Delete', 'woocommerce-subscriptions-lite' ),
 				icon: <Icon icon={ trash } />,
-				isEligible: ( item ) => item.status !== 'archived',
-				callback: ( items ) => onArchive( items[ 0 ] ),
-			},
-			{
-				id: 'restore',
-				label: __( 'Restore', 'woocommerce-subscriptions-lite' ),
-				icon: <Icon icon={ undo } />,
-				isEligible: ( item ) => item.status === 'archived',
-				callback: ( items ) => onRestore( items[ 0 ] ),
+				isDestructive: true,
+				callback: ( items ) => openConfirm( items[ 0 ] ),
 			},
 			{
 				id: 'move-up',
@@ -215,7 +265,7 @@ export function PlansTable( {
 				callback: ( items ) => move( items[ 0 ], 'down' ),
 			},
 		],
-		[ move, onArchive, onEdit, onRestore, localPlans ]
+		[ move, onEdit, openConfirm, localPlans ]
 	);
 
 	// HTML5 drag-and-drop, wired outside JSX because DataViews owns its DOM.
@@ -278,6 +328,11 @@ export function PlansTable( {
 			setLocalPlans( next );
 		};
 
+		const handleRowsChanged = () => {
+			stampRows();
+			focusAfterConfirm();
+		};
+
 		const handleDragEnd = () => {
 			if ( draggedIndexRef.current === null ) {
 				return;
@@ -298,7 +353,7 @@ export function PlansTable( {
 
 		stampRows();
 		// childList only: re-stamping attributes must not retrigger it.
-		const observer = new window.MutationObserver( stampRows );
+		const observer = new window.MutationObserver( handleRowsChanged );
 		observer.observe( wrapper, { childList: true, subtree: true } );
 
 		wrapper.addEventListener( 'dragstart', handleDragStart );
@@ -311,7 +366,7 @@ export function PlansTable( {
 			wrapper.removeEventListener( 'dragover', handleDragOver );
 			wrapper.removeEventListener( 'dragend', handleDragEnd );
 		};
-	}, [] );
+	}, [ focusAfterConfirm ] );
 
 	const tableView = useMemo(
 		() => ( {
@@ -350,6 +405,13 @@ export function PlansTable( {
 				     filters, view config, pagination) with just the table. */ }
 				<DataViews.Layout />
 			</DataViews>
+			{ deleteTarget && (
+				<DeletePlanModal
+					plan={ deleteTarget }
+					onClose={ closeConfirm }
+					onDelete={ confirmDelete }
+				/>
+			) }
 		</div>
 	);
 }

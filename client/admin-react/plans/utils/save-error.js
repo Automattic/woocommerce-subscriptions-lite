@@ -51,7 +51,7 @@ function getFieldMessages( errors ) {
 }
 
 /**
- * The messages to show for a failed plan save or status change: one item per
+ * The messages to show for a failed plan save or delete: one item per
  * field from `error.data.errors`, else the sentences in `error.data.params`,
  * else the error's own message; then the message of each fieldless
  * `error.additional_errors` entry. The fallback when nothing is left.

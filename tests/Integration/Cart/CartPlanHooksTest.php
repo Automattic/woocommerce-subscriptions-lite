@@ -17,11 +17,8 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
@@ -530,7 +527,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		WC()->cart->calculate_totals();
 		$this->assertSame( 18.0, self::line_price( $key ) );
 
-		( new PlanRepository() )->delete( $plan_id, Package::EXTENSION_SLUG );
+		$this->delete_plan( $plan_id );
 		WC()->cart->calculate_totals();
 
 		$this->assertSame( 20.0, self::line_price( $key ) );
@@ -562,14 +559,11 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Monthly', $rows[0]['value'] );
 	}
 
-	public function test_a_line_on_an_archived_plan_still_resolves(): void {
+	public function test_a_line_on_a_deleted_plan_has_no_plan_row(): void {
 		$plan = $this->make_plan( 'month', 1 );
-		$this->set_plan_status( $plan->get_id(), PlanStatus::ARCHIVED );
+		$this->delete_plan( $plan->get_id() );
 
-		$rows = ( new CartPlanHooks() )->get_item_data( [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
-
-		$this->assertCount( 1, $rows );
-		$this->assertSame( 'Monthly', $rows[0]['value'] );
+		$this->assertSame( [], ( new CartPlanHooks() )->get_item_data( [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] ) );
 	}
 
 	public function test_a_line_on_a_plan_without_usable_billing_reads_as_one_time(): void {
@@ -771,7 +765,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'can only be purchased on a subscription plan', self::error_notices() );
 
 		foreach ( ( new ApplicabilityStore() )->get( $product_id )->get_plan_ids() as $selected_id ) {
-			$this->set_plan_status( $selected_id, PlanStatus::ARCHIVED );
+			$this->delete_plan( $selected_id );
 		}
 		ProductPlanResolver::reset(); // A later request.
 		$this->assertFalse( apply_filters( 'woocommerce_add_to_cart_validation', true, $product_id, 1 ), 'Not sold one-time when no plan is left either.' );
@@ -875,7 +869,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 			( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
 		}
 		if ( 'deleted' === $how ) {
-			( new PlanRepository() )->delete( $plan_id, Package::EXTENSION_SLUG );
+			$this->delete_plan( $plan_id );
 		}
 		wc_clear_notices();
 

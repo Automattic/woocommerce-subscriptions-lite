@@ -13,7 +13,6 @@ use RuntimeException;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 
@@ -24,8 +23,8 @@ defined( 'ABSPATH' ) || exit;
  *
  * Applicability lives on parent products: a variation id resolves to its
  * parent before the meta is read. The mode drives the engine catalog read -
- * 'disable' yields no plans, 'inherit_all' every active Lite-owned plan,
- * 'inherit_select' the attached plans that are active. Plans without usable
+ * 'disable' yields no plans, 'inherit_all' every Lite plan, 'inherit_select'
+ * the attached plans that exist. Plans without usable
  * billing terms are skipped, and the rest come back in the Lite plan order
  * ({@see PlanOrder}). A plan list read is kept for the request, so every caller
  * shares it.
@@ -57,7 +56,7 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * Resolve the active plans applying to a product.
+	 * Resolve the plans applying to a product.
 	 *
 	 * An unknown product resolves to no plans. Otherwise the parent product's
 	 * applicability mode drives the lookup; an empty selection under
@@ -138,7 +137,7 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * Active plans selected by the product's applicability, oldest id first.
+	 * Plans selected by the product's applicability, oldest id first.
 	 *
 	 * @param int $product_id Product (or variation) id.
 	 * @return array<int, PlanView>
@@ -150,12 +149,7 @@ final class ProductPlanResolver {
 		}
 
 		if ( ProductApplicability::MODE_INHERIT_ALL === $applicability->get_mode() ) {
-			return Plans::list(
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ACTIVE,
-				]
-			);
+			return Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
 		}
 
 		if ( ProductApplicability::MODE_INHERIT_SELECT === $applicability->get_mode() ) {
@@ -164,7 +158,6 @@ final class ProductPlanResolver {
 			return [] === $plan_ids ? [] : Plans::list(
 				[
 					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ACTIVE,
 					'ids'            => $plan_ids,
 					'limit'          => count( $plan_ids ),
 				]
@@ -210,11 +203,47 @@ final class ProductPlanResolver {
 	}
 
 	/**
-	 * A Lite plan by id, in any status, so a cart item keeps its plan when the plan is
-	 * archived after it was added, with billable terms ({@see BillingTerms::from_plan()}).
-	 * Null for a non-positive id, an unknown or foreign plan, or unusable billing. The one
-	 * rule cart pricing, the Store API and checkout share; an order line item keeps the
-	 * plan's terms ({@see PlanSnapshot}).
+	 * Parent products that deleting this plan takes off sale: those sold only on plans
+	 * whose plans ({@see get_plans_for_product()}) are this plan alone. Products on all
+	 * plans count only when this is the only Lite plan. Empty for an unknown or foreign
+	 * plan id, which no product resolves to.
+	 *
+	 * @param int $plan_id Plan id.
+	 * @return array<int, int> Parent product ids.
+	 * @throws RuntimeException When the plans cannot be read.
+	 */
+	public function get_off_sale_product_ids( int $plan_id ): array {
+		$lite_plans = Plans::list(
+			[
+				'extension_slug' => Package::EXTENSION_SLUG,
+				'limit'          => 2,
+			]
+		);
+		$lite_ids   = array_map(
+			static function ( PlanView $plan ): int {
+				return $plan->get_id();
+			},
+			$lite_plans
+		);
+		$candidates = $this->store->get_subscription_only_product_ids_on_plan( $plan_id, [ $plan_id ] === $lite_ids );
+
+		return array_values(
+			array_filter(
+				$candidates,
+				function ( int $product_id ) use ( $plan_id ): bool {
+					$plans = $this->get_plans_for_product( $product_id );
+
+					return 1 === count( $plans ) && $plan_id === $plans[0]->get_id();
+				}
+			)
+		);
+	}
+
+	/**
+	 * A Lite plan by id, while it exists, with billable terms ({@see BillingTerms::from_plan()}).
+	 * Null for a non-positive id, an unknown (deleted) or foreign plan, or unusable billing.
+	 * The one rule cart pricing, the Store API and checkout share; an order line item keeps
+	 * the plan's terms ({@see PlanSnapshot}).
 	 *
 	 * @param int $plan_id Plan id.
 	 */

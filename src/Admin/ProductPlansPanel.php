@@ -30,7 +30,7 @@ use RuntimeException;
 use WC_Admin_Meta_Boxes;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
@@ -167,13 +167,8 @@ final class ProductPlansPanel {
 		$plans         = [];
 		$plans_failed  = false;
 		try {
-			$active_plans = Plans::list(
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ACTIVE,
-				]
-			);
-			$plans        = ( new PlanOrder() )->sort( $active_plans );
+			$lite_plans = Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
+			$plans      = ( new PlanOrder() )->sort( $lite_plans );
 		} catch ( RuntimeException $e ) {
 			$plans_failed = true;
 			self::log_read_failure( sprintf( 'failed to read the plans for the panel of product %d', $product_id ), $e );
@@ -373,8 +368,8 @@ final class ProductPlansPanel {
 	 * carry applicability (the panel markup renders for every type, so its
 	 * fields post even when the tab is hidden). Mode and scope pass an
 	 * allow-list with tampered values falling back to the defaults
-	 * (one-time, all). An empty select-scope submission keeps the previously
-	 * stored plan ids (mode and allow-one-time still save): clearing every
+	 * (one-time, all). An empty select-scope submission keeps the stored plans
+	 * that still exist (mode and allow-one-time still save): clearing every
 	 * checkbox is treated as "nothing chosen yet", not as detaching all
 	 * plans. Never throws: core fires
 	 * `woocommerce_admin_process_product_object` unwrapped, so an exception
@@ -424,15 +419,25 @@ final class ProductPlansPanel {
 			$plan_ids           = [];
 		} else {
 			$applicability_mode = ProductApplicability::MODE_INHERIT_SELECT;
-			if ( [] === $plan_ids ) {
-				// Empty select submission: reuse the stored selection instead of
-				// detaching every plan. The store's set() contract stays honest -
-				// the retain decision is this panel's save mapping.
-				$plan_ids = $store->get( $product->get_id() )->get_plan_ids();
-			}
 		}
 
 		try {
+			if ( ProductApplicability::MODE_INHERIT_SELECT === $applicability_mode && [] === $plan_ids ) {
+				// Empty select submission: reuse the stored selection instead of
+				// detaching every plan, minus deleted plans, whose ids stay in meta
+				// and which the panel no longer lists. The store's set() contract
+				// stays honest - the retain decision is this panel's save mapping.
+				$stored_ids = $store->get( $product->get_id() )->get_plan_ids();
+				$lite_plans = Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
+				$lite_ids   = array_map(
+					static function ( PlanView $plan ): int {
+						return $plan->get_id();
+					},
+					$lite_plans
+				);
+				$plan_ids   = array_values( array_intersect( $stored_ids, $lite_ids ) );
+			}
+
 			$store->set(
 				$product->get_id(),
 				new ProductApplicability( $applicability_mode, $plan_ids, $allow_one_time )
