@@ -21,6 +21,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\CustomerActions;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrderController;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PlanWriteValidation;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker;
+use Automattic\WooCommerce\SubscriptionsLite\ProductPage\ProductPagePrice;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\VariationPlanData;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ContractDueHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
@@ -79,6 +80,10 @@ final class BootstrapTest extends LiteIntegrationTestCase {
 		$this->assertTrue(
 			$this->hook_has_callback_on( 'woocommerce_available_variation', VariationPlanData::class ),
 			'Variation payloads carry the per-plan option HTML.'
+		);
+		$this->assertTrue(
+			$this->hook_has_callback_on( 'woocommerce_get_price_html', ProductPagePrice::class ),
+			'The price under a product name on its own page is marked for the picker.'
 		);
 	}
 

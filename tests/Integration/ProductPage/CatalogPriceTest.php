@@ -14,6 +14,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\CatalogPrice;
+use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanChoicePrices;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product;
 use WC_Product_Grouped;
@@ -21,6 +22,7 @@ use WC_Product_Grouped;
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\CatalogPrice
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanChoicePrices
  */
 final class CatalogPriceTest extends LiteIntegrationTestCase {
 
@@ -184,6 +186,16 @@ final class CatalogPriceTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( self::woocommerce_price_html( $child ), $list );
 		$this->assertStringNotContainsString( '/ month', self::as_text( $list ) );
 		$this->assertSame( '$20.00 or $18.00 / month', self::as_text( $child->get_price_html() ), 'Rendered after the list, as related products are.' );
+	}
+
+	public function test_a_plan_price_rendered_for_the_product_page_is_left_alone(): void {
+		$plan    = $this->make_policy_plan( 'percentage', 10 );
+		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, true );
+
+		$html = PlanChoicePrices::get_plan_price_html( $plan, $product );
+
+		$this->assertStringNotContainsString( 'wc-subscriptions-lite-catalog-price-suffix', $html );
+		$this->assertStringNotContainsString( '/ month', self::as_text( $html ) );
 	}
 
 	public function test_a_plan_read_failure_leaves_the_price_and_logs(): void {

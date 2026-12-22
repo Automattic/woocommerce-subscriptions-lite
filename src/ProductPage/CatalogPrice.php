@@ -5,8 +5,9 @@
  *
  * A product sold only on plans shows its cheapest plan's price instead of WooCommerce's
  * price; a product sold both ways keeps WooCommerce's price and gains a plan suffix. The
- * wording comes from {@see PlanOptionFormatter}. The product's own page, and the items a
- * container product renders ({@see ContainerProducts}), keep WooCommerce's price.
+ * wording comes from {@see PlanOptionFormatter}. The product's own page is {@see ProductPagePrice}'s.
+ * The items a container product renders ({@see ContainerProducts}), and the plan prices the
+ * product page renders ({@see PlanChoicePrices}), keep the HTML they were given.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
  */
@@ -74,8 +75,12 @@ final class CatalogPrice {
 		if ( ! $product->is_type( 'simple' ) ) {
 			return $price_html;
 		}
-		// The product's own page shows the plans in its picker, so its price stays WooCommerce's.
+		// The product's own page is ProductPagePrice's: its picker shows the plans.
 		if ( is_single( $product->get_id() ) ) {
+			return $price_html;
+		}
+		// A plan's price rendered for the product page is already the plan's.
+		if ( PlanChoicePrices::is_rendering_plan_price() ) {
 			return $price_html;
 		}
 		// Lite does not support plans inside container products, so the items they render keep their price.
