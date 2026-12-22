@@ -126,15 +126,21 @@ final class ProductPlansPanel {
 	 * @return array<string, array<string, mixed>> Tabs with the Subscriptions entry.
 	 */
 	public function add_tab( array $tabs ): array {
-		$classes = [];
-		foreach ( ApplicabilityStore::SUPPORTED_PRODUCT_TYPES as $type ) {
-			$classes[] = 'show_if_' . $type;
-		}
-		foreach ( array_keys( wc_get_product_types() ) as $type ) {
-			if ( ! in_array( (string) $type, ApplicabilityStore::SUPPORTED_PRODUCT_TYPES, true ) ) {
-				$classes[] = 'hide_if_' . $type;
-			}
-		}
+		$unsupported = array_diff( array_keys( wc_get_product_types() ), ApplicabilityStore::SUPPORTED_PRODUCT_TYPES );
+		$classes     = array_merge(
+			array_map(
+				static function ( string $type ): string {
+					return 'show_if_' . $type;
+				},
+				ApplicabilityStore::SUPPORTED_PRODUCT_TYPES
+			),
+			array_map(
+				static function ( $type ): string {
+					return 'hide_if_' . $type;
+				},
+				$unsupported
+			)
+		);
 
 		$tabs[ self::TAB_ID ] = [
 			'label'    => __( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
