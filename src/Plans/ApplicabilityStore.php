@@ -18,7 +18,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Plans;
 use InvalidArgumentException;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 
 defined( 'ABSPATH' ) || exit;
@@ -69,7 +68,7 @@ final class ApplicabilityStore {
 	/**
 	 * Whether a published product sells on Lite plans: one bounded query (`LIMIT 1`, ids
 	 * only, no ordering or cache priming). Reads the mode, since 'inherit_all' stores no
-	 * plan ids; it does not check that an active plan exists, so it can answer yes early.
+	 * plan ids; it does not check that a plan exists, so it can answer yes early.
 	 */
 	public function has_product_on_plans(): bool {
 		$product_ids = get_posts(
@@ -96,11 +95,76 @@ final class ApplicabilityStore {
 	}
 
 	/**
+	 * Published supported parent products sold only on plans (one-time purchase off)
+	 * that name this plan in 'inherit_select' mode, plus, with `$include_all_plans`,
+	 * those in 'inherit_all' mode. One ids-only query, without cache priming. Whether
+	 * the plan exists, and which other plans a product keeps, is the caller's.
+	 *
+	 * @param int  $plan_id           Plan id.
+	 * @param bool $include_all_plans Whether products on all plans are included.
+	 * @return array<int, int> Parent product ids.
+	 */
+	public function get_subscription_only_product_ids_on_plan( int $plan_id, bool $include_all_plans ): array {
+		$on_plan = [
+			'relation' => 'OR',
+			[
+				'relation' => 'AND',
+				[
+					'key'   => self::META_APPLY_MODE,
+					'value' => ProductApplicability::MODE_INHERIT_SELECT,
+				],
+				[
+					'key'   => self::META_PLAN_IDS,
+					'value' => (string) $plan_id,
+				],
+			],
+		];
+		if ( $include_all_plans ) {
+			$on_plan[] = [
+				'key'   => self::META_APPLY_MODE,
+				'value' => ProductApplicability::MODE_INHERIT_ALL,
+			];
+		}
+
+		$product_ids = get_posts(
+			[
+				'post_type'              => 'product',
+				'post_status'            => 'publish',
+				'numberposts'            => -1,
+				'fields'                 => 'ids',
+				'orderby'                => 'ID',
+				'order'                  => 'ASC',
+				'update_post_meta_cache' => false,
+				'update_post_term_cache' => false,
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- Limits the result to the product types that carry plans.
+				'tax_query'              => [
+					[
+						'taxonomy' => 'product_type',
+						'field'    => 'slug',
+						'terms'    => self::SUPPORTED_PRODUCT_TYPES,
+					],
+				],
+				// phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Runs only when a merchant opens a plan delete confirmation.
+				'meta_query'             => [
+					'relation' => 'AND',
+					[
+						'key'   => self::META_ALLOW_ONE_TIME,
+						'value' => 'no',
+					],
+					$on_plan,
+				],
+			]
+		);
+
+		return array_map( 'intval', $product_ids );
+	}
+
+	/**
 	 * Write a product's applicability.
 	 *
 	 * Validates before writing, all-or-nothing: the product must exist and be
 	 * a simple or variable parent (variations and other product types are
-	 * rejected), and under 'inherit_select' every plan id must be an active
+	 * rejected), and under 'inherit_select' every plan id must be a
 	 * Lite-owned plan in the engine catalog. Nothing is written when
 	 * validation fails.
 	 *
@@ -111,7 +175,7 @@ final class ApplicabilityStore {
 	 *
 	 * @param int                  $product_id    Parent product id.
 	 * @param ProductApplicability $applicability Applicability to persist.
-	 * @throws InvalidArgumentException If the product is missing or not a simple/variable parent, or a plan id is not an active Lite-owned plan.
+	 * @throws InvalidArgumentException If the product is missing or not a simple/variable parent, or a plan id is not a Lite-owned plan.
 	 */
 	public function set( int $product_id, ProductApplicability $applicability ): void {
 		$this->validate( $product_id, $applicability );
@@ -152,8 +216,8 @@ final class ApplicabilityStore {
 	/**
 	 * Validate a write. Plan-id existence and ownership go through the
 	 * engine's plan read ({@see Plans::list()} filtered to
-	 * Lite's slug, active plans only): an id that is unknown, archived, or owned by another
-	 * extension is absent from the result and rejects the whole write.
+	 * Lite's slug): an id that is unknown (deleted) or owned by another extension is
+	 * absent from the result and rejects the whole write.
 	 *
 	 * @param int                  $product_id    Parent product id.
 	 * @param ProductApplicability $applicability Applicability being persisted.
@@ -185,7 +249,6 @@ final class ApplicabilityStore {
 		$owned_plans = Plans::list(
 			[
 				'extension_slug' => Package::EXTENSION_SLUG,
-				'status'         => PlanStatus::ACTIVE,
 				'ids'            => $plan_ids,
 				'limit'          => count( $plan_ids ),
 			]

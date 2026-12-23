@@ -3,7 +3,7 @@
  * plan display order.
  *
  * Plan CRUD wraps the engine's plain WP-REST conventions (list with
- * X-WP-Total headers, POST create, PATCH update, archive-via-status). The
+ * X-WP-Total headers, POST create, PATCH update, forced DELETE). The
  * display order is Lite data: seeded from the inline config, applied to the
  * fetched plans client-side, and saved through Lite's own reorder route. It
  * intentionally does not assume Premium's { success, message, data } envelope.
@@ -11,7 +11,13 @@
 
 import { useCallback, useEffect, useMemo, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
-import { createPlan, fetchPlans, reorderPlans, updatePlan } from '../api';
+import {
+	createPlan,
+	deletePlan as deletePlanRequest,
+	fetchPlans,
+	reorderPlans,
+	updatePlan,
+} from '../api';
 import { config } from '../config';
 import { createReorderQueue, sortByPlanOrder } from '../order';
 import { viewToQuery } from '../transforms';
@@ -34,6 +40,7 @@ export function usePlans( view ) {
 	const [ isLoading, setIsLoading ] = useState( true );
 	const [ error, setError ] = useState( '' );
 
+	// Resolves true when the list was loaded, false when the load failed.
 	const load = useCallback( async () => {
 		setIsLoading( true );
 		setError( '' );
@@ -44,6 +51,7 @@ export function usePlans( view ) {
 				totalItems: response.totalItems,
 				totalPages: response.totalPages,
 			} );
+			return true;
 		} catch ( fetchError ) {
 			setError(
 				fetchError?.message ||
@@ -52,6 +60,7 @@ export function usePlans( view ) {
 						'woocommerce-subscriptions-lite'
 					)
 			);
+			return false;
 		} finally {
 			setIsLoading( false );
 		}
@@ -68,8 +77,8 @@ export function usePlans( view ) {
 		return createPlan( payload );
 	}, [] );
 
-	const setStatus = useCallback(
-		( plan, status ) => updatePlan( plan.id, { status } ),
+	const deletePlan = useCallback(
+		( plan ) => deletePlanRequest( plan.id ),
 		[]
 	);
 
@@ -86,7 +95,7 @@ export function usePlans( view ) {
 		setError,
 		reload: load,
 		savePlan,
-		setStatus,
+		deletePlan,
 		reorder,
 	};
 }

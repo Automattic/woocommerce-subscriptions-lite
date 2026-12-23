@@ -65,8 +65,13 @@ final class Bootstrap {
 		ProductPage\PlanPicker::register();
 		ProductPage\VariationPlanData::register();
 
-		// Shop and product grids: a subscription-only product's button opens its page.
-		ProductPage\CatalogButton::register();
+		// Add-to-cart buttons in lists and in the product form of a product sold only on plans.
+		ProductPage\AddToCartButton::register();
+
+		// Product lists and other price HTML: a simple product with plans shows its plan prices,
+		// except where a supported container product renders its items (ContainerProducts).
+		ProductPage\CatalogPrice::register();
+		Compatibility\ContainerProducts::register();
 
 		// Cart: carry the chosen plan through cart item data, price the line at
 		// the recurring amount, and write the plan onto the order line item.
@@ -76,9 +81,11 @@ final class Bootstrap {
 		// the engine's plans REST route (REST requests are not is_admin()).
 		Pricing\PlanWriteValidation::register();
 
-		// Plans: the REST route that saves Lite's plan display order, used by
-		// the plans manager (REST requests are not is_admin()).
+		// Plans: the REST routes the plans manager uses, one that saves Lite's
+		// plan display order and one that lists the products a plan delete takes
+		// off sale (REST requests are not is_admin()).
 		Plans\PlanOrderController::register();
+		Plans\OffSaleProductsController::register();
 
 		// Cart/Checkout Blocks: expose per-item plan data on core's Store API and
 		// enqueue the checkout filters (frequency suffix + "Total due today").

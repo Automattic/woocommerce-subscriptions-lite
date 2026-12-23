@@ -20,6 +20,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use WC_Product;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter
@@ -47,16 +48,6 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		);
 	}
 
-	/**
-	 * Reduce wc_price() output to readable text: strip the price markup and
-	 * decode the currency entity (`&#36;` -> `$`).
-	 *
-	 * @param string $html Formatter output carrying wc_price() HTML.
-	 */
-	private static function as_text( string $html ): string {
-		return html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES );
-	}
-
 	public function test_percentage_discount_matches_the_spec_example_shape(): void {
 		$plan = $this->make_priced_plan(
 			[
@@ -65,13 +56,13 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$21.60 / month (10% off)', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
+		$this->assertSame( '$21.60 / month (10% off)', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '24.00' ) ) ) );
 	}
 
 	public function test_the_price_carries_real_wc_price_markup(): void {
 		$plan = $this->make_priced_plan( null );
 
-		$this->assertStringContainsString( 'woocommerce-Price-amount', PlanOptionFormatter::format( $plan, 24.0 ) );
+		$this->assertStringContainsString( 'woocommerce-Price-amount', PlanOptionFormatter::format( $plan, $this->make_priced_product( '24.00' ) ) );
 	}
 
 	public function test_non_whole_percentage_keeps_its_precision(): void {
@@ -82,7 +73,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertStringEndsWith( '(12.5% off)', self::as_text( PlanOptionFormatter::format( $plan, 100.0 ) ) );
+		$this->assertStringEndsWith( '(12.5% off)', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '100.00' ) ) ) );
 	}
 
 	public function test_fixed_amount_discount(): void {
@@ -93,7 +84,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$15.00 / month ($5.00 off)', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
+		$this->assertSame( '$15.00 / month ($5.00 off)', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '20.00' ) ) ) );
 	}
 
 	public function test_a_stored_set_price_reads_as_no_discount(): void {
@@ -104,7 +95,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$20.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 20.0 ) ) );
+		$this->assertSame( '$20.00 / month', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '20.00' ) ) ) );
 		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan ) );
 	}
 
@@ -116,14 +107,14 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
+		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '24.00' ) ) ) );
 		$this->assertSame( Formatter::PLACEHOLDER, PlanOptionFormatter::format_discount( $plan ) );
 	}
 
 	public function test_no_pricing_policy_renders_price_and_frequency_only(): void {
 		$plan = $this->make_priced_plan( null );
 
-		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
+		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '24.00' ) ) ) );
 	}
 
 	public function test_zero_value_adjustments_produce_no_suffix(): void {
@@ -140,14 +131,38 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $percentage, 24.0 ) ) );
-		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $fixed, 24.0 ) ) );
+		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $percentage, $this->make_priced_product( '24.00' ) ) ) );
+		$this->assertSame( '$24.00 / month', self::as_text( PlanOptionFormatter::format( $fixed, $this->make_priced_product( '24.00' ) ) ) );
+	}
+
+	public function test_format_shows_prices_and_amounts_at_the_tax_display_price(): void {
+		$this->enable_taxes( 'incl' );
+		$plan = $this->make_priced_plan(
+			[
+				'type'  => 'fixed_amount',
+				'value' => 5.0,
+			]
+		);
+
+		$this->assertSame( '$16.50 / month ($5.50 off)', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '20.00' ) ) ) );
+		$this->assertSame( '$5.00 off', self::as_text( PlanOptionFormatter::format_discount( $plan ) ), 'The admin column keeps the configured amount.' );
+	}
+
+	public function test_format_applies_the_plan_to_the_sale_price(): void {
+		$plan = $this->make_priced_plan(
+			[
+				'type'  => 'percentage',
+				'value' => 10.0,
+			]
+		);
+
+		$this->assertSame( '$10.80 / month (10% off)', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '20.00', '12.00' ) ) ) );
 	}
 
 	public function test_plural_frequency(): void {
 		$plan = $this->make_priced_plan( null, 'month', 3 );
 
-		$this->assertSame( '$24.00 every 3 months', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
+		$this->assertSame( '$24.00 every 3 months', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '24.00' ) ) ) );
 	}
 
 	public function test_format_frequency_is_capitalized_and_pluralized(): void {
@@ -209,7 +224,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '$21.60 (10% off)', self::as_text( PlanOptionFormatter::format( $plan, 24.0 ) ) );
+		$this->assertSame( '$21.60 (10% off)', self::as_text( PlanOptionFormatter::format( $plan, $this->make_priced_product( '24.00' ) ) ) );
 		$this->assertSame( '', PlanOptionFormatter::cadence_suffix( $plan ) );
 		$this->assertSame( '', PlanOptionFormatter::plan_label( $plan ) );
 		$this->assertSame( '', PlanOptionFormatter::format_frequency( $plan ) );
@@ -276,5 +291,119 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 'USD', get_woocommerce_currency() );
 		$this->assertSame( "\u{20AC}5.00 off", self::as_text( PlanOptionFormatter::format_terms_discount( $terms, 'EUR' ) ) );
+	}
+
+	/**
+	 * The catalog suffix of a product on the given plans, as text.
+	 *
+	 * @param array<int, PlanView> $plans   Plans.
+	 * @param WC_Product           $product Product.
+	 */
+	private static function suffix_text( array $plans, WC_Product $product ): string {
+		return self::as_text( PlanOptionFormatter::format_catalog_suffix( $plans, $product ) );
+	}
+
+	public function test_format_catalog_price_shows_one_plan_price_and_cadence(): void {
+		$product = $this->make_priced_product( '20.00' );
+
+		$this->assertSame( '$18.00 / month', self::as_text( PlanOptionFormatter::format_catalog_price( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) ) );
+	}
+
+	public function test_format_catalog_price_leads_with_from_for_several_plans(): void {
+		$product = $this->make_priced_product( '20.00' );
+		$plans   = [ $this->make_policy_plan( 'fixed_amount', 1 ), $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'fixed_amount', 1.5 ) ];
+		$text    = self::as_text( PlanOptionFormatter::format_catalog_price( $plans, $product ) );
+
+		$this->assertSame( 'From: $18.00 / month', $text, 'The cheapest plan leads.' );
+	}
+
+	public function test_format_catalog_price_appends_the_price_display_suffix(): void {
+		// WooCommerce shows the price display suffix only with taxes enabled.
+		$this->enable_taxes( 'incl' );
+		update_option( 'woocommerce_price_display_suffix', 'incl. VAT' );
+		$product = $this->make_priced_product( '20.00' );
+
+		$this->assertSame( '$19.80 / month incl. VAT', self::as_text( PlanOptionFormatter::format_catalog_price( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) ) );
+	}
+
+	public function test_format_catalog_price_gives_the_suffix_the_plan_price_before_tax(): void {
+		$this->enable_taxes( 'incl' );
+		update_option( 'woocommerce_price_display_suffix', '({price_excluding_tax} excl. VAT)' );
+		$product = $this->make_priced_product( '20.00' );
+
+		$this->assertSame( '$19.80 / month ($18.00 excl. VAT)', self::as_text( PlanOptionFormatter::format_catalog_price( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) ) );
+	}
+
+	public function test_format_catalog_price_shows_the_taxed_price(): void {
+		$this->enable_taxes( 'incl' );
+		$product = $this->make_priced_product( '20.00' );
+
+		$this->assertSame( '$19.80 / month', self::as_text( PlanOptionFormatter::format_catalog_price( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_one_plan_without_a_discount(): void {
+		$this->assertSame( 'or $20.00 / month', self::suffix_text( [ $this->make_policy_plan( null ) ], $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_one_discount_plan_shows_its_price(): void {
+		$this->assertSame( 'or $18.00 / month', self::suffix_text( [ $this->make_policy_plan( 'percentage', 10 ) ], $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_several_plans_when_one_has_no_discount(): void {
+		$plans = [ $this->make_policy_plan( null ), $this->make_policy_plan( 'fixed_amount', 3 ) ];
+
+		$this->assertSame( 'available on subscription from $17.00 / month', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_equal_percentage_discounts(): void {
+		$plans = [ $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'percentage', 10 ) ];
+
+		$this->assertSame( 'or subscribe to save 10%', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_different_percentage_discounts(): void {
+		$plans = [ $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'percentage', 20 ) ];
+
+		$this->assertSame( 'or subscribe to save up to 20%', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_shows_a_larger_fixed_saving_as_money(): void {
+		$plans = [ $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'fixed_amount', 5 ) ];
+
+		$this->assertSame( 'or subscribe to save up to $5.00', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_equal_fixed_amount_savings(): void {
+		$plans = [ $this->make_policy_plan( 'fixed_amount', 5 ), $this->make_policy_plan( 'fixed_amount', 5 ) ];
+
+		$this->assertSame( 'or subscribe to save $5.00', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_with_a_percentage_and_a_fixed_amount_saving_the_same(): void {
+		$plans = [ $this->make_policy_plan( 'percentage', 25 ), $this->make_policy_plan( 'fixed_amount', 5 ) ];
+
+		$this->assertSame( 'or subscribe to save 25%', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ), 'The first plan wins the tie.' );
+	}
+
+	public function test_format_catalog_suffix_does_not_count_a_discount_worth_nothing(): void {
+		$plans = [ $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'percentage', 0 ) ];
+
+		$this->assertSame( 'available on subscription from $18.00 / month', self::suffix_text( $plans, $this->make_priced_product( '20.00' ) ) );
+	}
+
+	public function test_format_catalog_suffix_measures_savings_on_the_sale_price(): void {
+		$product = $this->make_priced_product( '20.00', '12.00' );
+
+		$this->assertSame( 'or subscribe to save up to $5.00', self::suffix_text( [ $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'fixed_amount', 5 ) ], $product ) );
+		$this->assertSame( 'or $10.80 / month', self::suffix_text( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) );
+	}
+
+	public function test_format_catalog_suffix_is_wrapped_and_has_no_dash(): void {
+		$html = PlanOptionFormatter::format_catalog_suffix( [ $this->make_policy_plan( null ) ], $this->make_priced_product( '20.00' ) );
+
+		$this->assertStringStartsWith( '<small class="wc-subscriptions-lite-catalog-price-suffix"> ', $html );
+		$this->assertStringEndsWith( '</small>', $html );
+		$this->assertStringNotContainsString( "\u{2014}", $html );
+		$this->assertStringNotContainsString( '&mdash;', $html );
 	}
 }

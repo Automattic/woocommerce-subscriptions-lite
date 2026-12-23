@@ -243,7 +243,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		);
 	}
 
-	public function test_a_status_only_update_validates_the_stored_payloads(): void {
+	public function test_a_name_only_update_validates_the_stored_payloads(): void {
 		$id = $this->lite_view( [ 'policies' => [ self::discount( 'percentage', 10 ) ] ] )->get_id();
 
 		try {
@@ -251,10 +251,10 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				$id,
 				[
 					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => 'archived',
+					'name'           => 'Renamed',
 				]
 			);
-			$this->fail( 'A status-only update of a plan with invalid stored pricing must be refused.' );
+			$this->fail( 'A name-only update of a plan with invalid stored pricing must be refused.' );
 		} catch ( ValidationException $e ) {
 			$this->assertSame( [ 'additional_properties_forbidden' ], $e->get_errors()->get_error_codes() );
 			$this->assertSame( 'pricing_policy.policies', $e->get_errors()->get_error_data( 'additional_properties_forbidden' )['field'] );
@@ -262,7 +262,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 
 		$plan = Plans::get( $id );
 		$this->assertNotNull( $plan );
-		$this->assertSame( 'active', $plan->get_status() );
+		$this->assertSame( 'Monthly plan', $plan->get_name() );
 	}
 
 	/**
@@ -452,31 +452,18 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $this->list_plans() );
 	}
 
-	public function test_a_plan_with_unusable_stored_billing_can_be_archived_but_not_restored(): void {
-		$plan = $this->make_unvalidated_plan( 'month', 1, null, [ 'billing_policy' => null ] );
-		$id   = $plan->get_id();
-
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				$id,
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => 'archived',
-				]
-			),
-			'Archiving skips the billing check.'
-		);
+	public function test_an_update_keeping_unusable_stored_billing_is_refused(): void {
+		$id = $this->make_unvalidated_plan( 'month', 1, null, [ 'billing_policy' => null ] )->get_id();
 
 		try {
 			Plans::update(
 				$id,
 				[
 					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => 'active',
+					'name'           => 'Renamed',
 				]
 			);
-			$this->fail( 'Restoring a plan without usable billing must be refused.' );
+			$this->fail( 'An update that keeps unusable stored billing must be refused.' );
 		} catch ( ValidationException $e ) {
 			$this->assertSame( [ 'required' ], $e->get_errors()->get_error_codes() );
 			$this->assertSame( 'billing_policy', $e->get_errors()->get_error_data( 'required' )['field'] );
@@ -484,56 +471,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 
 		$stored = Plans::get( $id );
 		$this->assertNotNull( $stored );
-		$this->assertSame( 'archived', $stored->get_status() );
-	}
-
-	public function test_an_archived_plan_billing_change_is_validated(): void {
-		$id = $this->make_plan( 'month', 1, null, [ 'status' => 'archived' ] )->get_id();
-
-		try {
-			Plans::update(
-				$id,
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'billing_policy' => [
-						'period'   => 'month',
-						'interval' => 0,
-					],
-				]
-			);
-			$this->fail( 'An unbillable billing payload must be refused on an archived plan too.' );
-		} catch ( ValidationException $e ) {
-			$this->assertSame( [ 'out_of_bounds' ], $e->get_errors()->get_error_codes() );
-			$this->assertSame( 'billing_policy.interval', $e->get_errors()->get_error_data( 'out_of_bounds' )['field'] );
-		}
-
-		$stored = Plans::update(
-			$id,
-			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'name'           => 'Renamed',
-				'billing_policy' => [
-					'period'   => 'week',
-					'interval' => 2,
-				],
-			]
-		);
-
-		$this->assertNotNull( $stored, 'A billable change to an archived plan is accepted.' );
-		$this->assertSame( 'week', $stored->get_billing_policy()['period'] ?? null );
-	}
-
-	public function test_creating_an_archived_plan_validates_its_billing(): void {
-		$this->expectException( ValidationException::class );
-
-		Plans::create(
-			[
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'name'           => 'Archived on arrival',
-				'status'         => 'archived',
-				'billing_policy' => null,
-			]
-		);
+		$this->assertSame( 'Monthly plan', $stored->get_name() );
 	}
 
 	public function test_the_php_facade_runs_the_lite_validation(): void {
@@ -736,32 +674,5 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 			sort( $actual_args );
 			$this->assertSame( $args, $actual_args, "Each top-level arg has a `$key` entry." );
 		}
-	}
-
-	public function test_a_failed_stored_plan_read_refuses_the_write(): void {
-		$id = $this->plan_id( $this->create_plan( [ 'discount' => null ] ) );
-		$this->set_plan_status( $id, 'archived' );
-		// Break the stored-plan read the validation makes, not the engine's own reads before it.
-		add_action(
-			'woocommerce_subscriptions_engine_validate_plan',
-			function (): void {
-				$this->fail_next_query( self::plan_read() );
-			},
-			1
-		);
-
-		$response = $this->patch_plan(
-			$id,
-			[
-				'discount' => [
-					'type'  => 'percentage',
-					'value' => 5,
-				],
-			]
-		);
-
-		$this->assertSame( 500, $response->get_status() );
-		$this->assertSame( 'woocommerce_subscriptions_engine_plan_validation_failed', $response->get_data()['code'] );
-		$this->assertSame( [ 'discount' => null ], $this->fetch_pricing_policy( $id ), 'The plan is not written.' );
 	}
 }

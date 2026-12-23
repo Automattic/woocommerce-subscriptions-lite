@@ -33,18 +33,18 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -53,10 +53,12 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
+use WC_Cache_Helper;
 use WC_Order;
 use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
+use WC_Tax;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -117,6 +119,26 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * @var array<int, string>
 	 */
 	protected $logged_sources = [];
+
+	/**
+	 * The priority at which a method of a class is hooked to a hook, or null when none is.
+	 *
+	 * @param string $hook  Hook name.
+	 * @param string $class Class name of the callback's object or static class.
+	 */
+	protected function get_hook_priority( string $hook, string $class ): ?int {
+		global $wp_filter;
+
+		foreach ( $wp_filter[ $hook ]->callbacks ?? [] as $priority => $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( is_array( $callback['function'] ) && is_a( $callback['function'][0], $class, true ) ) {
+					return (int) $priority;
+				}
+			}
+		}
+
+		return null;
+	}
 
 	/**
 	 * Record every message the WooCommerce logger receives from now on into
@@ -247,7 +269,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * @param string               $period     Billing period (day / week / month / year).
 	 * @param int                  $interval   Billing interval.
 	 * @param int|null             $max_cycles Maximum billing cycles, or null for open-ended.
-	 * @param array<string, mixed> $overrides  Facade create keys (name, status, extension_slug, billing_policy, pricing_policy, delivery_policy).
+	 * @param array<string, mixed> $overrides  Facade create keys (name, extension_slug, billing_policy, pricing_policy, delivery_policy).
 	 */
 	protected function make_plan( string $period = 'month', int $interval = 1, ?int $max_cycles = null, array $overrides = [] ): PlanView {
 		return Plans::create(
@@ -325,29 +347,19 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Set a plan's status through the engine plan facade.
+	 * Delete a Lite plan through the engine plan facade, as the plan editor does.
 	 *
-	 * @param int    $id     Plan id.
-	 * @param string $status A registered plan status.
+	 * @param int $id Plan id.
 	 */
-	protected function set_plan_status( int $id, string $status ): void {
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				$id,
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => $status,
-				]
-			)
-		);
+	protected function delete_plan( int $id ): void {
+		$this->assertTrue( Plans::delete( $id, Package::EXTENSION_SLUG ) );
 	}
 
 	/**
 	 * Change a plan after a subscription was sold on it.
 	 *
 	 * @param int    $id     Plan id.
-	 * @param string $change `edited` (it bills every year, without a discount), `archived` or `deleted`.
+	 * @param string $change `edited` (it bills every year, without a discount) or `deleted`.
 	 */
 	protected function change_plan( int $id, string $change ): void {
 		switch ( $change ) {
@@ -365,11 +377,8 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				);
 				$this->assertInstanceOf( PlanView::class, $edited );
 				break;
-			case 'archived':
-				$this->set_plan_status( $id, PlanStatus::ARCHIVED );
-				break;
 			case 'deleted':
-				( new PlanRepository() )->delete( $id, Package::EXTENSION_SLUG );
+				$this->delete_plan( $id );
 				$this->assertNull( Plans::get( $id ) );
 				break;
 			default:
@@ -747,6 +756,83 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$variation->set_regular_price( '30.00' );
 
 		return [ $parent_id, (int) $variation->save() ];
+	}
+
+	/**
+	 * Create a monthly plan with one discount, or none. Unvalidated, so a test can store a
+	 * discount the plan form would refuse (a zero value).
+	 *
+	 * @param string|null $type  Discount type, or null for no discount.
+	 * @param float       $value Discount value.
+	 */
+	protected function make_policy_plan( ?string $type, float $value = 0.0 ): PlanView {
+		return $this->make_unvalidated_plan(
+			'month',
+			1,
+			null,
+			[
+				'pricing_policy' => [
+					'discount' => null === $type ? null : [
+						'type'  => $type,
+						'value' => $value,
+					],
+				],
+			]
+		);
+	}
+
+	/**
+	 * Rendered HTML as readable text: tags stripped, entities decoded (`&#36;` to `$`) and
+	 * whitespace runs collapsed.
+	 *
+	 * @param string $html HTML.
+	 */
+	protected static function as_text( string $html ): string {
+		return trim( (string) preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES ) ) );
+	}
+
+	/**
+	 * Create a saved simple product at a regular price, on sale when a sale price is given.
+	 *
+	 * @param string $regular_price Regular price.
+	 * @param string $sale_price    Sale price, or '' for none.
+	 */
+	protected function make_priced_product( string $regular_price, string $sale_price = '' ): WC_Product_Simple {
+		$product = new WC_Product_Simple();
+		$product->set_name( 'Coffee Box' );
+		$product->set_regular_price( $regular_price );
+		$product->set_sale_price( $sale_price );
+		$product->save();
+
+		return $product;
+	}
+
+	/**
+	 * Charge a tax rate on every country with prices entered without tax, and show shop
+	 * prices with or without it. The options and the rate roll back with the test.
+	 *
+	 * @param string $display Shop tax display, `incl` or `excl`.
+	 * @param string $rate    Tax rate percentage.
+	 */
+	protected function enable_taxes( string $display = 'incl', string $rate = '10.0000' ): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', 'no' );
+		update_option( 'woocommerce_tax_display_shop', $display );
+		update_option( 'woocommerce_tax_display_cart', $display );
+		WC_Tax::_insert_tax_rate(
+			[
+				'tax_rate_country'  => '',
+				'tax_rate_state'    => '',
+				'tax_rate'          => $rate,
+				'tax_rate_name'     => 'Tax',
+				'tax_rate_priority' => '1',
+				'tax_rate_compound' => '0',
+				'tax_rate_shipping' => '1',
+				'tax_rate_order'    => '1',
+				'tax_rate_class'    => '',
+			]
+		);
+		WC_Cache_Helper::invalidate_cache_group( 'taxes' );
 	}
 
 	/**
@@ -1193,12 +1279,15 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 
 	/**
 	 * Pin the store time zone to UTC, so date tests never depend on the site's setting, and start
-	 * each test as a fresh request for the once-per-request plan read failure log.
+	 * each test as a fresh request for the once-per-request plan read failure log, the
+	 * product plan lists cache and the open container item renders.
 	 */
 	public function set_up(): void {
 		parent::set_up();
 		$this->set_store_timezone( 'UTC' );
 		PlanReadFailureLog::reset();
+		ProductPlanResolver::reset();
+		ContainerProducts::reset();
 	}
 
 	/**
@@ -1258,6 +1347,23 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 */
 	protected static function plan_read(): string {
 		return '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_PLANS ), '/' ) . ' /';
+	}
+
+	/**
+	 * Count the engine's plan reads from now on.
+	 *
+	 * @param int $reads Counter, increased by each plan read.
+	 */
+	protected function count_plan_reads( int &$reads ): void {
+		add_filter(
+			'query',
+			static function ( $query ) use ( &$reads ) {
+				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
+					++$reads;
+				}
+				return $query;
+			}
+		);
 	}
 
 	/**

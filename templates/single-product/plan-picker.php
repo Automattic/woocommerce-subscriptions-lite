@@ -15,7 +15,7 @@
  *
  * @var WC_Product $product           Product being rendered (simple or variable).
  * @var array<int, \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Plan> $plans Resolved plans in display order (never empty).
- * @var float      $base_price        Price seeding the option strings (minimum variation price on variables).
+ * @var WC_Product $price_product     Product whose price seeds the option strings: the product itself, or the cheapest visible variation of a variable product.
  * @var bool       $is_variable       Whether the product is variable.
  * @var bool       $one_time_allowed  Whether one-time purchase is offered alongside the plans.
  * @var string     $plan_select_label Translated plan-select label text ("Deliver:" / "Renew:" by fulfillment type).
@@ -147,7 +147,7 @@ $wcsl_context = (string) wp_json_encode(
 					// wc_price() wraps the amount in a span, so the option text
 					// carries inline HTML - wp_kses_post keeps it safe. The
 					// browser drops the tags inside <option> and shows the text.
-					echo wp_kses_post( PlanOptionFormatter::format( $wcsl_plan, $base_price ) );
+					echo wp_kses_post( PlanOptionFormatter::format( $wcsl_plan, $price_product ) );
 					?>
 				</option>
 			<?php endforeach; ?>

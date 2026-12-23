@@ -12,11 +12,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -63,15 +60,12 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
+		$key = (string) WC()->cart->add_to_cart( $product_id );
 
-		$data = ( new StoreApiExtension() )->get_item_data(
-			[
-				CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id(),
-				'data'                             => $product,
-			]
-		);
+		$data = ( new StoreApiExtension() )->get_item_data( WC()->cart->get_cart()[ $key ] );
 
 		$this->assertSame( (int) $plan->get_id(), $data['plan_id'] );
 		$this->assertSame( 'Monthly', $data['plan_label'] );
@@ -81,25 +75,26 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertSame( 18.0, (float) $data['recurring_amount'] );
 	}
 
+	public function test_recurring_amount_uses_the_sale_price_and_does_not_compound_after_totals(): void {
+		$plan       = $this->make_policy_plan( 'percentage', 10 );
+		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
+		$key       = (string) WC()->cart->add_to_cart( $product_id );
+		$extension = new StoreApiExtension();
+
+		$before = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
+		WC()->cart->calculate_totals();
+		$after = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
+
+		$this->assertSame( 10.8, (float) $before['recurring_amount'] );
+		$this->assertSame( 10.8, (float) $after['recurring_amount'], 'The line already carries the plan price.' );
+	}
+
 	public function test_per_item_payload_is_empty_for_a_one_time_line(): void {
 		$data = ( new StoreApiExtension() )->get_item_data( [ 'data' => new WC_Product_Simple() ] );
 
 		$this->assertSame( [], $data );
-	}
-
-	public function test_per_item_payload_reads_an_archived_plan(): void {
-		$plan = $this->make_plan( 'week', 2 );
-		$this->set_plan_status( $plan->get_id(), PlanStatus::ARCHIVED );
-
-		$data = ( new StoreApiExtension() )->get_item_data(
-			[
-				CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id(),
-				'data'                             => new WC_Product_Simple(),
-			]
-		);
-
-		$this->assertSame( 'week', $data['billing_period'] );
-		$this->assertSame( 2, $data['billing_interval'] );
 	}
 
 	public function test_per_item_payload_is_empty_for_a_plan_without_usable_billing(): void {
@@ -163,8 +158,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 	public function test_cart_flag_is_false_when_the_plan_no_longer_resolves(): void {
 		// A plan line whose plan can no longer be found is priced as one-time,
 		// so the flag must agree - resolution, not the raw meta, drives it.
-		// Delete the plan after add-to-cart (a test-only repository delete; no
-		// facade deletes plans) to drive the real not-found read path.
+		// Delete the plan after add-to-cart to drive the real not-found read path.
 		$product = new WC_Product_Simple();
 		$product->set_regular_price( '20.00' );
 		$product_id = (int) $product->save();
@@ -173,7 +167,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 
 		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
 		WC()->cart->add_to_cart( $product_id );
-		( new PlanRepository() )->delete( $plan_id, Package::EXTENSION_SLUG );
+		$this->delete_plan( $plan_id );
 
 		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
 	}

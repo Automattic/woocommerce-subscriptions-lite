@@ -9,9 +9,9 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\OffSaleProductsController;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrderController;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 
@@ -108,12 +108,12 @@ final class SettingsPage {
 		// dependency-extraction plugin at build time), so the global is present.
 		$config_json = wp_json_encode(
 			[
-				'restBase'      => '/wc/v3/subscriptions-engine/plans',
-				'orderPath'     => '/' . PlanOrderController::REST_NAMESPACE . PlanOrderController::ROUTE,
-				'planOrder'     => ( new PlanOrder() )->get(),
-				'extensionSlug' => 'woocommerce-subscriptions-lite',
-				'defaultStatus' => PlanStatus::ACTIVE,
-				'definitions'   => $this->get_plan_data_definitions(),
+				'restBase'            => '/wc/v3/subscriptions-engine/plans',
+				'orderPath'           => '/' . PlanOrderController::REST_NAMESPACE . PlanOrderController::ROUTE,
+				'offSaleProductsPath' => '/' . OffSaleProductsController::REST_NAMESPACE . OffSaleProductsController::ROUTE,
+				'planOrder'           => ( new PlanOrder() )->get(),
+				'extensionSlug'       => 'woocommerce-subscriptions-lite',
+				'definitions'         => $this->get_plan_data_definitions(),
 			]
 		);
 
@@ -185,16 +185,6 @@ final class SettingsPage {
 	 */
 	protected function get_plan_data_definitions(): array {
 		return [
-			'statuses'      => [
-				[
-					'value' => PlanStatus::ACTIVE,
-					'label' => __( 'Active', 'woocommerce-subscriptions-lite' ),
-				],
-				[
-					'value' => PlanStatus::ARCHIVED,
-					'label' => __( 'Archived', 'woocommerce-subscriptions-lite' ),
-				],
-			],
 			'billing_units' => [
 				[
 					'value'    => 'day',

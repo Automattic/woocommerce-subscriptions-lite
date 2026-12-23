@@ -2,7 +2,7 @@
  * PlanManager - orchestrates the plan list, editor modal, and CRUD.
  */
 
-import { useCallback, useMemo, useState } from '@wordpress/element';
+import { useCallback, useMemo, useRef, useState } from '@wordpress/element';
 import { Button, Flex, FlexItem, Notice } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { plus } from '@wordpress/icons';
@@ -38,6 +38,7 @@ const CLOSED_EDITOR = {
 export function PlanManager() {
 	const [ view, setView ] = useState( DEFAULT_VIEW );
 	const [ editor, setEditor ] = useState( CLOSED_EDITOR );
+	const addPlanButtonRef = useRef( null );
 
 	const definitions = useMemo(
 		() => normalizeDefinitions( config.definitions ),
@@ -56,7 +57,7 @@ export function PlanManager() {
 		setError: setLoadError,
 		reload,
 		savePlan,
-		setStatus,
+		deletePlan,
 		reorder,
 	} = usePlans( view );
 	const { showSuccess, showError } = useNotifications();
@@ -82,10 +83,11 @@ export function PlanManager() {
 
 	const handleSave = useCallback(
 		async ( payload ) => {
-			// An archived plan's edits are not checked; restoring it is.
-			const isDuplicate =
-				editor.plan?.status !== 'archived' &&
-				findDuplicate( payload, plans, editor.plan?.id ).isDuplicate;
+			const { isDuplicate } = findDuplicate(
+				payload,
+				plans,
+				editor.plan?.id
+			);
 			if ( isDuplicate ) {
 				setEditor( ( current ) => ( {
 					...current,
@@ -132,48 +134,28 @@ export function PlanManager() {
 		[ editor.plan, findDuplicate, plans, reload, savePlan, showSuccess ]
 	);
 
-	const changeStatus = useCallback(
-		async ( plan, status ) => {
-			if ( status !== 'archived' ) {
-				const { isDuplicate } = findDuplicate( plan, plans, plan.id );
-				if ( isDuplicate ) {
-					showError(
-						__(
-							'This plan matches an active plan. Archive or change that plan first.',
-							'woocommerce-subscriptions-lite'
-						)
-					);
-					return;
-				}
+	const handleDelete = useCallback(
+		async ( plan ) => {
+			try {
+				await deletePlan( plan );
+				showSuccess(
+					__( 'Plan deleted.', 'woocommerce-subscriptions-lite' )
+				);
+			} catch ( deleteError ) {
+				// The confirmation shows the reason inline.
+				const messages = getSaveErrorMessages(
+					deleteError,
+					__(
+						'The plan could not be deleted.',
+						'woocommerce-subscriptions-lite'
+					)
+				);
+				throw new Error( messages.join( ' ' ) );
 			}
 
-			try {
-				await setStatus( plan, status );
-				showSuccess(
-					status === 'archived'
-						? __(
-								'Plan archived.',
-								'woocommerce-subscriptions-lite'
-						  )
-						: __(
-								'Plan restored.',
-								'woocommerce-subscriptions-lite'
-						  )
-				);
-				await reload();
-			} catch ( statusError ) {
-				showError(
-					getSaveErrorMessages(
-						statusError,
-						__(
-							'Plan status could not be changed.',
-							'woocommerce-subscriptions-lite'
-						)
-					).join( ' ' )
-				);
-			}
+			return reload();
 		},
-		[ findDuplicate, plans, reload, setStatus, showError, showSuccess ]
+		[ deletePlan, reload, showSuccess ]
 	);
 
 	const handleReorder = useCallback(
@@ -221,14 +203,15 @@ export function PlanManager() {
 					paginationInfo={ paginationInfo }
 					isLoading={ isLoading }
 					onEdit={ openEdit }
-					onArchive={ ( plan ) => changeStatus( plan, 'archived' ) }
-					onRestore={ ( plan ) => changeStatus( plan, 'active' ) }
+					onDelete={ handleDelete }
 					onReorder={ handleReorder }
+					fallbackFocusRef={ addPlanButtonRef }
 				/>
 
 				<Flex className="wc-subscriptions-lite-plans__add-plan-button">
 					<FlexItem>
 						<Button
+							ref={ addPlanButtonRef }
 							variant="secondary"
 							icon={ plus }
 							onClick={ openCreate }
