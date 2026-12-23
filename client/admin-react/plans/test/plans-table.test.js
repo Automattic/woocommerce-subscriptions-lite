@@ -173,7 +173,7 @@ describe( 'PlansTable delete action', () => {
 
 		const elsewhere = document.createElement( 'button' );
 		document.body.appendChild( elsewhere );
-		elsewhere.focus();
+		await act( async () => elsewhere.focus() );
 		await render( [ PLANS[ 0 ] ] );
 
 		expect( document.activeElement ).toBe( elsewhere );
