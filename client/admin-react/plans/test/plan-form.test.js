@@ -32,7 +32,7 @@ describe( 'PlanForm', () => {
 		container.remove();
 	} );
 
-	it( 'has no name field and replaces a stored name on save', () => {
+	it( 'has no name field and saves an edited plan under its new settings', () => {
 		const onSave = jest.fn();
 		act( () =>
 			root.render(
@@ -59,6 +59,21 @@ describe( 'PlanForm', () => {
 		expect( labels ).toContain( 'Frequency' );
 		expect( labels ).not.toContain( 'Name' );
 
+		const frequency = document.getElementById(
+			[ ...container.querySelectorAll( 'label' ) ].find(
+				( label ) => label.textContent === 'Frequency'
+			).htmlFor
+		);
+		// React tracks the value property, so set it the way a browser does.
+		const setValue = Object.getOwnPropertyDescriptor(
+			window.HTMLInputElement.prototype,
+			'value'
+		).set;
+		act( () => {
+			setValue.call( frequency, '3' );
+			frequency.dispatchEvent( new Event( 'input', { bubbles: true } ) );
+		} );
+
 		act( () => {
 			container
 				.querySelector( 'form' )
@@ -66,8 +81,8 @@ describe( 'PlanForm', () => {
 					new Event( 'submit', { bubbles: true, cancelable: true } )
 				);
 		} );
-		expect( onSave.mock.calls[ 0 ][ 0 ].name ).toBe(
-			'Every month, 10% off'
-		);
+		const payload = onSave.mock.calls[ 0 ][ 0 ];
+		expect( payload.billing_policy.interval ).toBe( 3 );
+		expect( payload.name ).toBe( 'Every 3 months, 10% off' );
 	} );
 } );

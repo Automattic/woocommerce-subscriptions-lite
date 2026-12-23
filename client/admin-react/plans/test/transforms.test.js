@@ -171,6 +171,16 @@ describe( 'registry transforms', () => {
 			expect( payload.name ).toBe( 'Every year, 10% off' );
 		} );
 
+		it( 'uses the store currency for an amount off', () => {
+			const registry = buildFieldRegistry();
+			const payload = formDataToPayload( registry, {
+				...makeDefaultFormData( registry ),
+				pricingType: 'fixed_amount',
+				pricingValue: 5,
+			} );
+			expect( payload.name ).toBe( 'Every month, $5 off' );
+		} );
+
 		it( 'follows the saved billing policy, not the frequency form keys', () => {
 			// A frequency field with its own form keys that writes the same
 			// billing_policy shape.

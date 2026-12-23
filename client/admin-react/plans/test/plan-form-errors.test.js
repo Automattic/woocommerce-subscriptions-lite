@@ -36,6 +36,7 @@ jest.mock( '../config', () => ( {
 describe( 'PlanForm validation errors', () => {
 	let container;
 	let root;
+	let onSave;
 
 	const registry = buildFieldRegistry( {
 		definitions: normalizeDefinitions( {} ),
@@ -45,6 +46,7 @@ describe( 'PlanForm validation errors', () => {
 	beforeEach( () => {
 		container = document.createElement( 'div' );
 		document.body.appendChild( container );
+		onSave = jest.fn();
 	} );
 
 	afterEach( () => {
@@ -61,7 +63,7 @@ describe( 'PlanForm validation errors', () => {
 					definitions={ normalizeDefinitions( {} ) }
 					plan={ null }
 					onCancel={ () => {} }
-					onSave={ () => {} }
+					onSave={ onSave }
 				/>
 			);
 		} );
@@ -122,7 +124,7 @@ describe( 'PlanForm validation errors', () => {
 		expect( describedby ).toContain( error.id );
 	} );
 
-	it( 'renders the discount error on invalid percentage', () => {
+	it( 'renders the discount error on invalid percentage and does not save', () => {
 		renderForm();
 
 		const discountInput = container.querySelector(
@@ -139,6 +141,7 @@ describe( 'PlanForm validation errors', () => {
 			),
 		].map( ( el ) => el.textContent );
 		expect( errors ).toContain( 'Percentage discount cannot exceed 100%.' );
+		expect( onSave ).not.toHaveBeenCalled();
 		expect( discountInput.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
 	} );
 	it( 'renders the discount error on blur, before any submit', () => {

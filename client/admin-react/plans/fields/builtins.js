@@ -23,7 +23,7 @@
  *
  * `toPayload` runs in registry order, each step receiving the previous
  * payload, and must be pure. The plan's name is built from the finished
- * payload (see ../transforms.js), so no field holds it.
+ * payload (see ../transforms.js); a field that sets `name` replaces it.
  *
  * Pricing: the discount field writes the whole `pricing_policy`: its one
  * `discount` ({ type, value }, or null when the value is empty). Billing:
