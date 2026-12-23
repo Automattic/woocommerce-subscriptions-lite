@@ -34,8 +34,8 @@ describe( 'registry transforms', () => {
 			pricingType: 'percentage',
 			pricingValue: '',
 		} );
-		// A new plan has no name yet: the form suggests one from the frequency.
-		expect( defaults.name ).toBeNull();
+		// The name is built on save, never held by the form.
+		expect( defaults ).not.toHaveProperty( 'name' );
 		expect( defaults ).not.toHaveProperty( 'description' );
 	} );
 
@@ -43,7 +43,6 @@ describe( 'registry transforms', () => {
 		const registry = buildFieldRegistry();
 		const formData = planToFormData( registry, samplePlan );
 		expect( formData ).toMatchObject( {
-			name: 'Monthly',
 			interval: 2,
 			period: 'month',
 			expires: true,
@@ -58,8 +57,8 @@ describe( 'registry transforms', () => {
 		const formData = planToFormData( registry, samplePlan );
 		const payload = formDataToPayload( registry, formData, samplePlan );
 
-		// The stored name is sent back as is, never a derived label.
-		expect( payload.name ).toBe( 'Monthly' );
+		// The stored name is replaced with the one built from the settings.
+		expect( payload.name ).toBe( 'Every 2 months for 6 payments, 10% off' );
 		expect( payload ).not.toHaveProperty( 'description' );
 		expect( payload.billing_policy ).toMatchObject( {
 			period: 'month',
@@ -148,59 +147,53 @@ describe( 'registry transforms', () => {
 		} );
 		expect( errors.interval ).toBeTruthy();
 		expect( errors.pricingValue ).toBeTruthy();
-		expect( errors.name ).toBeUndefined();
 	} );
 
 	describe( 'plan name', () => {
-		it( 'leaves an unnamed new plan for the form to name', () => {
-			// The form fills in the suggested name (see plan-form-name.test.js);
-			// the descriptor reads only its own key.
+		it( 'names a new plan after its settings', () => {
 			const registry = buildFieldRegistry();
 			const payload = formDataToPayload(
 				registry,
-				makeDefaultFormData( registry ),
-				null
+				makeDefaultFormData( registry )
 			);
-			expect( payload ).not.toHaveProperty( 'name' );
+			expect( payload.name ).toBe( 'Every month' );
 		} );
 
-		it( 'keeps the stored name when the cadence changes', () => {
+		it( 'names an edited plan after its new settings', () => {
 			const registry = buildFieldRegistry();
 			const formData = {
 				...planToFormData( registry, samplePlan ),
 				interval: 1,
 				period: 'year',
+				expires: false,
 			};
 			const payload = formDataToPayload( registry, formData, samplePlan );
-			expect( payload.name ).toBe( 'Monthly' );
+			expect( payload.name ).toBe( 'Every year, 10% off' );
 		} );
 
-		it( 'sends a renamed plan with surrounding whitespace trimmed', () => {
-			const registry = buildFieldRegistry();
-			const formData = {
-				...planToFormData( registry, samplePlan ),
-				name: '  Coffee refill  ',
+		it( 'follows the saved billing policy, not the frequency form keys', () => {
+			// A frequency field with its own form keys that writes the same
+			// billing_policy shape.
+			const customFrequency = {
+				id: 'frequency',
+				default: { every: 2, unit: 'week' },
+				toPayload: ( formData, payload ) => ( {
+					...payload,
+					billing_policy: {
+						interval: formData.every,
+						period: formData.unit,
+					},
+				} ),
 			};
-			const payload = formDataToPayload( registry, formData, samplePlan );
-			expect( payload.name ).toBe( 'Coffee refill' );
+			const registry = buildFieldRegistry().map( ( field ) =>
+				field.id === 'frequency' ? customFrequency : field
+			);
+			const payload = formDataToPayload(
+				registry,
+				makeDefaultFormData( registry )
+			);
+			expect( payload.name ).toBe( 'Every 2 weeks' );
 		} );
-
-		it.each( [
-			[ 'an empty string', '' ],
-			[ 'whitespace only', '   ' ],
-		] )(
-			'requires a name when it is %s, without falling back',
-			( _description, name ) => {
-				const registry = buildFieldRegistry();
-				const formData = {
-					...planToFormData( registry, samplePlan ),
-					name,
-				};
-				expect( formErrors( registry, formData ).name ).toBe(
-					'Name is required.'
-				);
-			}
-		);
 	} );
 
 	describe( 'discount', () => {
@@ -321,7 +314,7 @@ describe( 'registry transforms', () => {
 			removeFilter( PLAN_FIELDS_FILTER, NAMESPACE );
 		} );
 
-		it( 'wins over the built-in name when registered after it', () => {
+		it( 'wins over the generated name', () => {
 			addFilter( PLAN_FIELDS_FILTER, NAMESPACE, ( fields ) => [
 				...fields,
 				{
