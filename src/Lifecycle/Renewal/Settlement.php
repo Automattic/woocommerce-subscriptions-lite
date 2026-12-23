@@ -608,7 +608,7 @@ final class Settlement {
 			}
 
 			// A replay can finish an interrupted contract update only for the newest cycle.
-			if ( ! self::is_head( $cycle ) || self::contract_records_payment( $contract, $cycle ) ) {
+			if ( ! self::is_head( $cycle ) || ! Cycles::needs_payment_recovery( $contract, $cycle ) ) {
 				self::record_paid_entry( $cycle );
 				return;
 			}
@@ -723,26 +723,6 @@ final class Settlement {
 		}
 
 		return null !== $active_contract && ContractStatus::PAST_DUE === $status;
-	}
-
-	/**
-	 * A billed head can recover an interrupted schedule write for active or
-	 * past due subscriptions. Replays never restart a stopped subscription.
-	 *
-	 * @param ContractView $contract The contract.
-	 * @param CycleView    $cycle    The billed cycle.
-	 */
-	private static function contract_records_payment( ContractView $contract, CycleView $cycle ): bool {
-		$status = $contract->get_status();
-		if ( ContractStatus::ACTIVE !== $status ) {
-			return ContractStatus::PAST_DUE !== $status;
-		}
-
-		$resumes_at = $contract->get_next_payment_gmt();
-		// An active contract with no due moment and no billing terms stays parked.
-		return null === $resumes_at
-			? null === ContractTerms::get_billing_terms_for( $contract )
-			: $resumes_at >= (string) $cycle->get_ends_at_gmt();
 	}
 
 	/**

@@ -283,7 +283,6 @@ final class Endpoints {
 				'error'         => '',
 				'restBase'      => Assets::rest_base(),
 				'nonce'         => wp_create_nonce( 'wp_rest' ),
-				'cancelCopy'    => $detail['cancel_modal_copy'],
 				// Translatable copy the store composes failure messages from, so
 				// the strings stay in the text domain without a JS i18n runtime.
 				'i18n'          => [

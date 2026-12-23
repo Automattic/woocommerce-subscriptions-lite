@@ -19,6 +19,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstall
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use WP_HTML_Tag_Processor;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints
@@ -66,6 +67,19 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 	 */
 	private function seeded_state(): array {
 		return (array) wp_interactivity_state( Endpoints::STORE_NAMESPACE );
+	}
+
+	/**
+	 * Check the confirmation text in the rendered cancellation dialog.
+	 *
+	 * @param string $expected Expected wording.
+	 * @param string $html     Rendered subscription detail.
+	 */
+	private function assert_cancel_modal_contains( string $expected, string $html ): void {
+		$processor = new WP_HTML_Tag_Processor( $html );
+		$this->assertTrue( $processor->next_tag( [ 'class_name' => 'wc-subscriptions-lite-cancel-modal__body' ] ) );
+		$this->assertTrue( $processor->next_token() );
+		$this->assertStringContainsString( $expected, $processor->get_modifiable_text() );
 	}
 
 	public function test_list_renders_every_status_with_badges(): void {
@@ -176,7 +190,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'data-wp-on--click="actions.submitHold"', $html );
 		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
 
-		$this->assertStringContainsString( 'wc-subscriptions-lite-cancel-modal', $html );
+		$this->assert_cancel_modal_contains( 'end of your current billing cycle', $html );
 		$this->assertStringContainsString( 'role="alert"', $html );
 		$this->assertStringContainsString( 'data-wp-text="state.error"', $html );
 
@@ -206,12 +220,11 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertLessThan( $addresses_at, $totals_at, 'Totals render before addresses.' );
 		$this->assertLessThan( $related_at, $addresses_at, 'Addresses render before related orders.' );
 
-		// The store state seeded for the client carries the confirmation copy without a timing argument.
 		$state = $this->seeded_state();
 		$this->assertSame( $contract_id, $state['contractId'] );
 		$this->assertSame( 'active', $state['status'] );
 		$this->assertArrayNotHasKey( 'atPeriodEnd', $state );
-		$this->assertStringContainsString( 'end of your current billing cycle', $state['cancelCopy'] );
+		$this->assertArrayNotHasKey( 'cancelCopy', $state );
 		$this->assertArrayHasKey( 'i18n', $state );
 		$this->assertSame( '', $state['error'] );
 		$this->assertSame( rest_url( 'wc/v3/subscriptions-engine/contracts/' ), $state['restBase'], 'Actions post to the engine\'s contract routes.' );
@@ -235,8 +248,22 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
-		$this->assertStringContainsString( 'cancelled immediately', $this->seeded_state()['cancelCopy'] );
+		$this->assert_cancel_modal_contains( 'cancelled immediately', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
+	}
+
+	public function test_customer_cannot_cancel_while_a_billed_renewal_awaits_recovery(): void {
+		$id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
+		$this->create_renewal_order( $id, $this->customer_id );
+		$html = $this->capture(
+			static function () use ( $id ): void {
+				( new Endpoints() )->render_detail( $id );
+			}
+		);
+
+		$this->assertStringContainsString( 'wc-subs-lite-status-badge--past-due', $html );
+		$this->assertStringNotContainsString( 'actions.openCancelModal', $html );
+		$this->assertStringNotContainsString( 'wc-subscriptions-lite-cancel-modal__body', $html );
 	}
 
 	public function test_suspended_contract_allows_only_cancellation(): void {
@@ -253,7 +280,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
 		$this->assertStringNotContainsString( 'Next payment date', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
-		$this->assertStringContainsString( 'cancelled immediately', $this->seeded_state()['cancelCopy'] );
+		$this->assert_cancel_modal_contains( 'cancelled immediately', $html );
 	}
 
 	public function test_past_due_shows_needs_payment_notice(): void {
@@ -274,6 +301,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 			}
 		);
 
+		$this->assert_cancel_modal_contains( 'cancelled immediately', $html );
 		$this->assertStringContainsString( 'subscription-needs-payment-notice', $html );
 		$this->assertStringContainsString( 'href="' . esc_url( $order->get_checkout_payment_url() ) . '"', $html );
 		$message_at = strpos( $html, 'subscription-needs-payment-notice__message' );

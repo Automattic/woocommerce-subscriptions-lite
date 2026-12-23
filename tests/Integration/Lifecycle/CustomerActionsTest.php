@@ -18,6 +18,7 @@ use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
@@ -154,7 +155,8 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	public function test_default_cancel_is_immediate_when_stopped(): void {
 		wp_set_current_user( $this->owner_id );
 		foreach ( [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ] as $status ) {
-			$id       = $this->seed_owned_contract( $status, null );
+			// The billed checkout cycle is not a renewal awaiting settlement.
+			$id       = $this->create_contract( $this->owner_id, [ 'status' => $status ] );
 			$response = $this->post_action( $id, 'cancel' );
 			$this->assertSame( 200, $response->get_status() );
 			$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $id )->get_status() );
@@ -170,6 +172,52 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_response_data( $response )['status'] );
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_contract( $contract_id )->get_status() );
+	}
+
+	/**
+	 * @testWith ["past-due"]
+	 *           ["active"]
+	 *
+	 * @param string $status Subscription status before the payment.
+	 */
+	public function test_customer_cancellation_waits_for_an_interrupted_paid_renewal( string $status ): void {
+		wp_set_current_user( $this->owner_id );
+		$contract_id = $this->create_contract(
+			$this->owner_id,
+			[
+				'status'    => $status,
+				'date_paid' => '2099-01-01 00:00:00',
+			]
+		);
+		$order       = $this->create_renewal_order(
+			$contract_id,
+			$this->owner_id,
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+		$paid        = did_action( 'woocommerce_subscriptions_lite_renewal_paid' );
+		$table       = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS );
+		$this->fail_next_query( '/^UPDATE `' . preg_quote( $table, '/' ) . '`.*last_payment_gmt/' );
+		$order->payment_complete();
+
+		$cycle = Cycles::get_latest( $contract_id );
+		$this->assertSame( CycleStatus::BILLED, $cycle->get_status() );
+		$this->assertSame( $paid, did_action( 'woocommerce_subscriptions_lite_renewal_paid' ) );
+		$response = $this->post_action( $contract_id, 'cancel' );
+		$this->assertSame( 409, $response->get_status() );
+		$this->assertSame( $status, $this->get_contract( $contract_id )->get_status() );
+
+		do_action( 'woocommerce_subscriptions_lite_settle_order', $order->get_id(), true );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( $paid + 1, did_action( 'woocommerce_subscriptions_lite_renewal_paid' ) );
+
+		$response = $this->post_action( $contract_id, 'cancel' );
+		$this->assertSame( 200, $response->get_status() );
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $contract->get_status() );
+		$this->assertSame( $cycle->get_ends_at_gmt(), $contract->get_end_gmt() );
 	}
 
 	public function test_customer_cannot_end_a_paid_period_early_with_a_stale_request(): void {

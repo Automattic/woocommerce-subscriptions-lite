@@ -178,6 +178,7 @@ final class EngineDataProvider {
 				'tax_total'                    => $contract->get_tax_total(),
 				'items'                        => $this->items( $contract ),
 				'addresses'                    => $this->addresses( $contract ),
+				'needs_payment_recovery'       => Cycles::needs_payment_recovery( $contract, $latest_cycle ),
 				'needs_immediate_cancellation' => Cancellation::needs_immediate_cancellation( $contract, $latest_cycle ),
 				'has_unpaid_renewal'           => $needs_payment,
 				'unpaid_renewal_in_flight'     => $in_flight,

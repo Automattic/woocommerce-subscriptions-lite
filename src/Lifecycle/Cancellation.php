@@ -122,6 +122,9 @@ final class Cancellation {
 			}
 
 			$latest_cycle = Cycles::get_latest( $contract_id );
+			if ( $for_customer && Cycles::needs_payment_recovery( $contract, $latest_cycle ) ) {
+				throw new LifecycleNotAllowedException( 'The paid renewal must settle before the customer can cancel.' );
+			}
 			if ( $for_customer && ! self::needs_immediate_cancellation( $contract, $latest_cycle ) ) {
 				return $this->schedule_cancellation( $contract, $lock );
 			}

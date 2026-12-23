@@ -82,7 +82,7 @@ final class ViewModel {
 	public function build_detail( array $contract, array $related_orders = [] ): array {
 		$status         = (string) ( $contract['status'] ?? '' );
 		$payment_method = $this->normalize_payment_method( $contract['payment_method'] ?? [] );
-		$can_cancel     = CustomerActionRules::can_cancel( $status );
+		$can_cancel     = CustomerActionRules::can_cancel( $status ) && empty( $contract['needs_payment_recovery'] );
 		$at_period_end  = ContractStatus::ACTIVE === $status && empty( $contract['needs_immediate_cancellation'] );
 		$needs_payment  = ContractStatus::PAST_DUE === $status && ! empty( $contract['has_unpaid_renewal'] );
 

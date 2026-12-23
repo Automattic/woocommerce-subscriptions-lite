@@ -41,6 +41,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
@@ -683,7 +684,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$order->save();
 
 		$utc        = new DateTimeZone( 'UTC' );
-		$head       = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+		$head       = Cycles::get_latest( $contract_id );
 		$starts_at  = null === $head ? new DateTimeImmutable( '2026-01-15 00:00:00', $utc ) : new DateTimeImmutable( $head->get_ends_at_gmt(), $utc );
 		$order_id   = $order->get_id();
 		$cycle_args = [
@@ -1008,7 +1009,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	protected function renew_now_as_admin( int $contract_id ): RowActionResult {
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 
-		$head = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+		$head = Cycles::get_latest( $contract_id );
 
 		return ( new RowActionController() )->handle_renew_now(
 			[

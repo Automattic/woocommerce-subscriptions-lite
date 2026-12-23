@@ -486,11 +486,18 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::PROCESSING, Cycles::get_latest( $contract_id )->get_status() );
 	}
 
-	public function test_cancel_leaves_a_paid_renewal_order(): void {
-		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::COMPLETED, CycleStatus::BILLED );
+	/**
+	 * @testWith ["active"]
+	 *           ["past-due"]
+	 *
+	 * @param string $status Subscription status when the merchant cancels.
+	 */
+	public function test_merchant_can_cancel_without_reversing_a_paid_renewal( string $status ): void {
+		[ $contract_id, $order ] = $this->seed_renewal( $status, OrderStatus::COMPLETED, CycleStatus::BILLED );
 
 		( new Cancellation() )->cancel( $contract_id );
 
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::COMPLETED, wc_get_order( $order->get_id() )->get_status() );
 		$this->assertSame( CycleStatus::BILLED, Cycles::get_latest( $contract_id )->get_status() );
 	}
