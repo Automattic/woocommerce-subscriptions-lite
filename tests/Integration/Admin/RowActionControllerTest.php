@@ -200,7 +200,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( sprintf( 'Admin subscription renew failed for #%d: gateway lookup failed', $contract_id ), $logs[0], 'The full exception detail is logged.' );
 	}
 
-	public function test_direct_actions_cannot_change_hidden_or_foreign_contracts(): void {
+	public function test_direct_renewal_rejects_hidden_contracts_and_both_actions_reject_foreign_contracts(): void {
 		$this->support_engine_charges( 'cod' );
 		$this->count_cancelled_actions();
 		$customer = $this->create_customer();
@@ -213,9 +213,6 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$controller = new RowActionController();
 		foreach ( [ $draft, $custom, $foreign ] as $id ) {
 			$status = $this->get_contract( $id )->get_status();
-			$result = $controller->handle_cancel( [ 'contract_id' => $id ] );
-			$this->assertSame( 'Subscription not found.', $result->message() );
-
 			$head   = Cycles::get_latest( $id );
 			$result = $controller->handle_renew_now(
 				[
@@ -230,7 +227,20 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 			$this->assertSame( $status, $this->get_contract( $id )->get_status() );
 		}
 		$this->assertSame( 0, $this->charge_count() );
+		$result = $controller->handle_cancel( [ 'contract_id' => $foreign ] );
+		$this->assertSame( 'Subscription not found.', $result->message() );
+		$result = $controller->handle_cancel( [ 'contract_id' => $custom ] );
+		$this->assertFalse( $result->is_success() );
+		$this->assertSame( 'extra-status', $this->get_contract( $custom )->get_status() );
 		$this->assertSame( 0, $this->cancelled_actions );
+	}
+
+	public function test_merchant_can_cancel_a_draft_by_id(): void {
+		$draft  = $this->seed_contract( [ 'status' => ContractStatus::DRAFT ] );
+		$result = ( new RowActionController() )->handle_cancel( [ 'contract_id' => $draft ] );
+
+		$this->assertTrue( $result->is_success() );
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $draft )->get_status() );
 	}
 
 	public function test_missing_or_malformed_renewal_context_cannot_charge(): void {

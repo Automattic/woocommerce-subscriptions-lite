@@ -221,7 +221,6 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertSame( $this->date( '2099-01-15 00:00:00' ), $detail['date_row_value'] );
 		$this->assertTrue( $detail['cancel_visible'] );
 		$this->assertFalse( $detail['needs_payment_notice'] );
-		$this->assertTrue( $detail['at_period_end'], 'Active cancels at period end.' );
 	}
 
 	public function test_pending_cancellation_label_date_row_and_flags(): void {
@@ -283,7 +282,6 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 			$this->assertSame( '', $detail['date_row_value'] );
 			$this->assertSame( '', $view->build_row( $contract )['next_payment'] );
 			$this->assertTrue( $detail['cancel_visible'] );
-			$this->assertFalse( $detail['at_period_end'] );
 			$this->assertArrayNotHasKey( 'reactivate_visible', $detail );
 			$this->assertSame( '', $detail['pay_url'] );
 		}
@@ -371,7 +369,6 @@ final class ViewModelTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( $this->date( '2099-01-15 00:00:00' ), $active['cancel_modal_copy'] );
 
 		$interrupted = $view->build_detail( $this->contract( [ 'needs_immediate_cancellation' => true ] ) );
-		$this->assertFalse( $interrupted['at_period_end'] );
 		$this->assertStringContainsString( 'cancelled immediately', $interrupted['cancel_modal_copy'] );
 
 		$suspended = $view->build_detail(

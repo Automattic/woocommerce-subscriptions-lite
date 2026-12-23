@@ -143,19 +143,20 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'actor' => self::system_actor() ], $this->get_history( $contract_id, History::TYPE_CANCELLED )[0]->get_payload() );
 	}
 
-	public function test_a_cancellation_at_period_end_records_the_end_date_and_a_repeat_records_nothing(): void {
-		$contract_id = $this->create_contract( $this->create_customer() );
+	public function test_customer_cancellation_records_the_period_end_before_the_action(): void {
+		$customer_id = $this->create_customer();
+		wp_set_current_user( $customer_id );
+		$contract_id = $this->create_contract( $customer_id );
 		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_pending_cancellation' );
 
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
+		( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$expected = [ History::TYPE_CREATED, History::TYPE_CANCELLATION_SCHEDULED ];
 		$this->assertSame( $expected, $this->get_history_types( $contract_id ) );
 		$this->assertSame( $expected, $seen['types'] );
 		$this->assertSame(
 			[
-				'actor'   => self::system_actor(),
+				'actor'   => self::customer_actor( $customer_id ),
 				'end_gmt' => '2026-02-15 00:00:00',
 			],
 			$this->get_history( $contract_id, History::TYPE_CANCELLATION_SCHEDULED )[0]->get_payload()

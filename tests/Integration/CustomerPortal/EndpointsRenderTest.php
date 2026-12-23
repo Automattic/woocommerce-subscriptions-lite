@@ -206,11 +206,12 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertLessThan( $addresses_at, $totals_at, 'Totals render before addresses.' );
 		$this->assertLessThan( $related_at, $addresses_at, 'Addresses render before related orders.' );
 
-		// The store state seeded for the client carries the contract + cancel mode.
+		// The store state seeded for the client carries the confirmation copy without a timing argument.
 		$state = $this->seeded_state();
 		$this->assertSame( $contract_id, $state['contractId'] );
 		$this->assertSame( 'active', $state['status'] );
-		$this->assertTrue( $state['atPeriodEnd'], 'Active subscription cancels at period end.' );
+		$this->assertArrayNotHasKey( 'atPeriodEnd', $state );
+		$this->assertStringContainsString( 'end of your current billing cycle', $state['cancelCopy'] );
 		$this->assertArrayHasKey( 'i18n', $state );
 		$this->assertSame( '', $state['error'] );
 		$this->assertSame( rest_url( 'wc/v3/subscriptions-engine/contracts/' ), $state['restBase'], 'Actions post to the engine\'s contract routes.' );
@@ -234,7 +235,6 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
-		$this->assertFalse( $this->seeded_state()['atPeriodEnd'] );
 		$this->assertStringContainsString( 'cancelled immediately', $this->seeded_state()['cancelCopy'] );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
 	}
@@ -253,7 +253,7 @@ final class EndpointsRenderTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'actions.submitReactivate', $html );
 		$this->assertStringNotContainsString( 'Next payment date', $html );
 		$this->assertStringNotContainsString( 'subscription-needs-payment-notice', $html );
-		$this->assertFalse( $this->seeded_state()['atPeriodEnd'], 'Suspended cancels immediately.' );
+		$this->assertStringContainsString( 'cancelled immediately', $this->seeded_state()['cancelCopy'] );
 	}
 
 	public function test_past_due_shows_needs_payment_notice(): void {

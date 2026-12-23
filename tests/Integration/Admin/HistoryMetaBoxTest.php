@@ -56,8 +56,8 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 		$html = $this->render_box( $contract_id );
 
 		$this->assertStringContainsString( 'Renewal failed', $html );
-		$this->assertStringContainsString( 'Past due', $html );
-		$this->assertStringContainsString( 'Active again', $html );
+		$this->assertStringContainsString( 'Subscription became past due', $html );
+		$this->assertStringContainsString( 'Subscription reactivated', $html );
 		$this->assertStringContainsString( 'gift-card-applied', $html );
 	}
 

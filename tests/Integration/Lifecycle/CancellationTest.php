@@ -47,10 +47,22 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		return $received;
 	}
 
-	public function test_cancel_at_period_end_winds_down_and_stamps_the_end_date(): void {
-		$contract_id = $this->seed_contract();
+	/**
+	 * Seed a subscription owned by the signed-in customer.
+	 *
+	 * @param array<string, mixed> $args Contract fields.
+	 */
+	private function seed_customer_contract( array $args = [] ): int {
+		$customer_id = $this->create_customer();
+		wp_set_current_user( $customer_id );
 
-		$wound_down = ( new Cancellation() )->cancel_at_period_end( $contract_id );
+		return $this->seed_contract( [ 'customer_id' => $customer_id ] + $args );
+	}
+
+	public function test_cancel_for_customer_winds_down_and_stamps_the_end_date(): void {
+		$contract_id = $this->seed_customer_contract();
+
+		$wound_down = ( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$this->assertInstanceOf( ContractView::class, $wound_down );
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $wound_down->get_status() );
@@ -61,10 +73,10 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertNull( $stored->get_next_payment_gmt() );
 	}
 
-	public function test_cancel_at_period_end_preserves_an_existing_end_date(): void {
-		$contract_id = $this->seed_contract( [ 'end_gmt' => '2026-09-09 00:00:00' ] );
+	public function test_cancel_for_customer_preserves_an_existing_end_date(): void {
+		$contract_id = $this->seed_customer_contract( [ 'end_gmt' => '2026-09-09 00:00:00' ] );
 
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
+		( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$stored = $this->get_contract( $contract_id );
 		$this->assertSame( '2026-09-09 00:00:00', $stored->get_end_gmt() );
@@ -77,10 +89,10 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	 *
 	 * @param string $status Stopped contract status.
 	 */
-	public function test_period_end_cancellation_of_a_stopped_contract_is_immediate_even_without_an_order( string $status ): void {
-		$contract_id = $this->seed_contract( [ 'status' => $status ] );
+	public function test_customer_cancellation_of_a_stopped_contract_is_immediate_even_without_an_order( string $status ): void {
+		$contract_id = $this->seed_customer_contract( [ 'status' => $status ] );
 
-		$cancelled = ( new Cancellation() )->cancel_at_period_end( $contract_id );
+		$cancelled = ( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$this->assertSame( ContractStatus::CANCELLED, $cancelled->get_status() );
 		$this->assertNull( $cancelled->get_end_gmt() );
@@ -88,25 +100,11 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ History::TYPE_CANCELLED ], $this->get_history_types( $contract_id ) );
 	}
 
-	public function test_cancel_at_period_end_on_a_pending_cancellation_contract_is_a_no_op(): void {
-		$contract_id = $this->seed_contract();
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
-		$received = $this->capture_action( 'woocommerce_subscriptions_lite_contract_pending_cancellation' );
-
-		$wound_down = ( new Cancellation() )->cancel_at_period_end( $contract_id );
-
-		$this->assertInstanceOf( ContractView::class, $wound_down );
-		$this->assertCount( 1, $received );
-		$stored = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $stored->get_status() );
-		$this->assertSame( '2099-01-01 00:00:00', $stored->get_end_gmt() );
-	}
-
-	public function test_cancel_at_period_end_fires_the_pending_cancellation_action(): void {
-		$contract_id = $this->seed_contract();
+	public function test_cancel_for_customer_fires_the_pending_cancellation_action(): void {
+		$contract_id = $this->seed_customer_contract();
 		$received    = $this->capture_action( 'woocommerce_subscriptions_lite_contract_pending_cancellation' );
 
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
+		( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$this->assertCount( 1, $received );
 		$this->assertSame( $contract_id, $received[0]->get_id() );
@@ -114,16 +112,16 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * @dataProvider provide_period_end_rejected_statuses
+	 * @dataProvider provide_customer_rejected_statuses
 	 *
-	 * @param string $status Stored status cancel at period end must reject.
+	 * @param string $status Stored status customer cancellation must reject.
 	 */
-	public function test_cancel_at_period_end_rejects_other_statuses( string $status ): void {
-		$contract_id = $this->seed_contract( [ 'status' => $status ] );
+	public function test_cancel_for_customer_rejects_other_statuses( string $status ): void {
+		$contract_id = $this->seed_customer_contract( [ 'status' => $status ] );
 		$received    = $this->capture_action( 'woocommerce_subscriptions_lite_contract_pending_cancellation' );
 
 		try {
-			( new Cancellation() )->cancel_at_period_end( $contract_id );
+			( new Cancellation() )->cancel_for_customer( $contract_id );
 			$this->fail( 'Expected LifecycleNotAllowedException.' );
 		} catch ( LifecycleNotAllowedException $e ) {
 			$stored = $this->get_contract( $contract_id );
@@ -135,15 +133,15 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Statuses cancel at period end rejects.
+	 * Statuses customer cancellation rejects.
 	 *
 	 * @return array<string, array{0: string}>
 	 */
-	public function provide_period_end_rejected_statuses(): array {
+	public function provide_customer_rejected_statuses(): array {
 		return [
-			'draft'     => [ ContractStatus::DRAFT ],
-			'cancelled' => [ ContractStatus::CANCELLED ],
-			'expired'   => [ ContractStatus::EXPIRED ],
+			'pending cancellation' => [ ContractStatus::PENDING_CANCELLATION ],
+			'cancelled'            => [ ContractStatus::CANCELLED ],
+			'expired'              => [ ContractStatus::EXPIRED ],
 		];
 	}
 
@@ -159,22 +157,10 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertNull( $stored->get_next_payment_gmt() );
 	}
 
-	public function test_admin_cancellation_excludes_drafts_under_lock_but_internal_cancellation_accepts_them(): void {
-		$contract_id  = $this->seed_contract( [ 'status' => ContractStatus::DRAFT ] );
-		$cancellation = new Cancellation();
-
-		$this->assertNull( $cancellation->cancel( $contract_id, true ) );
-		$this->assertSame( ContractStatus::DRAFT, $this->get_contract( $contract_id )->get_status() );
-		$this->assert_lock_released( $contract_id );
-
-		$cancelled = $cancellation->cancel( $contract_id );
-		$this->assertSame( ContractStatus::CANCELLED, $cancelled->get_status() );
-	}
-
 	public function test_admin_can_still_end_a_winding_down_subscription_immediately(): void {
 		$contract_id = $this->seed_contract( [ 'status' => ContractStatus::PENDING_CANCELLATION ] );
 
-		$cancelled = ( new Cancellation() )->cancel( $contract_id, true );
+		$cancelled = ( new Cancellation() )->cancel( $contract_id );
 
 		$this->assertSame( ContractStatus::CANCELLED, $cancelled->get_status() );
 		$this->assert_lock_released( $contract_id );
@@ -184,7 +170,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract( [ 'customer_id' => $this->create_customer() ] );
 		wp_set_current_user( $this->create_customer() );
 		try {
-			$result = ( new Cancellation() )->cancel_for_customer( $contract_id, false );
+			$result = ( new Cancellation() )->cancel_for_customer( $contract_id );
 		} finally {
 			wp_set_current_user( 0 );
 		}
@@ -252,17 +238,21 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assert_lock_released( $contract_id );
 	}
 
-	/**
-	 * @dataProvider provide_cancel_modes
-	 *
-	 * @param string $method Cancellation method under test.
-	 */
-	public function test_an_unregistered_stored_status_is_rejected( string $method ): void {
+	public function test_an_unregistered_stored_status_is_hidden_from_customers(): void {
+		$contract_id = $this->seed_customer_contract();
+		$this->store_raw_status( $contract_id, 'legacy-paused' );
+
+		$this->assertNull( ( new Cancellation() )->cancel_for_customer( $contract_id ) );
+		$this->assertSame( 'legacy-paused', $this->get_contract( $contract_id )->get_status() );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_an_unregistered_stored_status_is_rejected(): void {
 		$contract_id = $this->seed_contract();
 		$this->store_raw_status( $contract_id, 'legacy-paused' );
 
 		try {
-			( new Cancellation() )->$method( $contract_id );
+			( new Cancellation() )->cancel( $contract_id );
 			$this->fail( 'Expected LifecycleNotAllowedException for an unregistered stored status.' );
 		} catch ( LifecycleNotAllowedException $e ) {
 			$stored = $this->get_contract( $contract_id );
@@ -279,8 +269,8 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_cancel_modes(): array {
 		return [
-			'cancel'               => [ 'cancel', 'woocommerce_subscriptions_lite_contract_cancelled', ContractStatus::CANCELLED ],
-			'cancel at period end' => [ 'cancel_at_period_end', 'woocommerce_subscriptions_lite_contract_pending_cancellation', ContractStatus::PENDING_CANCELLATION ],
+			'cancel'                => [ 'cancel', 'woocommerce_subscriptions_lite_contract_cancelled', ContractStatus::CANCELLED ],
+			'customer cancellation' => [ 'cancel_for_customer', 'woocommerce_subscriptions_lite_contract_pending_cancellation', ContractStatus::PENDING_CANCELLATION ],
 		];
 	}
 
@@ -318,7 +308,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract( [ 'extension_slug' => 'another-extension' ] );
 
 		$this->assertNull( ( new Cancellation() )->cancel( $contract_id ) );
-		$this->assertNull( ( new Cancellation() )->cancel_at_period_end( $contract_id ) );
+		$this->assertNull( ( new Cancellation() )->cancel_for_customer( $contract_id ) );
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 	}
 
@@ -362,7 +352,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	 * @param string $status Status the method writes.
 	 */
 	public function test_cancel_leaves_the_contract_unlocked( string $method, string $action, string $status ): void {
-		$contract_id = $this->seed_contract();
+		$contract_id = $this->seed_customer_contract();
 
 		$cancelled = ( new Cancellation() )->$method( $contract_id );
 
@@ -380,7 +370,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	 * @return array{0: int, 1: WC_Order} Contract id, renewal order.
 	 */
 	private function seed_renewal( string $status, string $order_status, string $cycle_status ): array {
-		$contract_id = $this->seed_contract(
+		$contract_id = $this->seed_customer_contract(
 			[
 				'status'           => $status,
 				'next_payment_gmt' => ContractStatus::ACTIVE === $status ? '2099-01-01 00:00:00' : null,
@@ -388,7 +378,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		);
 		$order       = $this->create_renewal_order(
 			$contract_id,
-			1,
+			get_current_user_id(),
 			[
 				'status'       => $order_status,
 				'cycle_status' => $cycle_status,
@@ -421,13 +411,13 @@ final class CancellationTest extends LiteIntegrationTestCase {
 	 */
 	public function provide_payable_renewals(): array {
 		return [
-			'cancel, pending order'              => [ 'cancel', ContractStatus::PAST_DUE, OrderStatus::PENDING, CycleStatus::PENDING ],
-			'cancel, failed order'               => [ 'cancel', ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED ],
-			'cancel, interrupted renewal'        => [ 'cancel', ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING ],
-			'cancel, winding down'               => [ 'cancel', ContractStatus::PENDING_CANCELLATION, OrderStatus::FAILED, CycleStatus::FAILED ],
-			'at period end, pending order'       => [ 'cancel_at_period_end', ContractStatus::PAST_DUE, OrderStatus::PENDING, CycleStatus::PENDING ],
-			'at period end, failed order'        => [ 'cancel_at_period_end', ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED ],
-			'at period end, interrupted renewal' => [ 'cancel_at_period_end', ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'cancel, pending order'         => [ 'cancel', ContractStatus::PAST_DUE, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'cancel, failed order'          => [ 'cancel', ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED ],
+			'cancel, interrupted renewal'   => [ 'cancel', ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'cancel, winding down'          => [ 'cancel', ContractStatus::PENDING_CANCELLATION, OrderStatus::FAILED, CycleStatus::FAILED ],
+			'customer, pending order'       => [ 'cancel_for_customer', ContractStatus::PAST_DUE, OrderStatus::PENDING, CycleStatus::PENDING ],
+			'customer, failed order'        => [ 'cancel_for_customer', ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED ],
+			'customer, interrupted renewal' => [ 'cancel_for_customer', ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING ],
 		];
 	}
 
@@ -486,10 +476,10 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertNotContains( History::TYPE_PAST_DUE, $types );
 	}
 
-	public function test_cancel_at_period_end_leaves_an_order_awaiting_confirmation(): void {
+	public function test_cancel_for_customer_leaves_an_order_awaiting_confirmation(): void {
 		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::ON_HOLD, CycleStatus::PROCESSING );
 
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
+		( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::ON_HOLD, wc_get_order( $order->get_id() )->get_status() );

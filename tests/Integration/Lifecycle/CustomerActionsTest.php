@@ -14,7 +14,9 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Lifecycle;
 
 use WP_REST_Request;
 use WP_REST_Response;
+use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -170,38 +172,41 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_contract( $contract_id )->get_status() );
 	}
 
-	public function test_cancel_at_period_end_winds_the_contract_down(): void {
+	public function test_customer_cannot_end_a_paid_period_early_with_a_stale_request(): void {
 		wp_set_current_user( $this->owner_id );
-		$contract_id = $this->seed_owned_contract();
+		$contract_id  = $this->create_contract( $this->owner_id );
+		$order        = $this->create_renewal_order(
+			$contract_id,
+			$this->owner_id,
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+		$previous_due = $this->get_contract( $contract_id )->get_next_payment_gmt();
 
-		$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => true ] );
-
-		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $this->get_response_data( $response )['status'] );
-	}
-
-	public function test_cancel_now_cancels_the_contract(): void {
-		wp_set_current_user( $this->owner_id );
-		$contract_id = $this->seed_owned_contract( ContractStatus::SUSPENDED, null );
+		// The renewal settles after the customer opened the immediate cancellation dialog.
+		$order->payment_complete();
+		$paid_until = $this->get_contract( $contract_id )->get_next_payment_gmt();
+		$this->assertNotNull( $paid_until );
+		$this->assertNotSame( $previous_due, $paid_until );
 
 		$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => false ] );
 
 		$this->assertSame( 200, $response->get_status() );
-		$this->assertSame( ContractStatus::CANCELLED, $this->get_response_data( $response )['status'] );
-		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $contract->get_status() );
+		$this->assertSame( $paid_until, $contract->get_end_gmt() );
 	}
 
 	/**
-	 * @testWith [true, "pending-cancellation", 409]
-	 *           [false, "pending-cancellation", 409]
-	 *           [true, "draft", 404]
-	 *           [false, "draft", 404]
+	 * @testWith ["pending-cancellation", 409]
+	 *           ["draft", 404]
 	 *
-	 * @param bool   $at_period_end Requested cancellation timing.
-	 * @param string $status        Status another operation sets before the lock.
-	 * @param int    $expected      Expected HTTP status.
+	 * @param string $status   Status another operation sets before the lock.
+	 * @param int    $expected Expected HTTP status.
 	 */
-	public function test_customer_cancellation_rechecks_availability_after_taking_the_lock( bool $at_period_end, string $status, int $expected ): void {
+	public function test_customer_cancellation_rechecks_availability_after_taking_the_lock( string $status, int $expected ): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
 		$table       = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS );
@@ -215,7 +220,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		add_filter( 'query', $change );
 
 		try {
-			$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => $at_period_end ] );
+			$response = $this->post_action( $contract_id, 'cancel' );
 		} finally {
 			remove_filter( 'query', $change );
 		}
@@ -261,7 +266,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract( ContractStatus::DRAFT, null );
 
-		$response = $this->post_action( $contract_id, 'cancel', [ 'at_period_end' => false ] );
+		$response = $this->post_action( $contract_id, 'cancel' );
 
 		$this->assertSame( 404, $response->get_status() );
 		$this->assertSame( ContractStatus::DRAFT, $this->get_contract( $contract_id )->get_status() );
@@ -337,7 +342,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		];
 	}
 
-	public function test_discovery_describes_the_cancel_args(): void {
+	public function test_discovery_offers_no_cancellation_timing_argument(): void {
 		wp_set_current_user( $this->create_store_manager() );
 		$contract_id = $this->seed_owned_contract();
 
@@ -346,9 +351,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 200, $response->get_status() );
 		$actions = array_column( $this->get_response_data( $response )['actions'], null, 'action' );
 		$this->assertSame( Package::EXTENSION_SLUG, $actions['cancel']['extension_slug'] );
-		$args = (array) $actions['cancel']['args'];
-		$this->assertSame( 'boolean', $args['at_period_end']['type'] );
-		$this->assertTrue( $args['at_period_end']['default'] );
+		$this->assertSame( [], (array) $actions['cancel']['args'] );
 	}
 
 	public function test_a_storage_failure_is_a_server_error(): void {
@@ -393,20 +396,12 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$this->assertTrue( user_can( $this->owner_id, 'read', $lite_draft ) );
 	}
 
-	/**
-	 * @dataProvider provide_locked_actions
-	 *
-	 * @param string               $status      Stored status.
-	 * @param string|null          $next_payment Stored next payment.
-	 * @param string               $action      Action slug.
-	 * @param array<string, mixed> $action_args Action args.
-	 */
-	public function test_an_action_while_another_operation_holds_the_lock_is_a_lite_conflict( string $status, ?string $next_payment, string $action, array $action_args ): void {
+	public function test_cancellation_while_another_operation_holds_the_lock_is_a_lite_conflict(): void {
 		wp_set_current_user( $this->owner_id );
-		$contract_id = $this->seed_owned_contract( $status, $next_payment );
+		$contract_id = $this->seed_owned_contract();
 		$this->hold_lock( $contract_id, 'renewal' );
 
-		$response = $this->post_action( $contract_id, $action, $action_args );
+		$response = $this->post_action( $contract_id, 'cancel' );
 
 		$this->assertSame( 409, $response->get_status() );
 		$data = $this->get_response_data( $response );
@@ -415,19 +410,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'status' => 409 ], $data['data'] ?? null, 'Only the status: no lock details, no additional_data.' );
 		$this->assertArrayNotHasKey( 'additional_data', $data );
 		$stored = $this->get_contract( $contract_id );
-		$this->assertSame( $status, $stored->get_status(), 'Nothing was written.' );
-		$this->assertSame( $next_payment, $stored->get_next_payment_gmt() );
-	}
-
-	/**
-	 * Actions a customer can run, by the status that allows them.
-	 *
-	 * @return array<string, array{0: string, 1: string|null, 2: string, 3: array<string, mixed>}>
-	 */
-	public function provide_locked_actions(): array {
-		return [
-			'cancel now'           => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'cancel', [ 'at_period_end' => false ] ],
-			'cancel at period end' => [ ContractStatus::ACTIVE, '2099-02-01 00:00:00', 'cancel', [ 'at_period_end' => true ] ],
-		];
+		$this->assertSame( ContractStatus::ACTIVE, $stored->get_status(), 'Nothing was written.' );
+		$this->assertSame( '2099-02-01 00:00:00', $stored->get_next_payment_gmt() );
 	}
 }

@@ -112,18 +112,22 @@ be current.
   their row actions and notes (`Admin\PageController`, `Admin\RowActionController`,
   `Admin\NoteController`), the product plans panel (`Admin\ProductPlansPanel`), the settings
   page (`Admin\SettingsPage`) and the plan order REST route (`Plans\PlanOrderController`).
-  Admin row actions and notes verify a per-contract nonce
-  (`check_admin_referer( <action> . '_' . $contract_id )`) on top of the capability.
-- **Customer lifecycle actions** (`hold`, `reactivate`, `cancel`) are registered with the
-  engine's contract action endpoint by `Lifecycle\CustomerActions`, under the engine's
-  per-contract `manage_subscription_contract` capability (reads use
-  `read_subscription_contract`). `CustomerActions::hide_drafts_from_customers()` on
-  `map_meta_cap` narrows both to `manage_woocommerce` for Lite drafts; its extension-slug
-  guard is load-bearing.
+  Admin row actions and notes also verify a per-contract nonce. For Renew now,
+  `PageController::get_renewal_nonce_action()` binds `contract_id`, `expected_status`,
+  `expected_cycle_id`, `expected_cycle_status` and `expected_attempt`. Check that
+  `RowActionController::renew_now_request()` verifies the same values it passes on.
+- **Customer cancellation** is the only action `Lifecycle\CustomerActions` registers on
+  the engine's contract action endpoint. It requires `manage_subscription_contract`
+  on that contract. Reads use `read_subscription_contract`. On `map_meta_cap`,
+  `CustomerActions::restrict_customer_visibility()` requires `manage_woocommerce` for
+  both capabilities on Lite contracts hidden by `Contracts\CustomerVisibility`.
+  Check that other extensions' contracts are unaffected and that
+  `Cancellation::process_cancellation()` rechecks customer access under the lock.
 - **Customer portal reads** go through `CustomerPortal\EngineDataProvider`, which uses the
   engine's ownership-checked `Contracts::get_for_customer()` / `list_for_customer()`;
   `CustomerPortal\Endpoints` renders the same not-found template for an unknown id and for
-  another customer's contract (class 6 done right).
+  another customer's contract (class 6 done right). Before exposing a renewal payment
+  URL, verify that the latest cycle's order belongs to the subscription's customer.
 
 ## Do not flag
 

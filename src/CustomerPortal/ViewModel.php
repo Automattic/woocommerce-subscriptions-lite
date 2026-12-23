@@ -102,7 +102,6 @@ final class ViewModel {
 			// An asynchronous charge still awaiting confirmation: nothing to pay or arrange yet.
 			'payment_in_flight'      => $needs_payment && ! empty( $contract['unpaid_renewal_in_flight'] ),
 			'pay_url'                => $needs_payment && empty( $contract['unpaid_renewal_in_flight'] ) ? $this->to_string( $contract['unpaid_order_pay_url'] ?? null ) : '',
-			'at_period_end'          => $at_period_end,
 			'cancel_modal_copy'      => $can_cancel ? $this->cancel_modal_copy( $at_period_end, $contract ) : '',
 			'related_orders'         => $this->build_related_orders( $related_orders ),
 			'items'                  => $this->build_items( $contract ),

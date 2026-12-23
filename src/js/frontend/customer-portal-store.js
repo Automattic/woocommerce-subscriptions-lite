@@ -1,7 +1,7 @@
 /**
  * Customer-portal Interactivity API store.
  *
- * The server seeds the cancellation dialog, the timing of cancellation and
+ * The server seeds the cancellation dialog and
  * translated failure messages. Refresh the subscription after a successful POST.
  *
  * The store namespace is part of the public extension contract: a premium
@@ -37,7 +37,6 @@ function cancelSubscription( currentState ) {
 			body: JSON.stringify( {
 				action: 'cancel',
 				extension_slug: currentState.extensionSlug,
-				action_args: { at_period_end: currentState.atPeriodEnd },
 			} ),
 		}
 	).then( ( response ) => {
@@ -105,7 +104,7 @@ const { state } = store( STORE_NAMESPACE, {
 		},
 
 		/**
-		 * Submit the cancel. Forwards the server-resolved `atPeriodEnd` mode.
+		 * Request cancellation. The server determines when it takes effect.
 		 */
 		*submitCancel() {
 			if ( state.submitting ) {

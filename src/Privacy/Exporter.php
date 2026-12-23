@@ -203,7 +203,7 @@ final class Exporter {
 
 		return [
 			'name'  => self::format_date( $entry->get_date_created_gmt() ),
-			/* translators: %s: what happened to the subscription, e.g. "Cancelled". */
+			/* translators: %s: what happened to the subscription, e.g. "Subscription cancelled". */
 			'value' => $by_requester ? sprintf( __( '%s, by you', 'woocommerce-subscriptions-lite' ), $label ) : $label,
 		];
 	}

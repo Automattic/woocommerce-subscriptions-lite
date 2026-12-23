@@ -606,6 +606,12 @@ final class Settlement {
 			if ( $order->get_id() !== $cycle->get_order_id() ) {
 				return;
 			}
+
+			// A replay can finish an interrupted contract update only for the newest cycle.
+			if ( ! self::is_head( $cycle ) || self::contract_records_payment( $contract, $cycle ) ) {
+				self::record_paid_entry( $cycle );
+				return;
+			}
 		} elseif ( ! in_array( $cycle->get_status(), self::PAYABLE_CYCLE_STATUSES, true ) ) {
 			self::flag_for_refund(
 				$order,
@@ -630,12 +636,6 @@ final class Settlement {
 			if ( ! $billed ) {
 				return;
 			}
-		}
-
-		// Both the first payment and a replay can arrive after a later renewal.
-		if ( ! self::is_head( $cycle ) || ( CycleStatus::BILLED === $cycle->get_status() && self::contract_records_payment( $contract, $cycle ) ) ) {
-			self::record_paid_entry( $cycle );
-			return;
 		}
 
 		$resumed = $this->record_payment( $order, $contract, $cycle, $now, $lock );

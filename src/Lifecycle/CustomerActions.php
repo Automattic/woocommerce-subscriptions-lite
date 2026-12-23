@@ -54,18 +54,11 @@ final class CustomerActions {
 			[
 				'description'  => __( 'Cancel the subscription.', 'woocommerce-subscriptions-lite' ),
 				'permission'   => self::MANAGE_CAPABILITY,
-				'args'         => [
-					'at_period_end' => [
-						'description' => __( 'Cancel at the end of the billing period if active with no payable renewal. Suspended and past due subscriptions and those with a payable renewal cancel immediately.', 'woocommerce-subscriptions-lite' ),
-						'type'        => 'boolean',
-						'default'     => true,
-					],
-				],
 				'is_available' => static function ( ContractView $contract ): bool {
 					return CustomerActionRules::can_cancel( $contract->get_status() );
 				},
-				'callback'     => static function ( ContractView $contract, array $action_args ) {
-					return self::cancel( $contract->get_id(), $action_args['at_period_end'] );
+				'callback'     => static function ( ContractView $contract ) {
+					return self::cancel( $contract->get_id() );
 				},
 			]
 		);
@@ -94,16 +87,15 @@ final class CustomerActions {
 	}
 
 	/**
-	 * Cancel through the customer action. A missing contract returns 404.
-	 * A status change or lock conflict returns 409 without exposing lock details.
+	 * A missing or inaccessible subscription returns 404. Loss of cancellation
+	 * eligibility or a lock conflict returns 409 without exposing lock details.
 	 *
-	 * @param int  $contract_id   Contract id.
-	 * @param bool $at_period_end Whether to defer cancellation when possible.
+	 * @param int $contract_id Contract id.
 	 * @return ContractView|WP_Error
 	 */
-	private static function cancel( int $contract_id, bool $at_period_end ) {
+	private static function cancel( int $contract_id ) {
 		try {
-			$result = ( new Cancellation() )->cancel_for_customer( $contract_id, $at_period_end );
+			$result = ( new Cancellation() )->cancel_for_customer( $contract_id );
 		} catch ( LifecycleNotAllowedException $e ) {
 			return new WP_Error(
 				'woocommerce_subscriptions_lite_action_not_allowed',

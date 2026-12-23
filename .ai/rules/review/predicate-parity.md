@@ -51,24 +51,31 @@ The display-gating predicates this plugin is known to have, and the sinks that m
 with each. Orientation, not an exhaustive list - verify against source, and add to this
 list whenever a diff introduces a predicate a view consults.
 
-- `Lifecycle\CustomerActionRules` (`can_hold()`, `can_reactivate()`, `can_cancel()`,
-  `needs_payment()`) - the one rule set for customer actions. View:
-  `CustomerPortal\ViewModel` (the portal's action buttons and payment notice), fed by
-  `CustomerPortal\EngineDataProvider`. Sink: the `is_available` callbacks of the actions
-  `Lifecycle\CustomerActions` registers with the engine's contract action endpoint. Both
-  sides derive "has an unpaid renewal" from `Cycles::needs_payment( Cycles::get_latest() )`;
-  a diff that changes either derivation changes an operand.
+- **Customer cancellation.** Compare `Lifecycle\CustomerActionRules::can_cancel()` in
+  `CustomerPortal\ViewModel`, the `cancel` action's `is_available` callback in
+  `Lifecycle\CustomerActions` and the locked check in `Cancellation::process_cancellation()`.
+  Customers can cancel Active, Suspended and Past due subscriptions. Check that the
+  confirmation and the operation use `Cancellation::needs_immediate_cancellation()`
+  and that the operation decides timing from the locked contract and latest cycle.
+- **Payment notice and link.** Compare `CustomerPortal\EngineDataProvider` with
+  `CustomerPortal\ViewModel`. The notice requires Past due and an outstanding latest
+  cycle under `Cycles::needs_payment()`. A Processing cycle shows payment in progress
+  without a pay link. For a link, `Cycles::get_payable_order()` must also return an
+  order for the same customer that still passes `WC_Order::needs_payment()`.
 - `Plans\ProductPlanResolver::get_plans_for_product()` - which plans a product offers.
   Views: `ProductPage\PlanPicker` and `ProductPage\VariationPlanData`. Sinks:
   `is_plan_applicable_to_product()` in `Cart\CartPlanHooks` (add-to-cart validation and
   cart item data); `Cart\Blocks\StoreApiExtension` resolves a cart line's plan later through
   `get_line_plan()`, which trusts the plan id the cart item already carries. Checkout saves
   the plan's terms on the order line, and `Checkout\ContractCreationHandler` reads only those.
-- `Lifecycle\Renewal\RenewalProcessor::can_renew_now()` and
-  `Lifecycle\Cancellation::can_cancel()` - merchant row actions. Views:
-  `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`. Sinks: `renew_now()` and
-  `Cancellation::cancel()`, reached through `Admin\RowActionController`, re-check them -
-  the shape done right, and a useful model when reviewing a new one.
+- **Merchant actions.** Trace `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`
+  through `Admin\RowActionController`. Compare the cancellation controls with
+  `Lifecycle\Cancellation::can_cancel()` and the admin path in `Cancellation::cancel()`.
+  For Renew now, `Admin\PageController::get_renewal_form()` and
+  `Lifecycle\Renewal\RenewalProcessor::renew_now()` must apply `can_renew_now()` to the
+  latest cycle. Under the lock, check that the submitted contract status, cycle ID,
+  cycle status and next manual attempt still match. A repeated submission must fail
+  even if the previous charge left both statuses unchanged.
 
 ## Surfaces a policy has to hold on
 

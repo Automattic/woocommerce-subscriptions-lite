@@ -444,7 +444,13 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				);
 				break;
 			case ContractStatus::PENDING_CANCELLATION:
-				( new Cancellation() )->cancel_at_period_end( $contract_id );
+				$previous_user = get_current_user_id();
+				wp_set_current_user( $customer_id );
+				try {
+					( new Cancellation() )->cancel_for_customer( $contract_id );
+				} finally {
+					wp_set_current_user( $previous_user );
+				}
 				break;
 			case ContractStatus::CANCELLED:
 				( new Cancellation() )->cancel( $contract_id );

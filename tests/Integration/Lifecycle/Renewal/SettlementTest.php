@@ -383,10 +383,61 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_PAST_DUE ) );
 	}
 
+	public function test_replaying_a_paid_order_keeps_a_newer_failed_renewal_past_due(): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->pay( $order );
+		$settlement = new Settlement();
+		$settlement->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
+
+		$newer = $this->create_renewal_order(
+			$contract_id,
+			$order->get_customer_id(),
+			[
+				'status'       => OrderStatus::FAILED,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+		$settlement->settle( $newer, $this->utc( '2026-03-15 12:00:00' ) );
+		$before  = $this->get_contract( $contract_id );
+		$history = $this->get_history_types( $contract_id );
+
+		$settlement->settle( $order, $this->utc( '2026-03-16 12:00:00' ) );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
+		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+		$this->assertSame( $before->get_last_payment_gmt(), $contract->get_last_payment_gmt() );
+		$this->assertSame( $before->get_last_attempt_gmt(), $contract->get_last_attempt_gmt() );
+		$this->assertSame( $history, $this->get_history_types( $contract_id ) );
+		$this->assertSame( 1, $this->fired['woocommerce_subscriptions_lite_renewal_paid'] );
+	}
+
+	public function test_first_payment_records_the_payment_before_a_replay_checks_the_latest_cycle(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( OrderStatus::PENDING, CycleStatus::PENDING, ContractStatus::SUSPENDED );
+		$this->pay( $order );
+		$table = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
+		$this->fail_next_query( '/FROM ' . preg_quote( $table, '/' ) . ' WHERE contract_id = .* ORDER BY sequence_no DESC LIMIT 1 /' );
+
+		$settlement = new Settlement();
+		$settlement->handle_order( $order->get_id() );
+		$this->assertSame( '2026-02-16 10:00:00', $this->get_contract( $contract_id )->get_last_payment_gmt() );
+		$this->assertSame( [], $this->pending_retries( $order->get_id() ) );
+
+		// The failed lookup belongs to the replay, after payment has been recorded.
+		$settlement->handle_order( $order->get_id() );
+		$this->assertCount( 1, $this->pending_retries( $order->get_id() ) );
+		$settlement->retry( $order->get_id(), true );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+		$this->assertSame( '2026-02-16 10:00:00', $contract->get_last_payment_gmt() );
+		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired );
+	}
+
 	/**
-	 * @testWith ["completed", "billed", "past-due"]
-	 *           ["completed", "billed", "active"]
-	 *           ["failed", "failed", "active"]
+	 * @testWith ["failed", "failed", "active"]
 	 *           ["failed", "failed", "past-due"]
 	 *           ["on-hold", "processing", "active"]
 	 *           ["cancelled", "failed", "active"]
@@ -423,8 +474,8 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( $before->get_last_attempt_gmt(), $contract->get_last_attempt_gmt() );
 		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_REACTIVATED ) );
 		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_PAST_DUE ) );
-		if ( OrderStatus::COMPLETED === $order_status || OrderStatus::FAILED === $order_status ) {
-			$entries = $this->get_history( $contract_id, OrderStatus::COMPLETED === $order_status ? History::TYPE_RENEWAL_PAID : History::TYPE_RENEWAL_FAILED );
+		if ( OrderStatus::FAILED === $order_status ) {
+			$entries = $this->get_history( $contract_id, History::TYPE_RENEWAL_FAILED );
 			$this->assertCount( 1, $entries );
 			$this->assertSame( $cycles[1]->get_id(), $entries[0]->get_cycle_id() );
 		}

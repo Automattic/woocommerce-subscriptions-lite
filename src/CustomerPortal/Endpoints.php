@@ -278,7 +278,6 @@ final class Endpoints {
 				// contract's: the engine refuses Lite's actions on another extension's contract.
 				'extensionSlug' => Package::EXTENSION_SLUG,
 				'status'        => $detail['status'],
-				'atPeriodEnd'   => (bool) $detail['at_period_end'],
 				'modalOpen'     => false,
 				'submitting'    => false,
 				'error'         => '',

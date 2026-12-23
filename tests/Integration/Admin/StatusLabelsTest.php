@@ -51,9 +51,10 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_history_type_label_names_lite_types_and_shows_any_other_slug(): void {
-		$this->assertSame( 'Cancels soon', StatusLabels::history_type_label( History::TYPE_CANCELLATION_SCHEDULED ) );
-		$this->assertSame( 'Past due', StatusLabels::history_type_label( History::TYPE_PAST_DUE ) );
-		$this->assertSame( 'Active again', StatusLabels::history_type_label( History::TYPE_REACTIVATED ) );
+		$this->assertSame( 'Cancellation scheduled', StatusLabels::history_type_label( History::TYPE_CANCELLATION_SCHEDULED ) );
+		$this->assertSame( 'Subscription became past due', StatusLabels::history_type_label( History::TYPE_PAST_DUE ) );
+		$this->assertSame( 'Subscription reactivated', StatusLabels::history_type_label( History::TYPE_REACTIVATED ) );
+		$this->assertSame( 'Subscription cancelled', StatusLabels::history_type_label( History::TYPE_CANCELLED ) );
 		$this->assertSame( 'Note', StatusLabels::history_type_label( History::TYPE_NOTE ) );
 		$this->assertSame( 'some-future-type', StatusLabels::history_type_label( 'some-future-type' ) );
 	}

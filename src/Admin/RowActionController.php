@@ -257,7 +257,7 @@ final class RowActionController {
 		}
 
 		try {
-			$cancelled = ( new Cancellation() )->cancel( $contract_id, true );
+			$cancelled = ( new Cancellation() )->cancel( $contract_id );
 		} catch ( ContractLockedException $e ) {
 			$cancelled = HeldLocks::get_refused_conflict( $e );
 		} catch ( Throwable $e ) {

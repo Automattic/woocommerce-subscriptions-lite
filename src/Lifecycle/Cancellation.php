@@ -20,7 +20,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
 use WP_Error;
@@ -38,13 +37,6 @@ final class Cancellation {
 	public const OPERATION = 'cancel';
 
 	/**
-	 * Entry points with distinct cancellation permissions.
-	 */
-	private const SOURCE_ADMIN    = 'admin';
-	private const SOURCE_CUSTOMER = 'customer';
-	private const SOURCE_INTERNAL = 'internal';
-
-	/**
 	 * Statuses {@see self::cancel()} moves to cancelled.
 	 */
 	private const CANCELLABLE_STATUSES = [ ContractStatus::DRAFT, ContractStatus::ACTIVE, ContractStatus::SUSPENDED, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION ];
@@ -59,43 +51,27 @@ final class Cancellation {
 	}
 
 	/**
-	 * Cancel a contract now under its lock. Only internal callers may cancel drafts.
-	 * Repeating it on a cancelled contract only cancels an order still left payable, and succeeds.
-	 *
-	 * @param int  $contract_id Contract id.
-	 * @param bool $from_admin  Whether to restrict cancellation to visible statuses.
-	 * @return ContractView|WP_Error|null The cancelled contract; a lock conflict when another
-	 *                                    operation holds the lock; null when it does not exist or is not Lite's.
-	 * @throws LifecycleNotAllowedException If the contract's status cannot be cancelled.
-	 */
-	public function cancel( int $contract_id, bool $from_admin = false ) {
-		return $this->process_cancellation( $contract_id, false, $from_admin ? self::SOURCE_ADMIN : self::SOURCE_INTERNAL );
-	}
-
-	/**
-	 * Wind down an active subscription at the end of the current period.
-	 * Suspended or past due subscriptions and those with a payable renewal
-	 * cancel immediately. Repeating a scheduled cancellation preserves its end.
+	 * Cancel immediately for a merchant or internal operation such as erasure.
+	 * Repeating a cancellation also cleans up an order still left payable.
 	 *
 	 * @param int $contract_id Contract id.
-	 * @return ContractView|WP_Error|null The pending-cancellation or cancelled contract; a lock conflict when another
-	 *                                    operation holds the lock; null when it does not exist or is not Lite's.
-	 * @throws LifecycleNotAllowedException If the contract is ineligible for this cancellation.
+	 * @return ContractView|WP_Error|null
+	 * @throws LifecycleNotAllowedException If the contract cannot be cancelled.
 	 */
-	public function cancel_at_period_end( int $contract_id ) {
-		return $this->process_cancellation( $contract_id, true, self::SOURCE_INTERNAL );
+	public function cancel( int $contract_id ) {
+		return $this->process_cancellation( $contract_id, false );
 	}
 
 	/**
-	 * Cancel through the customer action using the locked contract's permissions.
+	 * Choose the customer cancellation date from the locked subscription
+	 * and its latest renewal.
 	 *
-	 * @param int  $contract_id   Contract id.
-	 * @param bool $at_period_end Whether to defer cancellation when possible.
+	 * @param int $contract_id Contract id.
 	 * @return ContractView|WP_Error|null
 	 * @throws LifecycleNotAllowedException If the customer may no longer cancel.
 	 */
-	public function cancel_for_customer( int $contract_id, bool $at_period_end ) {
-		return $this->process_cancellation( $contract_id, $at_period_end, self::SOURCE_CUSTOMER );
+	public function cancel_for_customer( int $contract_id ) {
+		return $this->process_cancellation( $contract_id, true );
 	}
 
 	/**
@@ -112,13 +88,12 @@ final class Cancellation {
 	/**
 	 * Recheck the caller's scope before choosing the cancellation timing.
 	 *
-	 * @param int    $contract_id   Contract id.
-	 * @param bool   $at_period_end Whether to defer cancellation when possible.
-	 * @param string $source        Which entry point requested cancellation.
+	 * @param int  $contract_id  Contract id.
+	 * @param bool $for_customer Whether to apply customer permissions and timing.
 	 * @return ContractView|WP_Error|null
 	 * @throws LifecycleNotAllowedException If this cancellation is unavailable.
 	 */
-	private function process_cancellation( int $contract_id, bool $at_period_end, string $source ) {
+	private function process_cancellation( int $contract_id, bool $for_customer ) {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
@@ -135,27 +110,19 @@ final class Cancellation {
 			}
 
 			$status = $contract->get_status();
-			if ( self::SOURCE_ADMIN === $source && ! isset( SubscriptionStatuses::get_labels()[ $status ] ) ) {
-				return null;
-			}
-			if ( self::SOURCE_CUSTOMER === $source ) {
+			if ( $for_customer ) {
 				if ( ! current_user_can( CustomerActions::MANAGE_CAPABILITY, $contract ) ) {
 					return null;
 				}
 				if ( ! CustomerActionRules::can_cancel( $status ) ) {
 					throw new LifecycleNotAllowedException( 'The customer cannot cancel this subscription.' );
 				}
-			}
-
-			$allowed = $at_period_end
-				? ContractStatus::DRAFT !== $status && self::can_cancel( $status )
-				: ContractStatus::CANCELLED === $status || self::can_cancel( $status );
-			if ( ! $allowed ) {
+			} elseif ( ContractStatus::CANCELLED !== $status && ! self::can_cancel( $status ) ) {
 				throw new LifecycleNotAllowedException( 'This subscription cannot be cancelled in its current status.' );
 			}
 
 			$latest_cycle = Cycles::get_latest( $contract_id );
-			if ( $at_period_end && ! self::needs_immediate_cancellation( $contract, $latest_cycle ) ) {
+			if ( $for_customer && ! self::needs_immediate_cancellation( $contract, $latest_cycle ) ) {
 				return $this->schedule_cancellation( $contract, $lock );
 			}
 
@@ -276,22 +243,19 @@ final class Cancellation {
 	/**
 	 * Schedule the end of the current period, preserving an existing end date.
 	 *
-	 * @param ContractView $contract Active or winding-down contract.
+	 * @param ContractView $contract Active contract.
 	 * @param ContractLock $lock     The held lock on the contract.
 	 */
 	private function schedule_cancellation( ContractView $contract, ContractLock $lock ): ?ContractView {
-		$pending_contract = $contract;
-		if ( ContractStatus::PENDING_CANCELLATION !== $contract->get_status() ) {
-			$pending_contract = Contracts::update( $contract->get_id(), [ 'extension_slug' => Package::EXTENSION_SLUG ] + $this->get_period_end_fields( $contract ), $lock );
-			if ( null === $pending_contract ) {
-				return null;
-			}
-
-			History::add( $pending_contract, History::TYPE_CANCELLATION_SCHEDULED, [ 'payload' => [ 'end_gmt' => $pending_contract->get_end_gmt() ] ] );
+		$pending_contract = Contracts::update( $contract->get_id(), [ 'extension_slug' => Package::EXTENSION_SLUG ] + $this->get_period_end_fields( $contract ), $lock );
+		if ( null === $pending_contract ) {
+			return null;
 		}
 
+		History::add( $pending_contract, History::TYPE_CANCELLATION_SCHEDULED, [ 'payload' => [ 'end_gmt' => $pending_contract->get_end_gmt() ] ] );
+
 		/**
-		 * Fires after a contract is set to end with its current period, also for a repeat.
+		 * Fires after a contract is set to end with its current period.
 		 * Runs under the contract lock: a callback writes the contract with
 		 * `HeldLocks::get( $id )`, since an unlocked write is refused, and passes
 		 * `$contract->get_extension_slug()` as the owner; a non-owner slug throws.

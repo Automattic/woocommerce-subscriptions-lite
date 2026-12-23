@@ -12,7 +12,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
@@ -55,20 +54,28 @@ final class StatusLabels {
 	 * @param string $type Entry type, one of {@see History}'s `TYPE_*` constants.
 	 */
 	public static function history_type_label( string $type ): string {
-		$statuses = SubscriptionStatuses::get_labels();
-		$labels   = [
-			History::TYPE_CREATED                => __( 'Subscription created', 'woocommerce-subscriptions-lite' ),
-			History::TYPE_PAST_DUE               => $statuses[ ContractStatus::PAST_DUE ],
-			History::TYPE_REACTIVATED            => __( 'Active again', 'woocommerce-subscriptions-lite' ),
-			History::TYPE_CANCELLED              => $statuses[ ContractStatus::CANCELLED ],
-			History::TYPE_CANCELLATION_SCHEDULED => $statuses[ ContractStatus::PENDING_CANCELLATION ],
-			History::TYPE_RENEWAL_PAID           => __( 'Renewal paid', 'woocommerce-subscriptions-lite' ),
-			History::TYPE_RENEWAL_FAILED         => __( 'Renewal failed', 'woocommerce-subscriptions-lite' ),
-			History::TYPE_NOTE                   => __( 'Note', 'woocommerce-subscriptions-lite' ),
-			History::TYPE_PERSONAL_DATA_REMOVED  => __( 'Personal data removed', 'woocommerce-subscriptions-lite' ),
-		];
-
-		return $labels[ $type ] ?? $type;
+		switch ( $type ) {
+			case History::TYPE_CREATED:
+				return __( 'Subscription created', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_PAST_DUE:
+				return __( 'Subscription became past due', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_REACTIVATED:
+				return __( 'Subscription reactivated', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_CANCELLED:
+				return __( 'Subscription cancelled', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_CANCELLATION_SCHEDULED:
+				return __( 'Cancellation scheduled', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_RENEWAL_PAID:
+				return __( 'Renewal paid', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_RENEWAL_FAILED:
+				return __( 'Renewal failed', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_NOTE:
+				return __( 'Note', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_PERSONAL_DATA_REMOVED:
+				return __( 'Personal data removed', 'woocommerce-subscriptions-lite' );
+			default:
+				return $type;
+		}
 	}
 
 	/**
