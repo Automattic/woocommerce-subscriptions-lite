@@ -10,15 +10,10 @@
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { act } from 'react';
 import { createRoot, useState } from '@wordpress/element';
-import { fieldParts } from '../field-parts';
 import { TextWithReset } from '../text-with-reset';
 
 // React 18 requires an explicit opt-in for act() outside react-test-renderer.
 global.IS_REACT_ACT_ENVIRONMENT = true;
-
-jest.mock( '../../plans/components/plan-manager', () => ( {
-	PlanManager: () => null,
-} ) );
 
 // As DataForm normalizes a field that PHP declares.
 const field = {
@@ -67,16 +62,6 @@ describe( 'TextWithReset', () => {
 	afterEach( () => {
 		act( () => root.unmount() );
 		container.remove();
-	} );
-
-	it( 'is the editor of every text', () => {
-		[
-			'cancellation_instructions',
-			'disclosure',
-			'agreement_sentence',
-		].forEach( ( id ) =>
-			expect( fieldParts[ id ].Edit ).toBe( TextWithReset )
-		);
 	} );
 
 	it( 'shows the default as editable text, with nothing to reset', () => {

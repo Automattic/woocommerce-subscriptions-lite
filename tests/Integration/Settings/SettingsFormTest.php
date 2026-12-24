@@ -13,6 +13,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Settings\SettingsForm;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTextRenderer;
+use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Settings\SettingsForm
@@ -84,6 +86,25 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( '[order_button]', $fields['cancellation_instructions']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['disclosure']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_sentence']['description'] );
+	}
+
+	public function test_every_listed_placeholder_is_filled_in(): void {
+		$fields = array_column( wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), null, 'id' );
+
+		foreach ( self::TEXT_FIELD_IDS as $id ) {
+			$list = explode( 'Placeholders: ', $fields[ $id ]['description'] )[1];
+			preg_match_all( '/\[\w+\]/', $list, $matches );
+			$this->assertNotEmpty( $matches[0], $id );
+
+			foreach ( $matches[0] as $placeholder ) {
+				SubscriptionTexts::set( $id, 'Before ' . $placeholder . ' after' );
+				$html = SubscriptionTextRenderer::get_html( $id, 'Place order' );
+
+				$this->assertStringNotContainsString( $placeholder, $html, $id );
+				$this->assertMatchesRegularExpression( '/^Before \S.* after$/', $html, $id . ' ' . $placeholder );
+			}
+			SubscriptionTexts::set( $id, '' );
+		}
 	}
 
 	public function test_the_layout_puts_the_warning_above_the_cards(): void {

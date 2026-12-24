@@ -18,6 +18,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RenewalGatewayNotice;
 use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
@@ -67,13 +68,39 @@ final class SettingsController {
 					'args'                => array_fill_keys(
 						SubscriptionTexts::get_ids(),
 						[
-							'description' => __( 'Text shown to shoppers. An empty text returns to the default.', 'woocommerce-subscriptions-lite' ),
-							'type'        => 'string',
+							'description'       => __( 'Text shown to shoppers. An empty text returns to the default.', 'woocommerce-subscriptions-lite' ),
+							'type'              => 'string',
+							'validate_callback' => [ $this, 'validate_text' ],
 						]
 					),
 				],
 			]
 		);
+	}
+
+	/**
+	 * Check a text in the request: a string of valid UTF-8. An invalid one is refused, not
+	 * repaired: stripping its bytes would change the text silently.
+	 *
+	 * @param mixed           $value   Value in the request.
+	 * @param WP_REST_Request $request Request.
+	 * @param string          $param   Name of the argument.
+	 * @return true|WP_Error
+	 */
+	public function validate_text( $value, WP_REST_Request $request, string $param ) {
+		$is_valid = rest_validate_request_arg( $value, $request, $param );
+		if ( true !== $is_valid ) {
+			return $is_valid;
+		}
+
+		if ( ! wp_is_valid_utf8( $value ) ) {
+			return new WP_Error(
+				'rest_invalid_param',
+				__( 'The text contains characters that could not be read. Remove them and try again.', 'woocommerce-subscriptions-lite' )
+			);
+		}
+
+		return true;
 	}
 
 	/**
@@ -101,7 +128,7 @@ final class SettingsController {
 	public function update_settings( WP_REST_Request $request ): WP_REST_Response {
 		foreach ( SubscriptionTexts::get_ids() as $text_id ) {
 			if ( $request->has_param( $text_id ) ) {
-				SubscriptionTexts::set( $text_id, (string) $request->get_param( $text_id ) );
+				SubscriptionTexts::set( $text_id, $request->get_param( $text_id ) );
 			}
 		}
 

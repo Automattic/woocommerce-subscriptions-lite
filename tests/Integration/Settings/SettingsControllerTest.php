@@ -107,10 +107,26 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_value_that_is_not_text_is_refused(): void {
-		$response = $this->save_settings_as( 'administrator', [ 'disclosure' => [ 'Edited' ] ] );
+		foreach ( [ [ 'Edited' ], 5, null ] as $value ) {
+			$response = $this->save_settings_as( 'administrator', [ 'disclosure' => $value ] );
+
+			$this->assertSame( 400, $response->get_status(), (string) wp_json_encode( $value ) );
+		}
+		$this->assertFalse( get_option( 'woocommerce_subscriptions_lite_disclosure' ) );
+	}
+
+	public function test_a_text_with_invalid_characters_is_refused(): void {
+		$this->save_settings_as( 'administrator', [ 'disclosure' => 'Edited' ] );
+		// A form body, because WordPress already refuses invalid JSON.
+		$request = new WP_REST_Request( 'POST', '/wc/v3/subscriptions-lite/settings/general' );
+		$request->set_body_params( [ 'disclosure' => "Renews \xC3\x28 monthly" ] );
+
+		$response = rest_do_request( $request );
 
 		$this->assertSame( 400, $response->get_status() );
-		$this->assertFalse( get_option( 'woocommerce_subscriptions_lite_disclosure' ) );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertStringContainsString( 'could not be read', $response->get_data()['data']['params']['disclosure'] );
+		$this->assertSame( 'Edited', get_option( 'woocommerce_subscriptions_lite_disclosure' ) );
 	}
 
 	public function test_other_users_are_refused(): void {

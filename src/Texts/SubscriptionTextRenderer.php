@@ -27,25 +27,24 @@ final class SubscriptionTextRenderer {
 	 *                                   `[order_button]` stays as written.
 	 */
 	public static function get_html( string $text_id, string $order_button_label = '' ): string {
+		$text = SubscriptionTexts::get( $text_id );
+		if ( SubscriptionTexts::CANCELLATION_INSTRUCTIONS !== $text_id ) {
+			$instructions = SubscriptionTexts::get( SubscriptionTexts::CANCELLATION_INSTRUCTIONS );
+			$text         = str_replace( '[cancellation_instructions]', $instructions, $text );
+		}
+
 		$values = self::get_link_values();
 		if ( '' !== $order_button_label ) {
 			$values['[order_button]'] = esc_html( $order_button_label );
 		}
 
-		// strtr() does not look for placeholders in the values it fills in. The instructions are
-		// filled in before they become a value, so they cannot contain themselves.
-		$html = strtr( SubscriptionTexts::get( SubscriptionTexts::CANCELLATION_INSTRUCTIONS ), $values );
-		if ( SubscriptionTexts::CANCELLATION_INSTRUCTIONS !== $text_id ) {
-			$values['[cancellation_instructions]'] = $html;
-
-			$html = strtr( SubscriptionTexts::get( $text_id ), $values );
-		}
-
-		return wp_kses_post( $html );
+		// The policy links go first: the button label is not searched for placeholders.
+		return wp_kses_post( strtr( wc_replace_policy_page_link_placeholders( $text ), $values ) );
 	}
 
 	/**
-	 * Get the placeholders that link to the store's pages and email address, with their HTML.
+	 * Get the placeholders that link to the shopper's account and the store's email address, with
+	 * their HTML. WooCommerce fills in the ones for its policy pages.
 	 *
 	 * @return array<string,string> HTML by placeholder.
 	 */
@@ -62,10 +61,8 @@ final class SubscriptionTextRenderer {
 		}
 
 		return [
-			'[my_account]'     => $my_account,
-			'[store_email]'    => $store_email,
-			'[terms]'          => wc_replace_policy_page_link_placeholders( '[terms]' ),
-			'[privacy_policy]' => wc_replace_policy_page_link_placeholders( '[privacy_policy]' ),
+			'[my_account]'  => $my_account,
+			'[store_email]' => $store_email,
 		];
 	}
 }
