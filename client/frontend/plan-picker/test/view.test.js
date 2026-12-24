@@ -41,23 +41,27 @@ describe( 'simple product', () => {
 	let picker;
 	let marker;
 	let other;
+	let repeated;
 	let context;
 
 	beforeEach( () => {
 		document.body.innerHTML = `
 			<span class="wc-subscriptions-lite-product-price" data-wcsl-product-id="7">one-time</span>
 			<span class="wc-subscriptions-lite-product-price" data-wcsl-product-id="8">other</span>
+			<span class="wc-subscriptions-lite-product-price" data-wcsl-product-id="7">one-time again</span>
 			<fieldset class="wc-subscriptions-lite-plan-picker" data-wcsl-product-id="7">
 				<input type="radio" value="one-time" />
 				<input type="radio" value="subscribe" />
 				<select><option value="1"></option><option value="2"></option></select>
 			</fieldset>`;
 		picker = document.querySelector( 'fieldset' );
-		[ marker, other ] = document.querySelectorAll(
+		[ marker, other, repeated ] = document.querySelectorAll(
 			'.wc-subscriptions-lite-product-price'
 		);
 		context = {
 			mode: 'one-time',
+			isVariable: false,
+			variationChosen: true,
 			plans: {
 				1: { price_html: 'plan one', saves: true },
 				2: { price_html: 'plan two', saves: false },
@@ -78,12 +82,63 @@ describe( 'simple product', () => {
 		select.value = '2';
 		run( actions.setPlan, context, select );
 		expect( marker.innerHTML ).toBe( 'plan two' );
+		expect( repeated.innerHTML ).toBe( 'plan two' );
 		expect( other.innerHTML ).toBe( 'other' );
 
 		const oneTime = picker.querySelector( '[value="one-time"]' );
 		oneTime.checked = true;
 		run( actions.setMode, context, oneTime );
 		expect( marker.innerHTML ).toBe( 'one-time' );
+		expect( repeated.innerHTML ).toBe( 'one-time again' );
+	} );
+
+	it( 'ignores the change event of a radio that is not checked', () => {
+		const subscribe = picker.querySelector( '[value="subscribe"]' );
+		run( actions.setMode, context, subscribe );
+		expect( context.mode ).toBe( 'one-time' );
+		expect( marker.innerHTML ).toBe( 'one-time' );
+	} );
+
+	it( 'follows the plan without a price marker on the page', () => {
+		document
+			.querySelectorAll( '.wc-subscriptions-lite-product-price' )
+			.forEach( ( element ) => element.remove() );
+		const bare = document.createElement( 'fieldset' );
+		bare.className = 'wc-subscriptions-lite-plan-picker';
+		bare.setAttribute( 'data-wcsl-product-id', '9' );
+		bare.innerHTML = '<input type="radio" value="subscribe" />';
+		document.body.appendChild( bare );
+		run( callbacks.initPriceBridge, context, bare );
+
+		const subscribe = bare.querySelector( 'input' );
+		subscribe.checked = true;
+		expect( () =>
+			run( actions.setMode, context, subscribe )
+		).not.toThrow();
+		expect( context.mode ).toBe( 'subscribe' );
+	} );
+
+	it( 'derives the one-time and hidden picker state', () => {
+		expect( run( () => state.isOneTime, context, picker ) ).toBe( true );
+		expect( run( () => state.isPickerHidden, context, picker ) ).toBe(
+			false
+		);
+		context.mode = 'subscribe';
+		expect( run( () => state.isOneTime, context, picker ) ).toBe( false );
+		expect(
+			run(
+				() => state.isPickerHidden,
+				{ isVariable: true, variationChosen: false },
+				picker
+			)
+		).toBe( true );
+	} );
+
+	it( 'enables the subscribe radio on hydration', () => {
+		const subscribe = picker.querySelector( '[value="subscribe"]' );
+		subscribe.disabled = true;
+		run( callbacks.enableSubscribeRadio, context, subscribe );
+		expect( subscribe.disabled ).toBe( false );
 	} );
 
 	it( 'follows the selected plan in the label', () => {
@@ -214,35 +269,87 @@ describe( 'variable product', () => {
 		);
 	} );
 
-	it( 'writes nothing when WooCommerce shows no variation price', () => {
+	it( 'follows the plan and the one-time option in the variation price', () => {
 		showVariation( {
-			price_html: '',
+			price_html: 'variation',
 			subscriptions_lite: {
-				plans: { 1: { price_html: '', saves: true } },
+				plans: {
+					1: { price_html: 'variation plan one', saves: true },
+					2: { price_html: 'variation plan two', saves: false },
+				},
 			},
 		} );
+		const price = form.querySelector( '.woocommerce-variation-price' );
 
-		expect(
-			form.querySelector( '.woocommerce-variation-price' ).innerHTML
-		).toBe( '' );
+		const select = document.createElement( 'select' );
+		select.innerHTML =
+			'<option value="1"></option><option value="2"></option>';
+		picker.appendChild( select );
+		select.value = '2';
+		run( actions.setPlan, context, select );
+		expect( price.innerHTML ).toBe( 'variation plan two' );
+		expect( run( () => state.subscribeLabel, context, picker ) ).toBe(
+			'Subscribe'
+		);
+
+		const oneTime = document.createElement( 'input' );
+		oneTime.type = 'radio';
+		oneTime.value = 'one-time';
+		oneTime.checked = true;
+		picker.appendChild( oneTime );
+		run( actions.setMode, context, oneTime );
+		expect( price.innerHTML ).toBe( 'variation' );
+	} );
+
+	it( 'writes nothing when WooCommerce shows no variation price', () => {
+		form.querySelector( '.single_variation' ).innerHTML =
+			'<div class="woocommerce-variation-price">untouched</div>';
+		handlers.show_variation(
+			{},
+			{
+				price_html: '',
+				subscriptions_lite: {
+					plans: { 1: { price_html: 'variation plan', saves: true } },
+				},
+			}
+		);
+		const price = form.querySelector( '.woocommerce-variation-price' );
+		expect( price.innerHTML ).toBe( 'untouched' );
+
+		const select = document.createElement( 'select' );
+		select.innerHTML = '<option value="1"></option>';
+		picker.appendChild( select );
+		run( actions.setPlan, context, select );
+		expect( price.innerHTML ).toBe( 'untouched' );
 		expect( run( () => state.subscribeLabel, context, picker ) ).toBe(
 			'Subscribe & save'
 		);
 	} );
 
-	it( 'forgets the variation on reset', () => {
-		showVariation( {
-			price_html: 'variation',
-			subscriptions_lite: {
-				plans: { 1: { price_html: 'variation plan', saves: true } },
-			},
-		} );
-		handlers.reset_data();
+	it.each( [ 'reset_data', 'hide_variation' ] )(
+		'forgets the variation and its price on %s',
+		( event ) => {
+			showVariation( {
+				price_html: 'variation',
+				subscriptions_lite: {
+					plans: { 1: { price_html: 'variation plan', saves: true } },
+				},
+			} );
+			handlers[ event ]();
 
-		expect( context.variationChosen ).toBe( false );
-		expect( context.plans ).toEqual( {} );
-		expect( run( () => state.subscribeLabel, context, picker ) ).toBe(
-			'Subscribe'
-		);
-	} );
+			expect( context.variationChosen ).toBe( false );
+			expect( context.plans ).toEqual( {} );
+			expect( run( () => state.subscribeLabel, context, picker ) ).toBe(
+				'Subscribe'
+			);
+
+			const price = form.querySelector( '.woocommerce-variation-price' );
+			price.innerHTML = 'cleared';
+			const select = document.createElement( 'select' );
+			select.innerHTML = '<option value="1"></option>';
+			picker.appendChild( select );
+			run( actions.setPlan, context, select );
+			expect( price.innerHTML ).toBe( 'cleared' );
+		}
+	);
 } );

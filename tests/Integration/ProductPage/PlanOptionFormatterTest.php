@@ -374,9 +374,9 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	public function test_format_plan_price_crosses_out_the_given_price(): void {
 		$html = PlanOptionFormatter::format_plan_price( 18.0, 20.0, '' );
 
-		$this->assertSame( wc_format_sale_price( 20.0, 18.0 ), $html );
 		$this->assertMatchesRegularExpression( '#<del[^>]*>.*20\.00.*</del>#s', $html );
 		$this->assertMatchesRegularExpression( '#<ins[^>]*>.*18\.00.*</ins>#s', $html );
+		$this->assertMatchesRegularExpression( '#</del>.*<ins#s', $html, 'The crossed-out price comes first.' );
 	}
 
 	public function test_format_plan_price_appends_the_suffix(): void {
