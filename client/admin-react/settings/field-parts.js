@@ -4,6 +4,7 @@
 
 import { PlanManager } from '../plans/components/plan-manager';
 import { RenewalGatewayNotice } from './renewal-gateway-notice';
+import { TextWithReset } from './text-with-reset';
 
 export const fieldParts = {
 	renewal_gateway_notice: {
@@ -12,4 +13,7 @@ export const fieldParts = {
 	},
 	// Saves plans itself: it never reports a change to the page's form.
 	plans: { Edit: PlanManager },
+	cancellation_instructions: { Edit: TextWithReset },
+	disclosure: { Edit: TextWithReset },
+	agreement_sentence: { Edit: TextWithReset },
 };

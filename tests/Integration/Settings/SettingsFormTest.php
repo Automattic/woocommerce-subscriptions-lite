@@ -21,6 +21,8 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
 
+	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence' ];
+
 	public function set_up(): void {
 		parent::set_up();
 		$this->reset_fields_registry();
@@ -44,7 +46,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 	public function test_rest_requests_get_the_fields_with_the_id_of_their_script_module(): void {
 		$fields = wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
-		$this->assertSame( [ 'renewal_gateway_notice', 'plans' ], array_column( $fields, 'id' ) );
+		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TEXT_FIELD_IDS ), array_column( $fields, 'id' ) );
 		$this->assertTrue( $fields[0]['readOnly'], 'The warning is not a setting.' );
 		$this->assert_module_covers_all_fields();
 	}
@@ -68,17 +70,34 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$modules = wp_get_registered_entity_field_modules( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
 		$this->assertSame( [ self::FIELDS_MODULE_ID ], array_column( $modules, 'id' ) );
-		$this->assertSame( [ 'renewal_gateway_notice', 'plans' ], $modules[0]['fields'] );
+		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TEXT_FIELD_IDS ), $modules[0]['fields'] );
 	}
 
-	public function test_the_layout_puts_the_warning_above_the_plans_card(): void {
-		[ $notice, $card ] = wp_get_entity_view_config( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME )['form']['fields'];
+	public function test_every_text_box_lists_its_placeholders(): void {
+		$fields = array_column( wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), null, 'id' );
+
+		foreach ( self::TEXT_FIELD_IDS as $id ) {
+			$this->assertNotEmpty( $fields[ $id ]['label'], $id );
+			$this->assertStringContainsString( '[my_account], [store_email], [terms], [privacy_policy].', $fields[ $id ]['description'], $id );
+		}
+		$this->assertStringContainsString( 'every text that contains [cancellation_instructions]', $fields['cancellation_instructions']['description'] );
+		$this->assertStringNotContainsString( '[order_button]', $fields['cancellation_instructions']['description'] );
+		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['disclosure']['description'] );
+		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_sentence']['description'] );
+	}
+
+	public function test_the_layout_puts_the_warning_above_the_cards(): void {
+		[ $notice, $card, $wording ] = wp_get_entity_view_config( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME )['form']['fields'];
 
 		$this->assertSame( 'renewal_gateway_notice', $notice['id'] );
 		$this->assertSame( 'none', $notice['layout']['labelPosition'] );
 		$this->assertSame( 'card', $card['layout']['type'] );
 		$this->assertSame( 'Storewide subscription plans', $card['label'] );
 		$this->assertSame( [ 'plans' ], array_column( $card['children'], 'id' ) );
+		$this->assertSame( 'card', $wording['layout']['type'] );
+		$this->assertSame( 'Checkout wording', $wording['label'] );
+		$this->assertStringContainsString( 'what shoppers agree to', $wording['description'] );
+		$this->assertSame( self::TEXT_FIELD_IDS, $wording['children'] );
 	}
 
 	public function test_an_unexpected_view_config_is_left_alone(): void {

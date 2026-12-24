@@ -2,9 +2,12 @@
 /**
  * SettingsController - REST route of the settings page's record.
  *
- * `GET wc/v3/subscriptions-lite/settings/general` answers `{ id, renewal_gateway_notice }`.
- * WooCommerce's settings screen loads the page's data from it. The notice is escaped HTML,
- * empty when the store needs no warning ({@see RenewalGatewayNotice}).
+ * WooCommerce's settings screen loads the page's data from
+ * `wc/v3/subscriptions-lite/settings/general` and saves the edited fields to it. The record has:
+ * - `renewal_gateway_notice`: escaped HTML, empty when the store needs no warning
+ *   ({@see RenewalGatewayNotice}). Read-only.
+ * - one property per editable text, by text id ({@see SubscriptionTexts}).
+ * - `default_texts`: the default of each text, for "Reset to default". Read-only.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Settings
  */
@@ -14,6 +17,8 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RenewalGatewayNotice;
+use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use WP_REST_Request;
 use WP_REST_Response;
 use WP_REST_Server;
 
@@ -42,15 +47,31 @@ final class SettingsController {
 	 * Register the settings record's route.
 	 */
 	public function register_routes(): void {
+		$can_manage = static function (): bool {
+			return current_user_can( self::CAPABILITY );
+		};
+
 		register_rest_route(
 			self::REST_NAMESPACE,
 			self::ROUTE . '/' . SettingsForm::ENTITY_NAME,
 			[
-				'methods'             => WP_REST_Server::READABLE,
-				'callback'            => [ $this, 'get_settings' ],
-				'permission_callback' => static function (): bool {
-					return current_user_can( self::CAPABILITY );
-				},
+				[
+					'methods'             => WP_REST_Server::READABLE,
+					'callback'            => [ $this, 'get_settings' ],
+					'permission_callback' => $can_manage,
+				],
+				[
+					'methods'             => WP_REST_Server::EDITABLE,
+					'callback'            => [ $this, 'update_settings' ],
+					'permission_callback' => $can_manage,
+					'args'                => array_fill_keys(
+						SubscriptionTexts::get_ids(),
+						[
+							'description' => __( 'Text shown to shoppers. An empty text returns to the default.', 'woocommerce-subscriptions-lite' ),
+							'type'        => 'string',
+						]
+					),
+				],
 			]
 		);
 	}
@@ -59,11 +80,31 @@ final class SettingsController {
 	 * Get the settings page's record.
 	 */
 	public function get_settings(): WP_REST_Response {
-		return new WP_REST_Response(
-			[
-				'id'                     => SettingsForm::ENTITY_NAME,
-				'renewal_gateway_notice' => RenewalGatewayNotice::is_needed() ? RenewalGatewayNotice::get_message() : '',
-			]
-		);
+		$record = [
+			'id'                     => SettingsForm::ENTITY_NAME,
+			'renewal_gateway_notice' => RenewalGatewayNotice::is_needed() ? RenewalGatewayNotice::get_message() : '',
+			'default_texts'          => SubscriptionTexts::get_defaults(),
+		];
+		foreach ( SubscriptionTexts::get_ids() as $text_id ) {
+			$record[ $text_id ] = SubscriptionTexts::get( $text_id );
+		}
+
+		return new WP_REST_Response( $record );
+	}
+
+	/**
+	 * Save the texts in the request and answer with the whole record, where a text that returned
+	 * to the default has it.
+	 *
+	 * @param WP_REST_Request $request Request.
+	 */
+	public function update_settings( WP_REST_Request $request ): WP_REST_Response {
+		foreach ( SubscriptionTexts::get_ids() as $text_id ) {
+			if ( $request->has_param( $text_id ) ) {
+				SubscriptionTexts::set( $text_id, (string) $request->get_param( $text_id ) );
+			}
+		}
+
+		return $this->get_settings();
 	}
 }
