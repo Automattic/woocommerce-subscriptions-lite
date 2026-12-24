@@ -27,7 +27,6 @@ export function TextWithReset( {
 	return (
 		<div className="wc-subscriptions-lite-text-with-reset">
 			<TextareaControl
-				__nextHasNoMarginBottom
 				label={ field.label }
 				help={ field.description }
 				hideLabelFromVision={ hideLabelFromVision }
