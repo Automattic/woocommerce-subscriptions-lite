@@ -59,7 +59,7 @@ final class Bootstrap {
 		}
 
 		// Product detail page: the plan picker on the add-to-cart form and the
-		// per-variation option HTML in variation payloads. Both register
+		// per-variation plan prices in variation payloads. Both register
 		// unconditionally - variation payloads are also assembled in admin
 		// contexts (product previews).
 		ProductPage\PlanPicker::register();
@@ -71,6 +71,8 @@ final class Bootstrap {
 		// Product lists and other price HTML: a simple product with plans shows its plan prices,
 		// except where a supported container product renders its items (ContainerProducts).
 		ProductPage\CatalogPrice::register();
+		// The product's own page: the price under a simple product's name, marked for the picker.
+		ProductPage\ProductPagePrice::register();
 		Compatibility\ContainerProducts::register();
 
 		// Cart: carry the chosen plan through cart item data, price the line at

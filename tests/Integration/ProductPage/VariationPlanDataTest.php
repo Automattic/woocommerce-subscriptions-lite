@@ -27,24 +27,21 @@ use WC_Product_Variation;
 final class VariationPlanDataTest extends LiteIntegrationTestCase {
 
 	/**
-	 * Persist a Lite-owned monthly plan with a 10% discount, or without a
-	 * pricing policy when $discount is false.
-	 *
-	 * @param bool $discount Whether the plan carries the 10% discount.
+	 * Persist a Lite-owned monthly plan with a 10% discount.
 	 */
-	private function discounted_plan( bool $discount = true ): PlanView {
+	private function discounted_plan(): PlanView {
 		return $this->make_plan(
 			'month',
 			1,
 			null,
 			[
 				'name'           => 'Monthly',
-				'pricing_policy' => $discount ? [
+				'pricing_policy' => [
 					'discount' => [
 						'type'  => 'percentage',
 						'value' => 10.0,
 					],
-				] : null,
+				],
 			]
 		);
 	}
@@ -110,22 +107,36 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$this->assertArrayNotHasKey( 'subscriptions_lite', $result );
 	}
 
-	public function test_option_html_is_keyed_by_plan_id_and_priced_per_variation(): void {
+	/**
+	 * The text a sighted shopper reads: as_text() without WooCommerce's screen reader text.
+	 *
+	 * @param string $html Price HTML.
+	 */
+	private static function shown_text( string $html ): string {
+		return self::as_text( (string) preg_replace( '#<span class="screen-reader-text">.*?</span>#s', '', $html ) );
+	}
+
+	/**
+	 * A payload going in with WooCommerce's variation price shown in the form.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private static function shown_price_payload(): array {
+		return [ 'price_html' => '<span class="price">shown</span>' ];
+	}
+
+	public function test_plans_are_keyed_by_plan_id_and_priced_per_variation(): void {
 		$plan      = $this->discounted_plan();
 		$parent    = $this->subscribable_parent();
-		$expensive = $this->dispatch_payload( [], $parent, $this->variation_of( $parent, '30.00' ) );
-		$cheap     = $this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
+		$expensive = $this->dispatch_payload( self::shown_price_payload(), $parent, $this->variation_of( $parent, '30.00' ) );
+		$cheap     = $this->dispatch_payload( self::shown_price_payload(), $parent, $this->variation_of( $parent, '20.00' ) );
 
 		$plan_id = (int) $plan->get_id();
-		$this->assertSame( [ $plan_id ], array_keys( $expensive['subscriptions_lite']['option_html'] ) );
-		$this->assertSame(
-			'$27.00 / month (10% off)',
-			self::as_text( $expensive['subscriptions_lite']['option_html'][ $plan_id ] )
-		);
-		$this->assertSame(
-			'$18.00 / month (10% off)',
-			self::as_text( $cheap['subscriptions_lite']['option_html'][ $plan_id ] )
-		);
+		$this->assertSame( [ $plan_id ], array_keys( $expensive['subscriptions_lite']['plans'] ) );
+		$this->assertSame( '$30.00 $27.00', self::shown_text( $expensive['subscriptions_lite']['plans'][ $plan_id ]['price_html'] ) );
+		$this->assertStringStartsWith( '<span class="price">', $expensive['subscriptions_lite']['plans'][ $plan_id ]['price_html'] );
+		$this->assertTrue( $expensive['subscriptions_lite']['plans'][ $plan_id ]['saves'] );
+		$this->assertSame( '$20.00 $18.00', self::shown_text( $cheap['subscriptions_lite']['plans'][ $plan_id ]['price_html'] ) );
 	}
 
 	public function test_a_variation_on_sale_is_priced_on_its_sale_price(): void {
@@ -135,24 +146,62 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$variation->set_sale_price( '12.00' );
 		$variation->save();
 
-		$payload = $this->dispatch_payload( [], $parent, $variation );
+		$payload = $this->dispatch_payload( self::shown_price_payload(), $parent, $variation );
 
-		$this->assertSame(
-			'$10.80 / month (10% off)',
-			self::as_text( $payload['subscriptions_lite']['option_html'][ (int) $plan->get_id() ] )
-		);
+		$this->assertSame( '$12.00 $10.80', self::shown_text( $payload['subscriptions_lite']['plans'][ (int) $plan->get_id() ]['price_html'] ) );
 	}
 
-	public function test_option_html_carries_the_taxed_price_when_prices_display_with_tax(): void {
+	public function test_plans_carry_the_taxed_price_when_prices_display_with_tax(): void {
 		$this->enable_taxes( 'incl' );
 		$plan    = $this->discounted_plan();
 		$parent  = $this->subscribable_parent();
-		$payload = $this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
+		$payload = $this->dispatch_payload( self::shown_price_payload(), $parent, $this->variation_of( $parent, '20.00' ) );
+
+		$this->assertSame( '$22.00 $19.80', self::shown_text( $payload['subscriptions_lite']['plans'][ (int) $plan->get_id() ]['price_html'] ) );
+	}
+
+	/**
+	 * WooCommerce shows no variation price in the form, or another plugin emptied it.
+	 *
+	 * @dataProvider provide_hidden_price_html
+	 *
+	 * @param string $price_html WooCommerce's variation price HTML.
+	 */
+	public function test_without_a_variation_price_shown_the_plans_carry_only_the_saving( string $price_html ): void {
+		$plan   = $this->discounted_plan();
+		$parent = $this->subscribable_parent();
+
+		$payload = $this->dispatch_payload( [ 'price_html' => $price_html ], $parent, $this->variation_of( $parent, '30.00' ) );
 
 		$this->assertSame(
-			'$19.80 / month (10% off)',
-			self::as_text( $payload['subscriptions_lite']['option_html'][ (int) $plan->get_id() ] )
+			[
+				'price_html' => '',
+				'saves'      => true,
+			],
+			$payload['subscriptions_lite']['plans'][ (int) $plan->get_id() ]
 		);
+	}
+
+	/**
+	 * @return array<string, array{0: string}>
+	 */
+	public function provide_hidden_price_html(): array {
+		return [
+			'no variation price in the form' => [ '' ],
+			'emptied by a price HTML filter' => [ '<span class="price"></span>' ],
+		];
+	}
+
+	public function test_a_variation_price_another_plugin_hid_stays_hidden(): void {
+		$plan      = $this->discounted_plan();
+		$parent    = $this->subscribable_parent();
+		$variation = $this->variation_of( $parent, '30.00' );
+		add_filter( 'woocommerce_show_variation_price', '__return_true' );
+		add_filter( 'woocommerce_get_price_html', '__return_empty_string' );
+
+		$payload = $parent->get_available_variation( $variation );
+
+		$this->assertSame( '', $payload['subscriptions_lite']['plans'][ (int) $plan->get_id() ]['price_html'] );
 	}
 
 	public function test_a_parent_s_variations_share_one_plans_read(): void {
@@ -165,30 +214,6 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
 
 		$this->assertSame( 1, $reads );
-	}
-
-	/**
-	 * The view module injects option_html via innerHTML, so the payload
-	 * strings pass through wp_kses_post - markup a filtered wc_price() smuggles
-	 * in is reduced to its safe subset.
-	 */
-	public function test_option_html_passes_through_kses(): void {
-		$this->discounted_plan( false );
-		$parent    = $this->subscribable_parent();
-		$variation = $this->variation_of( $parent, '30.00' );
-
-		add_filter(
-			'wc_price',
-			static function (): string {
-				return '<script>alert(1)</script><span class="amount">$30.00</span>';
-			}
-		);
-
-		$result = $this->dispatch_payload( [], $parent, $variation );
-
-		$option_html = implode( '', $result['subscriptions_lite']['option_html'] );
-		$this->assertStringNotContainsString( '<script', $option_html, 'Script tags never reach the innerHTML sink.' );
-		$this->assertStringContainsString( '<span class="amount">$30.00</span>', $option_html, 'The allowed price markup survives.' );
 	}
 
 	/**
@@ -208,7 +233,7 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 
 		$next = $data->filter_available_variation( [], $parent, $this->variation_of( $parent, '20.00' ) );
-		$this->assertSame( [ (int) $plan->get_id() ], array_keys( $next['subscriptions_lite']['option_html'] ) );
+		$this->assertSame( [ (int) $plan->get_id() ], array_keys( $next['subscriptions_lite']['plans'] ) );
 	}
 
 	public function test_a_parent_whose_plans_cannot_be_read_logs_once(): void {

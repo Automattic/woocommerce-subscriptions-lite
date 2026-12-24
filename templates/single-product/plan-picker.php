@@ -8,14 +8,20 @@
  * Rendered inside the add-to-cart form for simple and variable products that
  * resolve at least one selling plan. The chosen plan posts as
  * `_wcsl_selling_plan_id`; while the one-time option is selected the plan select is
- * disabled and posts nothing. The server paints the state matching the initial
+ * disabled and posts nothing. Each option's text is the plan's name; the price
+ * follows the selection in the product's price element (the price under a simple
+ * product's name, the variation price in the form), from the price HTML the server
+ * rendered for every choice. The server paints the state matching the initial
  * context, so the markup is correct before (and without) the
  * `woocommerce-subscriptions-lite/plan-picker` Interactivity API module
  * loading.
  *
  * @var WC_Product $product           Product being rendered (simple or variable).
  * @var array<int, \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Plan> $plans Resolved plans in display order (never empty).
- * @var WC_Product $price_product     Product whose price seeds the option strings: the product itself, or the cheapest visible variation of a variable product.
+ * @var array<int, array{price_html: string, saves: bool}> $plan_choices Each plan's price HTML and whether it saves, keyed by plan id; empty on a variable product until a variation is shown.
+ * @var string     $first_plan_id     Id of the first plan, the one selected at first.
+ * @var array{subscribe: string, subscribeAndSave: string} $labels Translated subscription option labels.
+ * @var string     $subscribe_label   The subscription option's label for the first plan.
  * @var bool       $is_variable       Whether the product is variable.
  * @var bool       $one_time_allowed  Whether one-time purchase is offered alongside the plans.
  * @var string     $plan_select_label Translated plan-select label text ("Deliver:" / "Renew:" by fulfillment type).
@@ -23,8 +29,6 @@
  * @package Automattic\WooCommerce\SubscriptionsLite
  * @version 0.1.0
  */
-
-use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -40,12 +44,16 @@ $wcsl_picker_classes = 'wc-subscriptions-lite-plan-picker'
 	. ( $is_variable ? ' wc-subscriptions-lite-plan-picker--variable' : '' );
 
 // Variable products keep the picker hidden until a variation is chosen; simple
-// products seed variationChosen true and have nothing to wait for.
+// products seed variationChosen true and have nothing to wait for. `plans` is
+// cast to an object so an empty map encodes as `{}`.
 $wcsl_context = (string) wp_json_encode(
 	[
 		'mode'            => $one_time_allowed ? 'one-time' : 'subscribe',
 		'isVariable'      => $is_variable,
 		'variationChosen' => ! $is_variable,
+		'plans'           => (object) $plan_choices,
+		'planId'          => $first_plan_id,
+		'labels'          => $labels,
 	]
 );
 ?>
@@ -53,8 +61,11 @@ $wcsl_context = (string) wp_json_encode(
 	class="<?php echo esc_attr( $wcsl_picker_classes ); ?>"
 	data-wp-interactive="woocommerce-subscriptions-lite/plan-picker"
 	data-wp-context="<?php echo esc_attr( $wcsl_context ); ?>"
+	data-wcsl-product-id="<?php echo esc_attr( (string) $wcsl_product_id ); ?>"
 	<?php if ( $is_variable ) : ?>
 		data-wp-init="callbacks.initVariationBridge"
+	<?php else : ?>
+		data-wp-init="callbacks.initPriceBridge"
 	<?php endif; ?>
 >
 	<legend class="screen-reader-text">
@@ -75,7 +86,7 @@ $wcsl_context = (string) wp_json_encode(
 
 	<?php
 	// On a variable product the picker stays hidden until a variation is
-	// chosen (the view module flips `variationChosen` on `found_variation`);
+	// chosen (the view module flips `variationChosen` on `show_variation`);
 	// this mirrors WooCommerce hiding its own add-to-cart controls until then.
 	?>
 	<div
@@ -85,6 +96,10 @@ $wcsl_context = (string) wp_json_encode(
 			hidden
 		<?php endif; ?>
 	>
+	<?php
+	// `autocomplete="off"` on the radios and the plan select stops the browser restoring
+	// them on a reload, so the controls always start in the state the context starts in.
+	?>
 	<?php if ( $one_time_allowed ) : ?>
 		<ul class="wc-subscriptions-lite-plan-picker__modes">
 			<li class="wc-subscriptions-lite-plan-picker__mode">
@@ -94,6 +109,7 @@ $wcsl_context = (string) wp_json_encode(
 						name="<?php echo esc_attr( $wcsl_mode_name ); ?>"
 						value="one-time"
 						checked="checked"
+						autocomplete="off"
 						data-wp-on--change="actions.setMode"
 					/>
 					<?php esc_html_e( 'One-time purchase', 'woocommerce-subscriptions-lite' ); ?>
@@ -112,13 +128,16 @@ $wcsl_context = (string) wp_json_encode(
 						name="<?php echo esc_attr( $wcsl_mode_name ); ?>"
 						value="subscribe"
 						disabled="disabled"
+						autocomplete="off"
 						data-wp-on--change="actions.setMode"
 						data-wp-init="callbacks.enableSubscribeRadio"
 					/>
-					<?php esc_html_e( 'Subscribe', 'woocommerce-subscriptions-lite' ); ?>
+					<span data-wp-text="state.subscribeLabel"><?php echo esc_html( $subscribe_label ); ?></span>
 				</label>
 			</li>
 		</ul>
+	<?php else : ?>
+		<p class="wc-subscriptions-lite-plan-picker__mode-label" data-wp-text="state.subscribeLabel"><?php echo esc_html( $subscribe_label ); ?></p>
 	<?php endif; ?>
 
 	<div
@@ -135,20 +154,14 @@ $wcsl_context = (string) wp_json_encode(
 			id="<?php echo esc_attr( $wcsl_select_id ); ?>"
 			class="wc-subscriptions-lite-plan-picker__select"
 			name="_wcsl_selling_plan_id"
+			autocomplete="off"
 			data-wp-bind--disabled="state.isOneTime"
+			data-wp-on--change="actions.setPlan"
 			<?php disabled( $one_time_allowed ); ?>
 		>
 			<?php foreach ( $plans as $wcsl_plan ) : ?>
-				<option
-					value="<?php echo esc_attr( (string) $wcsl_plan->get_id() ); ?>"
-					data-wcsl-plan-id="<?php echo esc_attr( (string) $wcsl_plan->get_id() ); ?>"
-				>
-					<?php
-					// wc_price() wraps the amount in a span, so the option text
-					// carries inline HTML - wp_kses_post keeps it safe. The
-					// browser drops the tags inside <option> and shows the text.
-					echo wp_kses_post( PlanOptionFormatter::format( $wcsl_plan, $price_product ) );
-					?>
+				<option value="<?php echo esc_attr( (string) $wcsl_plan->get_id() ); ?>">
+					<?php echo esc_html( $wcsl_plan->get_name() ); ?>
 				</option>
 			<?php endforeach; ?>
 		</select>

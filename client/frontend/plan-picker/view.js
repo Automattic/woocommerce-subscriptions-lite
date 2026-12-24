@@ -3,16 +3,59 @@
  *
  * The Interactivity API store behind templates/single-product/plan-picker.php:
  * the purchase-mode radios drive the plan select's visibility and disabled
- * state through the template's `data-wp-bind` directives. All option strings
- * are server-rendered; on variable products this module only swaps each
- * option's innerHTML from the pre-rendered `subscriptions_lite.option_html`
- * map in the variation payload (and restores the initial strings on reset).
- * No prices are computed client-side.
+ * state through the template's `data-wp-bind` directives, and the selected
+ * option and plan drive the subscription label and the product's price.
+ *
+ * No prices are computed in the browser. The server renders every choice's
+ * price HTML: a simple product's plans in the picker context, a variable
+ * product's in each variation's `subscriptions_lite.plans`. This module only swaps the selected choice's
+ * HTML into the price element: every price marker of a simple product, or
+ * the variation price in a variable product's form. It exposes no events or
+ * filters.
  */
 
 import { getContext, getElement, store } from '@wordpress/interactivity';
 
 import './style.scss';
+
+/**
+ * Each picker's price targets, keyed by the picker's fieldset: the elements
+ * the selected choice's price is written to, each with the one-time price
+ * HTML it shows on the one-time option.
+ *
+ * @type {WeakMap<Element, Array<{element: Element, oneTimeHtml: string}>>}
+ */
+const priceTargets = new WeakMap();
+
+/**
+ * The picker fieldset an element belongs to.
+ *
+ * @param {Element} element An element inside the picker.
+ * @return {Element|null} The picker's fieldset.
+ */
+function getPicker( element ) {
+	return element.closest( '.wc-subscriptions-lite-plan-picker' );
+}
+
+/**
+ * Write the selected choice's price HTML to the picker's price targets: the
+ * stored one-time HTML on the one-time option, else the selected plan's
+ * server-rendered HTML (empty when another plugin hid the price).
+ *
+ * @param {Element} picker  The picker's fieldset.
+ * @param {Object}  context The picker's context.
+ */
+function writePrice( picker, context ) {
+	const targets = priceTargets.get( picker );
+	if ( ! targets ) {
+		return;
+	}
+	const planHtml = context.plans?.[ context.planId ]?.price_html ?? '';
+	targets.forEach( ( { element, oneTimeHtml } ) => {
+		element.innerHTML =
+			context.mode === 'one-time' ? oneTimeHtml : planHtml;
+	} );
+}
 
 store( 'woocommerce-subscriptions-lite/plan-picker', {
 	state: {
@@ -27,13 +70,32 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 			const context = getContext();
 			return context.isVariable && ! context.variationChosen;
 		},
+		/**
+		 * "Subscribe & save" when the selected plan makes this product (or
+		 * the shown variation) cheaper, else "Subscribe".
+		 */
+		get subscribeLabel() {
+			const context = getContext();
+			return context.plans?.[ context.planId ]?.saves
+				? context.labels.subscribeAndSave
+				: context.labels.subscribe;
+		},
 	},
 	actions: {
 		setMode() {
 			const { ref } = getElement();
-			if ( ref.checked ) {
-				getContext().mode = ref.value;
+			if ( ! ref.checked ) {
+				return;
 			}
+			const context = getContext();
+			context.mode = ref.value;
+			writePrice( getPicker( ref ), context );
+		},
+		setPlan() {
+			const { ref } = getElement();
+			const context = getContext();
+			context.planId = ref.value;
+			writePrice( getPicker( ref ), context );
 		},
 	},
 	callbacks: {
@@ -50,13 +112,45 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 		},
 
 		/**
-		 * Bridge WooCommerce's variation events into option-text swaps.
+		 * Simple products: find every price marker of this product (a theme
+		 * may print the price more than once) and keep each one's
+		 * server-painted HTML as its one-time price.
+		 */
+		initPriceBridge() {
+			const { ref } = getElement();
+			const productId = ref.getAttribute( 'data-wcsl-product-id' );
+			if ( ! productId ) {
+				return;
+			}
+			// The id is a server-printed integer, so it needs no escaping in the selector.
+			const markers = Array.from(
+				document.querySelectorAll(
+					`.wc-subscriptions-lite-product-price[data-wcsl-product-id="${ productId }"]`
+				)
+			);
+			if ( markers.length ) {
+				priceTargets.set(
+					ref,
+					markers.map( ( element ) => ( {
+						element,
+						oneTimeHtml: element.innerHTML,
+					} ) )
+				);
+			}
+		},
+
+		/**
+		 * Variable products: bridge WooCommerce's variation events into the
+		 * picker. `show_variation` fires once WooCommerce rendered the chosen
+		 * variation in the form, on both the embedded and the AJAX variation
+		 * paths; the picker shows, takes the variation's plans, and writes
+		 * the selected plan's price into the variation price. When
+		 * WooCommerce shows no variation price there is nothing to write, and
+		 * only the label follows the plan.
 		 *
-		 * The variations form emits `found_variation` and `reset_data`
-		 * through jQuery, which WooCommerce always loads on variable product
-		 * pages - so the bridge (guardedly) rides on window.jQuery. Bound on
-		 * island init for pickers living inside a variations form; simple
-		 * products carry no `data-wp-init` and never run this.
+		 * The variations form emits its events through jQuery, which
+		 * WooCommerce always loads on variable product pages, so the bridge
+		 * (guardedly) rides on window.jQuery.
 		 */
 		initVariationBridge() {
 			const { ref } = getElement();
@@ -66,50 +160,43 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 			}
 
 			const context = getContext();
-
-			const options = Array.from(
-				ref.querySelectorAll( 'option[data-wcsl-plan-id]' )
-			);
-			const initialHtml = new Map(
-				options.map( ( option ) => [ option, option.innerHTML ] )
-			);
-
 			const $form = window.jQuery( form );
 
-			$form.on( 'found_variation.wcslPlanPicker', ( _, variation ) => {
-				// A variation is now selected: reveal the picker.
+			$form.on( 'show_variation.wcslPlanPicker', ( _, variation ) => {
 				context.variationChosen = true;
+				context.plans = variation?.subscriptions_lite?.plans || {};
 
-				const optionHtml =
-					variation &&
-					variation.subscriptions_lite &&
-					variation.subscriptions_lite.option_html;
-				if ( ! optionHtml ) {
+				const oneTimeHtml = variation?.price_html || '';
+				const element = form.querySelector(
+					'.woocommerce-variation-price'
+				);
+				if ( ! oneTimeHtml || ! element ) {
+					priceTargets.delete( ref );
 					return;
 				}
-				options.forEach( ( option ) => {
-					const html =
-						optionHtml[
-							option.getAttribute( 'data-wcsl-plan-id' )
-						];
-					if ( html ) {
-						option.innerHTML = html;
-					}
-				} );
+				priceTargets.set( ref, [ { element, oneTimeHtml } ] );
+				writePrice( ref, context );
 			} );
 
 			// `reset_data` fires on a cleared selection, `hide_variation` when
 			// the chosen attributes match nothing: hide the picker again and
-			// restore the seed option strings.
+			// forget the variation's plans and price.
 			$form.on(
 				'reset_data.wcslPlanPicker hide_variation.wcslPlanPicker',
 				() => {
 					context.variationChosen = false;
-					options.forEach( ( option ) => {
-						option.innerHTML = initialHtml.get( option );
-					} );
+					context.plans = {};
+					priceTargets.delete( ref );
 				}
 			);
+
+			// A variation chosen before the picker hydrated (default
+			// attributes) showed without the bridge: match it again.
+			// WooCommerce prints the field as "0" until a variation is chosen.
+			const variationId = form.querySelector( 'input.variation_id' );
+			if ( variationId && parseInt( variationId.value, 10 ) > 0 ) {
+				$form.trigger( 'check_variations' );
+			}
 
 			return () => $form.off( '.wcslPlanPicker' );
 		},

@@ -34,10 +34,19 @@
 		margin: 0 0 variables.$grid-unit-05;
 	}
 
+	&__mode-label {
+		margin: 0 0 variables.$grid-unit-10;
+	}
+
 	&__select {
-		// Block-level, so no inline line-box leading pads the gap above.
+		// Block-level, so no inline line-box leading pads the gap above;
+		// as wide as its longest plan name, capped at the form's width.
+		// `width: 100%` with a `max-content` cap, not `max-width: 100%`:
+		// the Add to Cart form block's grid sizes its tracks from the
+		// select's intrinsic width, so a percentage cap alone never shrinks.
 		display: block;
-		max-width: 100%;
+		max-width: max-content;
+		width: 100%;
 	}
 
 	&__noscript {

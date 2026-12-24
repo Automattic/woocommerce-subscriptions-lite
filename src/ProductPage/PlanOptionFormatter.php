@@ -3,7 +3,7 @@
  * PlanOptionFormatter - plan price, frequency, and discount display strings.
  *
  * The single source of truth for how a selling plan reads on the product
- * surfaces: the PDP picker option text (`$21.60 / month (10% off)`), the
+ * surfaces: a plan's price on the product page (`$20.00 $18.00`), the
  * catalog price text in product lists (`From: $18.00 / month`, `or subscribe
  * to save 10%`), the admin product-panel table's Frequency and Discount
  * columns, and how a subscription's saved discount reads in its schedule box.
@@ -17,7 +17,7 @@
  *    at interval 1, else `Every N months`. The admin `format_frequency()`
  *    column stays explicit (`Every 1 month`) so merchants read the exact config.
  *
- * format(), format_discount(), format_terms_discount(), format_catalog_price()
+ * format_plan_price(), format_discount(), format_terms_discount(), format_catalog_price()
  * and format_catalog_suffix() carry wc_price()'s inline HTML (the wrapping
  * price span), so callers rendering to HTML escape with wp_kses_post(), never
  * esc_html(). format_frequency() is plain text; escape it with esc_html().
@@ -44,23 +44,22 @@ defined( 'ABSPATH' ) || exit;
 final class PlanOptionFormatter {
 
 	/**
-	 * Format a picker option's visible text: `{price} {cadence}` plus an optional
-	 * ` ({discount})` suffix (`$21.60 / month (10% off)`), priced on the product's
-	 * current price at the tax display price. Carries wc_price() HTML.
+	 * A plan's price on the product page: the crossed-out price followed by the plan price when a
+	 * crossed-out price is given (`wc_format_sale_price()`), else the plan price alone, then the
+	 * price suffix as given. No cadence. Unfiltered; the caller decides whether to cross out.
+	 * Carries wc_price() HTML.
 	 *
-	 * @param PlanView   $plan    Plan being formatted.
-	 * @param WC_Product $product Product (or variation) the plan applies to.
-	 * @return string Option text; escape with wp_kses_post() when rendering.
+	 * @param float      $plan_display_price The plan's price at the tax display price.
+	 * @param float|null $crossed_out_price  The one-time price to cross out, or null for none.
+	 * @param string     $suffix             The product's price suffix HTML for the plan price.
+	 * @return string Price HTML; escape with wp_kses_post() when rendering.
 	 */
-	public static function format( PlanView $plan, WC_Product $product ): string {
-		$text     = self::price_with_cadence( PlanDisplayPrice::get( $plan, $product ), $plan );
-		$discount = self::format_adjustment( PricingTerms::from_plan( $plan )->get_discount(), $product );
+	public static function format_plan_price( float $plan_display_price, ?float $crossed_out_price, string $suffix ): string {
+		$price = null === $crossed_out_price
+			? wc_price( $plan_display_price )
+			: wc_format_sale_price( $crossed_out_price, $plan_display_price );
 
-		if ( '' === $discount ) {
-			return $text;
-		}
-
-		return sprintf( '%s (%s)', $text, $discount );
+		return $price . $suffix;
 	}
 
 	/**
@@ -191,7 +190,7 @@ final class PlanOptionFormatter {
 	 * @return string Discount text; escape with wp_kses_post() when rendering.
 	 */
 	public static function format_discount( PlanView $plan ): string {
-		$suffix = self::format_adjustment( PricingTerms::from_plan( $plan )->get_discount(), null );
+		$suffix = self::format_adjustment( PricingTerms::from_plan( $plan )->get_discount() );
 
 		return '' === $suffix ? Formatter::PLACEHOLDER : $suffix;
 	}
@@ -206,7 +205,7 @@ final class PlanOptionFormatter {
 	 * @return string Discount text; escape with wp_kses_post() when rendering.
 	 */
 	public static function format_terms_discount( PricingTerms $terms, string $currency ): string {
-		return self::format_adjustment( $terms->get_discount(), null, $currency );
+		return self::format_adjustment( $terms->get_discount(), $currency );
 	}
 
 	/**
@@ -242,11 +241,10 @@ final class PlanOptionFormatter {
 	/**
 	 * The discount: `10% off` or `$5.00 off`. '' for no discount or an adjustment of nothing.
 	 *
-	 * @param array{type: string, value: float}|null $discount        The discount, or null for none.
-	 * @param WC_Product|null                        $display_product Product whose tax display money amounts follow, or null for raw amounts.
-	 * @param string                                 $currency        Currency code; '' for the store's.
+	 * @param array{type: string, value: float}|null $discount The discount, or null for none.
+	 * @param string                                 $currency Currency code; '' for the store's.
 	 */
-	private static function format_adjustment( ?array $discount, ?WC_Product $display_product, string $currency = '' ): string {
+	private static function format_adjustment( ?array $discount, string $currency = '' ): string {
 		if ( null === $discount ) {
 			return '';
 		}
@@ -255,7 +253,7 @@ final class PlanOptionFormatter {
 			case PricingTerms::TYPE_PERCENTAGE:
 				return self::percentage_off( $discount['value'] );
 			case PricingTerms::TYPE_FIXED_AMOUNT:
-				return self::amount_off( $discount['value'], $display_product, $currency );
+				return self::amount_off( $discount['value'], $currency );
 			default:
 				return '';
 		}
@@ -292,19 +290,14 @@ final class PlanOptionFormatter {
 	}
 
 	/**
-	 * `{wc_price(amount)} off`, or '' when the amount is not a discount. With a product,
-	 * the amount is shown at that product's tax display price.
+	 * `{wc_price(amount)} off`, or '' when the amount is not a discount.
 	 *
-	 * @param float           $amount          Discount amount.
-	 * @param WC_Product|null $display_product Product whose tax display the amount follows, or null for the raw amount.
-	 * @param string          $currency        Currency code; the store's when empty.
+	 * @param float  $amount   Discount amount.
+	 * @param string $currency Currency code; the store's when empty.
 	 */
-	private static function amount_off( float $amount, ?WC_Product $display_product, string $currency = '' ): string {
+	private static function amount_off( float $amount, string $currency = '' ): string {
 		if ( $amount <= 0.0 ) {
 			return '';
-		}
-		if ( null !== $display_product ) {
-			$amount = (float) wc_get_price_to_display( $display_product, [ 'price' => $amount ] );
 		}
 
 		return sprintf(

@@ -5,8 +5,9 @@
  *
  * A product sold only on plans shows its cheapest plan's price instead of WooCommerce's
  * price; a product sold both ways keeps WooCommerce's price and gains a plan suffix. The
- * wording comes from {@see PlanOptionFormatter}. The product's own page, and the items a
- * container product renders ({@see ContainerProducts}), keep WooCommerce's price.
+ * wording comes from {@see PlanOptionFormatter}. The product's own page is {@see ProductPagePrice}'s.
+ * The checks it shares with that page, such as leaving container items alone, are
+ * {@see PriceHtmlPlans}'s.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
  */
@@ -15,11 +16,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\ProductPage;
 
-use RuntimeException;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 
 defined( 'ABSPATH' ) || exit;
@@ -62,54 +59,20 @@ final class CatalogPrice {
 	 * @param WC_Product $product    Product.
 	 */
 	private function get_plan_price_html( string $price_html, WC_Product $product ): string {
-		// Empty HTML is a price another plugin hid; keep it hidden.
-		if ( '' === $price_html ) {
-			return $price_html;
-		}
-		// A product with no price is not for sale.
-		if ( '' === $product->get_price() ) {
-			return $price_html;
-		}
-		// Lists show plan prices for simple products only; variable products are WOOSUBS-2259.
-		if ( ! $product->is_type( 'simple' ) ) {
-			return $price_html;
-		}
-		// The product's own page shows the plans in its picker, so its price stays WooCommerce's.
+		// The product's own page is ProductPagePrice's: its picker shows the plans.
 		if ( is_single( $product->get_id() ) ) {
 			return $price_html;
 		}
-		// Lite does not support plans inside container products, so the items they render keep their price.
-		if ( ContainerProducts::is_rendering_items() ) {
-			return $price_html;
-		}
 
-		$resolver = new ProductPlanResolver();
-		$plans    = self::get_plans( $resolver, $product->get_id() );
+		$plans = PriceHtmlPlans::get_plans( $price_html, $product, 'CatalogPrice' );
 		if ( empty( $plans ) ) {
 			return $price_html;
 		}
 
-		if ( $resolver->needs_plan( $product->get_id() ) ) {
+		if ( ( new ProductPlanResolver() )->needs_plan( $product->get_id() ) ) {
 			return PlanOptionFormatter::format_catalog_price( $plans, $product );
 		}
 
 		return $price_html . PlanOptionFormatter::format_catalog_suffix( $plans, $product );
-	}
-
-	/**
-	 * The plans of a product, in display order ({@see ProductPlanResolver::get_plans_for_product()}
-	 * keeps them for the request); none when they cannot be read, logged once per request.
-	 *
-	 * @param ProductPlanResolver $resolver   Plan resolver.
-	 * @param int                 $product_id Product id.
-	 * @return array<int, PlanView>
-	 */
-	private static function get_plans( ProductPlanResolver $resolver, int $product_id ): array {
-		try {
-			return $resolver->get_plans_for_product( $product_id );
-		} catch ( RuntimeException $e ) {
-			PlanReadFailureLog::log( 'product:' . $product_id, sprintf( 'CatalogPrice: failed to read the plans for product %d', $product_id ), $e );
-			return [];
-		}
 	}
 }

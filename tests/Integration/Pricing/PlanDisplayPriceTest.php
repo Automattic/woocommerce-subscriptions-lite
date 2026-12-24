@@ -19,18 +19,18 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class PlanDisplayPriceTest extends LiteIntegrationTestCase {
 
-	public function test_get_applies_each_discount_type_to_the_regular_price(): void {
+	public function test_each_discount_type_applies_to_the_regular_price(): void {
 		$product = $this->make_priced_product( '20.00' );
 
-		$this->assertEqualsWithDelta( 18.0, PlanDisplayPrice::get( $this->make_policy_plan( 'percentage', 10 ), $product ), 0.0001 );
-		$this->assertEqualsWithDelta( 15.0, PlanDisplayPrice::get( $this->make_policy_plan( 'fixed_amount', 5 ), $product ), 0.0001 );
-		$this->assertEqualsWithDelta( 20.0, PlanDisplayPrice::get( $this->make_policy_plan( null ), $product ), 0.0001 );
+		$this->assertEqualsWithDelta( 18.0, ( new PlanDisplayPrice( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) )->get_base_plan_price(), 0.0001 );
+		$this->assertEqualsWithDelta( 15.0, ( new PlanDisplayPrice( [ $this->make_policy_plan( 'fixed_amount', 5 ) ], $product ) )->get_base_plan_price(), 0.0001 );
+		$this->assertEqualsWithDelta( 20.0, ( new PlanDisplayPrice( [ $this->make_policy_plan( null ) ], $product ) )->get_base_plan_price(), 0.0001 );
 	}
 
-	public function test_get_uses_the_sale_price_during_a_sale(): void {
+	public function test_the_plan_applies_to_the_sale_price_during_a_sale(): void {
 		$product = $this->make_priced_product( '20.00', '12.00' );
 
-		$this->assertEqualsWithDelta( 10.8, PlanDisplayPrice::get( $this->make_policy_plan( 'percentage', 10 ), $product ), 0.0001 );
+		$this->assertEqualsWithDelta( 10.8, ( new PlanDisplayPrice( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) )->get_base_plan_price(), 0.0001 );
 	}
 
 	public function test_shown_amounts_follow_the_tax_display_including_tax(): void {
@@ -50,7 +50,7 @@ final class PlanDisplayPriceTest extends LiteIntegrationTestCase {
 		$this->assertEqualsWithDelta( 2.0, $prices->get_base_plan_saving(), 0.0001 );
 	}
 
-	public function test_get_includes_price_filters(): void {
+	public function test_the_plan_applies_to_the_filtered_price(): void {
 		$product = $this->make_priced_product( '20.00' );
 		add_filter(
 			'woocommerce_product_get_price',
@@ -59,7 +59,7 @@ final class PlanDisplayPriceTest extends LiteIntegrationTestCase {
 			}
 		);
 
-		$this->assertEqualsWithDelta( 27.0, PlanDisplayPrice::get( $this->make_policy_plan( 'percentage', 10 ), $product ), 0.0001 );
+		$this->assertEqualsWithDelta( 27.0, ( new PlanDisplayPrice( [ $this->make_policy_plan( 'percentage', 10 ) ], $product ) )->get_base_plan_price(), 0.0001 );
 	}
 
 	public function test_a_saving_is_never_negative(): void {
@@ -134,5 +134,26 @@ final class PlanDisplayPriceTest extends LiteIntegrationTestCase {
 		$this->assertSame( $first->get_id(), $prices->get_base_plan()->get_id() );
 		$this->assertFalse( $prices->has_differing_savings() );
 		$this->assertEqualsWithDelta( 5.5, $prices->get_base_plan_saving(), 0.0001 );
+	}
+
+	public function test_is_lower_display_price_needs_a_lower_shown_price(): void {
+		$this->assertTrue( PlanDisplayPrice::is_lower_display_price( 17.99, 18.0 ), 'Lower by a cent.' );
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 18.0, 18.0 ), 'Equal.' );
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 18.01, 18.0 ), 'Higher.' );
+	}
+
+	public function test_is_lower_display_price_ignores_float_noise_below_the_store_decimals(): void {
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 17.999999, 18.0 ) );
+	}
+
+	public function test_is_lower_display_price_rounds_at_the_store_decimals(): void {
+		add_filter(
+			'wc_get_price_decimals',
+			static function () {
+				return 0;
+			}
+		);
+
+		$this->assertFalse( PlanDisplayPrice::is_lower_display_price( 17.6, 18.0 ), 'Both show as 18.' );
 	}
 }
