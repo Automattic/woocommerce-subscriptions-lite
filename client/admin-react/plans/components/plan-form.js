@@ -20,7 +20,8 @@ import {
  * @param {Array<Object>} props.registry      Field descriptors.
  * @param {Object}        props.definitions   Normalized engine definitions.
  * @param {Object|null}   props.plan          Plan being edited, or null for create.
- * @param {boolean}       props.isDisabled    Whether the form is disabled.
+ * @param {boolean}       props.isSaving      Whether a save is in progress.
+ * @param {boolean}       props.isDisabled    Whether saving is disabled.
  * @param {Function}      props.onCancel      Cancel callback.
  * @param {Function}      props.onSave        Save callback, receives (payload, formData).
  * @param {Function}      props.onFieldChange Optional per-change callback.
@@ -30,6 +31,7 @@ export function PlanForm( {
 	registry,
 	definitions,
 	plan,
+	isSaving = false,
 	isDisabled = false,
 	onCancel,
 	onSave,
@@ -146,7 +148,7 @@ export function PlanForm( {
 					__next40pxDefaultSize
 					variant="primary"
 					type="submit"
-					isBusy={ isDisabled }
+					isBusy={ isSaving }
 					disabled={ isDisabled || hasErrors }
 				>
 					{ __( 'Save', 'woocommerce-subscriptions-lite' ) }

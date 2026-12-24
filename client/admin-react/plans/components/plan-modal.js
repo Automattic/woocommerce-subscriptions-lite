@@ -50,10 +50,15 @@ export function PlanModal( {
 			shouldCloseOnEsc={ ! isSaving }
 		>
 			<p className="wc-subscriptions-lite-plans__modal-intro">
-				{ __(
-					"After adding a plan you'll be able to use it as part of your storewide subscription settings that can be applied to any product.",
-					'woocommerce-subscriptions-lite'
-				) }
+				{ plan
+					? __(
+							'Changes apply only to new subscriptions. Existing subscriptions keep their current terms.',
+							'woocommerce-subscriptions-lite'
+					  )
+					: __(
+							"After adding a plan you'll be able to use it as part of your storewide subscription settings that can be applied to any product.",
+							'woocommerce-subscriptions-lite'
+					  ) }
 			</p>
 			{ apiErrors.length > 0 && (
 				<Notice status="error" isDismissible={ false }>
@@ -98,6 +103,7 @@ export function PlanModal( {
 				registry={ registry }
 				definitions={ definitions }
 				plan={ plan }
+				isSaving={ isSaving }
 				isDisabled={ isSaving || duplicateWarning }
 				onCancel={ onClose }
 				onSave={ onSave }
