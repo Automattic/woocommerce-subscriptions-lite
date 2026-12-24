@@ -164,5 +164,14 @@ describe( 'PlanForm validation errors', () => {
 		].map( ( el ) => el.textContent );
 		expect( errors ).toContain( 'Discount cannot be negative.' );
 		expect( discountInput.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
+		const saveButton = container.querySelector( 'button[type="submit"]' );
+		expect( saveButton.disabled ).toBe( true );
+
+		// Any edit clears the error until the next blur or submit.
+		change( discountInput, '10' );
+		expect(
+			container.querySelector( '.wc-subscriptions-lite-plans__error' )
+		).toBeNull();
+		expect( saveButton.disabled ).toBe( false );
 	} );
 } );

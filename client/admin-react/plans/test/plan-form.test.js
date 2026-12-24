@@ -59,11 +59,11 @@ describe( 'PlanForm', () => {
 		expect( labels ).toContain( 'Frequency' );
 		expect( labels ).not.toContain( 'Name' );
 
-		const frequency = document.getElementById(
-			[ ...container.querySelectorAll( 'label' ) ].find(
-				( label ) => label.textContent === 'Frequency'
-			).htmlFor
-		);
+		const frequencyLabel = [
+			...container.querySelectorAll( 'label' ),
+		].find( ( label ) => label.textContent === 'Frequency' );
+		const frequency = document.getElementById( frequencyLabel.htmlFor );
+
 		// React tracks the value property, so set it the way a browser does.
 		const setValue = Object.getOwnPropertyDescriptor(
 			window.HTMLInputElement.prototype,
