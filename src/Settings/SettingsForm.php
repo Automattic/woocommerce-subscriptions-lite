@@ -30,6 +30,16 @@ final class SettingsForm {
 	 */
 	public const ENTITY_NAME = 'general';
 
+	/**
+	 * Path of Lite's settings area on the screen.
+	 */
+	public const AREA_PATH = '/settings/subscriptions/';
+
+	/**
+	 * Admin page slug of WooCommerce's Modernized Settings screen.
+	 */
+	public const SCREEN_SLUG = 'wc-settings-screen-wp-admin';
+
 	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
 
 	/**
@@ -41,6 +51,18 @@ final class SettingsForm {
 
 		add_action( 'wp_entity_fields_api_init', [ $instance, 'register_fields' ] );
 		add_filter( 'get_entity_view_config_woo_settings_subscriptions_general', [ $instance, 'add_form_layout' ] );
+	}
+
+	/**
+	 * Whether the current request opens a page of Lite's settings area on the screen.
+	 */
+	public static function is_settings_request(): bool {
+		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Only compares the page and its path; no state is changed.
+		$page = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : '';
+		$path = isset( $_GET['p'] ) ? sanitize_text_field( wp_unslash( $_GET['p'] ) ) : '';
+		// phpcs:enable WordPress.Security.NonceVerification.Recommended
+
+		return self::SCREEN_SLUG === $page && 0 === strpos( $path, self::AREA_PATH );
 	}
 
 	/**
@@ -65,11 +87,12 @@ final class SettingsForm {
 	/**
 	 * Register the page's fields with WordPress. They have no labels: the layout shows none.
 	 *
-	 * WordPress loads the modules of all registered fields on every admin page with the editor
-	 * script, so admin pages without this module get no fields either.
+	 * On every admin page with the editor script, WordPress lists the modules of all registered
+	 * fields in the import map and reports the ones that are not registered. Only the settings
+	 * page registers this module, so other admin pages get no fields.
 	 */
 	public function register_fields(): void {
-		if ( is_admin() && ! wp_script_modules()->get_registered( self::FIELDS_MODULE_ID ) ) {
+		if ( is_admin() && ! self::is_settings_request() ) {
 			return;
 		}
 

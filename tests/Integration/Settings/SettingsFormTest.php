@@ -19,7 +19,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class SettingsFormTest extends LiteIntegrationTestCase {
 
-	private const MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
+	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
 
 	public function set_up(): void {
 		parent::set_up();
@@ -27,7 +27,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 	}
 
 	public function tear_down(): void {
-		wp_deregister_script_module( self::MODULE_ID );
+		unset( $_GET['page'], $_GET['p'] );
 		$this->reset_fields_registry();
 		parent::tear_down();
 	}
@@ -36,14 +36,9 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 	 * Make WordPress register the entity fields again on the next read, as in a new request.
 	 */
 	private function reset_fields_registry(): void {
-		$reset = \Closure::bind(
-			static function (): void {
-				self::$instance = null;
-			},
-			null,
-			\WP_Entity_Fields_Registry::class
-		);
-		$reset();
+		$instance = new \ReflectionProperty( \WP_Entity_Fields_Registry::class, 'instance' );
+		$instance->setAccessible( true );
+		$instance->setValue( null, null );
 	}
 
 	public function test_rest_requests_get_the_fields_with_the_id_of_their_script_module(): void {
@@ -56,22 +51,23 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 	public function test_the_settings_page_gets_the_fields_with_their_script_module(): void {
 		set_current_screen( 'dashboard' );
-		SettingsForm::register_script_module();
+		$_GET['page'] = 'wc-settings-screen-wp-admin';
+		$_GET['p']    = '/settings/subscriptions/general';
 
 		$this->assert_module_covers_all_fields();
 	}
 
-	public function test_other_admin_pages_get_neither_the_fields_nor_the_script_module(): void {
+	public function test_other_admin_pages_do_not_get_the_fields(): void {
 		set_current_screen( 'dashboard' );
 
-		$this->assertNull( wp_script_modules()->get_registered( self::MODULE_ID ), 'The plugin does not register it on its own.' );
+		$this->assertSame( [], wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ) );
 		$this->assertSame( [], wp_get_registered_entity_field_modules( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), 'WordPress reports a field whose module is missing.' );
 	}
 
 	private function assert_module_covers_all_fields(): void {
 		$modules = wp_get_registered_entity_field_modules( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
-		$this->assertSame( [ self::MODULE_ID ], array_column( $modules, 'id' ) );
+		$this->assertSame( [ self::FIELDS_MODULE_ID ], array_column( $modules, 'id' ) );
 		$this->assertSame( [ 'renewal_gateway_notice', 'plans' ], $modules[0]['fields'] );
 	}
 

@@ -37,16 +37,6 @@ final class SettingsPage {
 	const TAB_SLUG = 'subscriptions';
 
 	/**
-	 * Path of Lite's settings area on the screen.
-	 */
-	private const AREA_PATH = '/settings/subscriptions/';
-
-	/**
-	 * Admin page slug of WooCommerce's Modernized Settings screen.
-	 */
-	private const SCREEN_SLUG = 'wc-settings-screen-wp-admin';
-
-	/**
 	 * WooCommerce feature flag that makes the screen available.
 	 */
 	private const SCREEN_FEATURE = 'experimental-admin-screens';
@@ -82,7 +72,7 @@ final class SettingsPage {
 	 */
 	public function add_screen_feature( $features ): array {
 		$features = is_array( $features ) ? $features : [];
-		if ( self::is_settings_request() ) {
+		if ( SettingsForm::is_settings_request() ) {
 			$features[] = self::SCREEN_FEATURE;
 		}
 
@@ -93,7 +83,7 @@ final class SettingsPage {
 	 * Load the page's scripts and styles. The screen fires this for every settings area.
 	 */
 	public function enqueue_assets(): void {
-		if ( ! self::is_settings_request() ) {
+		if ( ! SettingsForm::is_settings_request() ) {
 			return;
 		}
 
@@ -183,8 +173,8 @@ final class SettingsPage {
 			return;
 		}
 
-		$path = self::AREA_PATH . SettingsForm::ENTITY_NAME;
-		wp_safe_redirect( admin_url( 'admin.php?page=' . self::SCREEN_SLUG . '&p=' . rawurlencode( $path ) ) );
+		$path = SettingsForm::AREA_PATH . SettingsForm::ENTITY_NAME;
+		wp_safe_redirect( admin_url( 'admin.php?page=' . SettingsForm::SCREEN_SLUG . '&p=' . rawurlencode( $path ) ) );
 		exit;
 	}
 
@@ -208,18 +198,6 @@ final class SettingsPage {
 				'additional_classes' => [ 'inline' ],
 			]
 		);
-	}
-
-	/**
-	 * Whether the current request opens a page of Lite's settings area on the screen.
-	 */
-	private static function is_settings_request(): bool {
-		// phpcs:disable WordPress.Security.NonceVerification.Recommended -- Only compares the page and its path; no state is changed.
-		$page = isset( $_GET['page'] ) ? sanitize_text_field( wp_unslash( $_GET['page'] ) ) : '';
-		$path = isset( $_GET['p'] ) ? sanitize_text_field( wp_unslash( $_GET['p'] ) ) : '';
-		// phpcs:enable WordPress.Security.NonceVerification.Recommended
-
-		return self::SCREEN_SLUG === $page && 0 === strpos( $path, self::AREA_PATH );
 	}
 
 	/**
