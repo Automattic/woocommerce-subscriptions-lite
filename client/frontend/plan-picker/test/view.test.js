@@ -142,10 +142,18 @@ describe( 'variable product', () => {
 		handlers.show_variation( {}, variation );
 	}
 
-	beforeEach( () => {
+	let $form;
+	let cleanup;
+
+	/**
+	 * Render the variations form and hydrate the picker in it.
+	 *
+	 * @param {string} variationId The form's `variation_id` value at hydration.
+	 */
+	function hydrate( variationId ) {
 		document.body.innerHTML = `
 			<form class="variations_form">
-				<input class="variation_id" value="" />
+				<input class="variation_id" value="${ variationId }" />
 				<div class="single_variation"></div>
 				<fieldset class="wc-subscriptions-lite-plan-picker"></fieldset>
 			</form>`;
@@ -159,8 +167,34 @@ describe( 'variable product', () => {
 			planId: '1',
 			labels,
 		};
-		fakeJQuery();
-		run( callbacks.initVariationBridge, context, picker );
+		$form = fakeJQuery();
+		cleanup = run( callbacks.initVariationBridge, context, picker );
+	}
+
+	beforeEach( () => {
+		hydrate( '0' );
+	} );
+
+	afterEach( () => {
+		delete window.jQuery;
+	} );
+
+	it.each( [ '', '0' ] )(
+		'does not re-check variations when variation_id is "%s"',
+		( value ) => {
+			hydrate( value );
+			expect( $form.trigger ).not.toHaveBeenCalled();
+		}
+	);
+
+	it( 're-checks variations when a variation was shown before hydration', () => {
+		hydrate( '42' );
+		expect( $form.trigger ).toHaveBeenCalledWith( 'check_variations' );
+	} );
+
+	it( 'unbinds its handlers on teardown', () => {
+		cleanup();
+		expect( $form.off ).toHaveBeenCalledWith( '.wcslPlanPicker' );
 	} );
 
 	it( 'writes the plan price into the variation price', () => {

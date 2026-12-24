@@ -195,8 +195,9 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 
 			// A variation chosen before the picker hydrated (default
 			// attributes) showed without the bridge: match it again.
+			// WooCommerce prints the field as "0" until a variation is chosen.
 			const variationId = form.querySelector( 'input.variation_id' );
-			if ( variationId && variationId.value ) {
+			if ( variationId && parseInt( variationId.value, 10 ) > 0 ) {
 				$form.trigger( 'check_variations' );
 			}
 
