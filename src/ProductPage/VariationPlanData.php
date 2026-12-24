@@ -72,23 +72,15 @@ final class VariationPlanData {
 			return $data;
 		}
 
-		// WooCommerce shows no variation price in the form: nothing to follow the plan.
-		if ( empty( $data['price_html'] ) ) {
-			$data['subscriptions_lite'] = [
-				'plans' => PlanChoicePrices::get_plan_choices( $plans, $variation, false ),
-			];
-
-			return $data;
-		}
-
-		$choices = PlanChoicePrices::get_plan_choices( $plans, $variation );
+		// When WooCommerce shows no variation price in the form, nothing follows the plan: no
+		// price HTML is rendered and `saves` alone is carried, for the label.
+		$choices = PlanChoicePrices::get_plan_choices( $plans, $variation, ! empty( $data['price_html'] ) );
 		foreach ( $choices as $plan_id => $choice ) {
 			if ( '' === $choice['price_html'] ) {
 				continue;
 			}
-			// Wrapped as WooCommerce wraps its own `price_html`. The view module injects it via
-			// innerHTML; KSES here is defense-in-depth over the filtered price HTML.
-			$choices[ $plan_id ]['price_html'] = wp_kses_post( '<span class="price">' . $choice['price_html'] . '</span>' );
+			// Wrapped as WooCommerce wraps its own `price_html`; the HTML inside passed KSES.
+			$choices[ $plan_id ]['price_html'] = '<span class="price">' . $choice['price_html'] . '</span>';
 		}
 
 		$data['subscriptions_lite'] = [

@@ -44,22 +44,33 @@ final class PlanChoicePrices {
 
 	/**
 	 * Each plan's price HTML and whether it makes the product cheaper, keyed by plan id in display
-	 * order (a JSON object, as no plan id is 0); a plan without an id is skipped. `price_html` is '' when the product has no price or
-	 * `$with_price_html` is false, and `saves` is still worked out.
+	 * order (a JSON object, as no plan id is 0); a plan without an id is skipped. `price_html` is
+	 * '' when the product has no price or `$with_price_html` is false, and `saves` is still worked
+	 * out. The one-time price and the clone are worked out once for all plans.
 	 *
 	 * @param array<int, PlanView> $plans           The product's plans in display order.
 	 * @param WC_Product           $product         Product or variation the plans apply to.
 	 * @param bool                 $with_price_html Whether to render the price HTML.
-	 * @return array<int, array{price_html: string, saves: bool}>
+	 * @return array<int, array{price_html: string, saves: bool}> Price HTML already passed through wp_kses_post().
 	 */
 	public static function get_plan_choices( array $plans, WC_Product $product, bool $with_price_html = true ): array {
+		// A product with no price is not for sale.
+		$is_for_sale    = '' !== $product->get_price();
+		$one_time_price = $is_for_sale ? (float) wc_get_price_to_display( $product ) : 0.0;
+		$clone          = clone $product;
+
 		$choices = [];
 		foreach ( $plans as $plan ) {
 			$plan_id = $plan->get_id();
 			if ( null === $plan_id ) {
 				continue;
 			}
-			$choices[ $plan_id ] = self::render( $plan, $product, $with_price_html );
+			$choices[ $plan_id ] = $is_for_sale
+				? self::get_choice( $plan, $clone, $one_time_price, $with_price_html )
+				: [
+					'price_html' => '',
+					'saves'      => false,
+				];
 		}
 
 		return $choices;
@@ -71,10 +82,12 @@ final class PlanChoicePrices {
 	 *
 	 * @param PlanView   $plan    Plan.
 	 * @param WC_Product $product Product or variation the plan applies to.
-	 * @return string Price HTML; escape with wp_kses_post() when rendering.
+	 * @return string Price HTML, already passed through wp_kses_post().
 	 */
 	public static function get_plan_price_html( PlanView $plan, WC_Product $product ): string {
-		return self::render( $plan, $product, true )['price_html'];
+		$choices = self::get_plan_choices( [ $plan ], $product );
+
+		return $choices[ $plan->get_id() ]['price_html'] ?? '';
 	}
 
 	/**
@@ -86,51 +99,69 @@ final class PlanChoicePrices {
 	}
 
 	/**
-	 * Render one plan on a clone of the product. The plan and the render mark are released in a
-	 * `finally`, so a filter that throws leaves neither set.
+	 * One plan's choice, priced on the product's clone. The plan is released in a `finally`, so a
+	 * filter that throws leaves it unset.
 	 *
 	 * @param PlanView   $plan            Plan.
-	 * @param WC_Product $product         Product or variation the plan applies to.
+	 * @param WC_Product $clone           Clone of the product or variation the plan applies to.
+	 * @param float      $one_time_price  The product's one-time display price.
 	 * @param bool       $with_price_html Whether to render the price HTML.
 	 * @return array{price_html: string, saves: bool}
 	 */
-	private static function render( PlanView $plan, WC_Product $product, bool $with_price_html ): array {
-		// A product with no price is not for sale.
-		if ( '' === $product->get_price() ) {
-			return [
-				'price_html' => '',
-				'saves'      => false,
-			];
-		}
-
-		$one_time_price = (float) wc_get_price_to_display( $product );
-		$filter         = self::get_filter();
-		$clone          = clone $product;
+	private static function get_choice( PlanView $plan, WC_Product $clone, float $one_time_price, bool $with_price_html ): array {
+		$filter = self::get_filter();
 		$filter->set_plan( $clone, $plan );
-		$opened = false;
 		try {
 			$plan_price = (float) wc_get_price_to_display( $clone );
 			$saves      = PlanDisplayPrice::is_lower_display_price( $plan_price, $one_time_price );
-			$price_html = '';
-			if ( $with_price_html ) {
-				++self::$open_renders;
-				$opened = true;
-				$html   = PlanOptionFormatter::format_plan_price( $plan_price, $saves ? $one_time_price : null, $clone->get_price_suffix() );
-				// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own price HTML filter, applied as get_price_html() does.
-				$filtered   = apply_filters( 'woocommerce_get_price_html', $html, $clone );
-				$price_html = is_string( $filtered ) ? $filtered : '';
-			}
+			$price_html = $with_price_html
+				? self::get_price_html( $clone, $plan_price, $saves ? $one_time_price : null )
+				: '';
 		} finally {
 			$filter->remove_plan( $clone );
-			if ( $opened ) {
-				--self::$open_renders;
-			}
 		}
 
 		return [
 			'price_html' => $price_html,
 			'saves'      => $saves,
 		];
+	}
+
+	/**
+	 * The plan price HTML after `woocommerce_get_price_html`, which runs inside the render mark,
+	 * released in a `finally`. The HTML is injected with innerHTML in the browser, so it passes
+	 * wp_kses_post() here, once for every caller.
+	 *
+	 * @param WC_Product $clone              Clone with the plan set.
+	 * @param float      $plan_price         The plan's display price.
+	 * @param float|null $crossed_out_price  The one-time price to cross out, or null.
+	 */
+	private static function get_price_html( WC_Product $clone, float $plan_price, ?float $crossed_out_price ): string {
+		$html = PlanOptionFormatter::format_plan_price( $plan_price, $crossed_out_price, self::to_string( $clone->get_price_suffix() ) );
+
+		++self::$open_renders;
+		try {
+			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own price HTML filter, applied as get_price_html() does.
+			$filtered = apply_filters( 'woocommerce_get_price_html', $html, $clone );
+		} finally {
+			--self::$open_renders;
+		}
+
+		return wp_kses_post( self::to_string( $filtered ) );
+	}
+
+	/**
+	 * A filter result as a string, as WooCommerce concatenates it: scalars and Stringable objects
+	 * convert, anything else is ''.
+	 *
+	 * @param mixed $value Filter result.
+	 */
+	private static function to_string( $value ): string {
+		if ( is_scalar( $value ) || ( is_object( $value ) && method_exists( $value, '__toString' ) ) ) {
+			return (string) $value;
+		}
+
+		return '';
 	}
 
 	/**
