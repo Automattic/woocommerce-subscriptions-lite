@@ -129,6 +129,19 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Edited', get_option( 'woocommerce_subscriptions_lite_disclosure' ) );
 	}
 
+	public function test_a_text_over_the_length_limit_is_refused(): void {
+		// Two bytes each: the limit counts characters.
+		$longest = str_repeat( 'é', 2000 );
+
+		$this->assertSame( 200, $this->save_settings_as( 'administrator', [ 'disclosure' => $longest ] )->get_status() );
+		$response = $this->save_settings_as( 'administrator', [ 'disclosure' => $longest . 'é' ] );
+
+		$this->assertSame( 400, $response->get_status() );
+		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
+		$this->assertSame( 'rest_too_long', $response->get_data()['data']['details']['disclosure']['code'] );
+		$this->assertSame( $longest, get_option( 'woocommerce_subscriptions_lite_disclosure' ) );
+	}
+
 	public function test_other_users_are_refused(): void {
 		$this->assertSame( 403, $this->save_settings_as( 'editor', [ 'disclosure' => 'Edited' ] )->get_status() );
 		$this->assertFalse( get_option( 'woocommerce_subscriptions_lite_disclosure' ) );

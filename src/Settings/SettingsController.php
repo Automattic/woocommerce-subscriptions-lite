@@ -36,6 +36,9 @@ final class SettingsController {
 
 	private const CAPABILITY = 'manage_woocommerce';
 
+	// In characters, as for subscription notes.
+	private const MAX_TEXT_LENGTH = 2000;
+
 	/**
 	 * Hook the route registration. Called from the bootstrap on every request
 	 * (REST requests are not admin requests).
@@ -66,6 +69,7 @@ final class SettingsController {
 						[
 							'description'       => __( 'Text shown to shoppers. An empty text returns to the default.', 'woocommerce-subscriptions-lite' ),
 							'type'              => 'string',
+							'maxLength'         => self::MAX_TEXT_LENGTH,
 							'validate_callback' => [ $this, 'validate_text' ],
 						]
 					),
@@ -82,8 +86,8 @@ final class SettingsController {
 	}
 
 	/**
-	 * Check a text in the request: a string of valid UTF-8. An invalid one is refused, not
-	 * repaired: stripping its bytes would change the text silently.
+	 * Check a text in the request: a string of valid UTF-8, within the length limit. An invalid
+	 * one is refused, not repaired: stripping its bytes would change the text silently.
 	 *
 	 * @param mixed           $value   Value in the request.
 	 * @param WP_REST_Request $request Request.
