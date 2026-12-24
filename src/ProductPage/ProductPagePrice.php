@@ -14,11 +14,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\ProductPage;
 
-use RuntimeException;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 
 defined( 'ABSPATH' ) || exit;
@@ -66,37 +62,17 @@ final class ProductPagePrice {
 	 * @param WC_Product $product    Product.
 	 */
 	private function get_marked_price_html( string $price_html, WC_Product $product ): string {
-		// Empty HTML is a price another plugin hid; keep it hidden.
-		if ( '' === $price_html ) {
-			return $price_html;
-		}
-		// A product with no price is not for sale.
-		if ( '' === $product->get_price() ) {
-			return $price_html;
-		}
-		// The picker follows the price under the name for simple products; a variable product's is its variation price.
-		if ( ! $product->is_type( 'simple' ) ) {
-			return $price_html;
-		}
+		// Other pages are CatalogPrice's.
 		if ( ! is_single( $product->get_id() ) ) {
 			return $price_html;
 		}
-		// Lite does not support plans inside container products, so the items they render keep their price.
-		if ( ContainerProducts::is_rendering_items() ) {
-			return $price_html;
-		}
-		// A plan's price passing the same filter is not the price under the name.
-		if ( PlanChoicePrices::is_rendering_plan_price() ) {
-			return $price_html;
-		}
 
-		$resolver = new ProductPlanResolver();
-		$plans    = self::get_plans( $resolver, $product->get_id() );
+		$plans = PriceHtmlPlans::get_plans( $price_html, $product, 'ProductPagePrice' );
 		if ( empty( $plans ) ) {
 			return $price_html;
 		}
 
-		if ( $resolver->needs_plan( $product->get_id() ) ) {
+		if ( ( new ProductPlanResolver() )->needs_plan( $product->get_id() ) ) {
 			$price_html = PlanChoicePrices::get_plan_price_html( reset( $plans ), $product );
 			if ( '' === $price_html ) {
 				return $price_html;
@@ -109,22 +85,5 @@ final class ProductPagePrice {
 			esc_attr( (string) $product->get_id() ),
 			$price_html
 		);
-	}
-
-	/**
-	 * The plans of a product, in display order; none when they cannot be read, logged once per
-	 * request.
-	 *
-	 * @param ProductPlanResolver $resolver   Plan resolver.
-	 * @param int                 $product_id Product id.
-	 * @return array<int, PlanView>
-	 */
-	private static function get_plans( ProductPlanResolver $resolver, int $product_id ): array {
-		try {
-			return $resolver->get_plans_for_product( $product_id );
-		} catch ( RuntimeException $e ) {
-			PlanReadFailureLog::log( 'product:' . $product_id, sprintf( 'ProductPagePrice: failed to read the plans for product %d', $product_id ), $e );
-			return [];
-		}
 	}
 }
