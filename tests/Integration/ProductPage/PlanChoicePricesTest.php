@@ -1,7 +1,7 @@
 <?php
 /**
- * Integration tests for the product page plan choices: each plan's price HTML rendered through
- * WooCommerce's price chain on a clone of the product, and whether the plan makes it cheaper.
+ * Integration tests for the product page plan choices: each plan's price HTML, calculated from the
+ * product's current price and the plan, and whether the plan makes it cheaper.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Tests
  */
@@ -10,16 +10,22 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage;
 
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanChoicePrices;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
-use RuntimeException;
 use WC_Product;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanChoicePrices
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Pricing\PlanPriceFilter
  */
 final class PlanChoicePricesTest extends LiteIntegrationTestCase {
+
+	public function tear_down(): void {
+		WC()->cart->empty_cart();
+		parent::tear_down();
+	}
 
 	public function test_the_choices_are_keyed_by_plan_id_in_display_order(): void {
 		$product = $this->make_priced_product( '20.00' );
@@ -92,77 +98,77 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 		$this->assertSame( '$30.00 $27.00', self::shown_text( $html ) );
 	}
 
-	public function test_a_later_price_filter_applies_to_the_plan_price(): void {
-		$product = $this->make_priced_product( '20.00' );
+	public function test_an_earlier_price_filter_sets_the_base_of_a_variation_s_plan_price(): void {
+		[ , $variation_id ] = $this->make_variable_product();
+		$variation          = wc_get_product( $variation_id );
+		$this->assertInstanceOf( WC_Product::class, $variation );
 		add_filter(
-			'woocommerce_product_get_price',
-			static function ( $price ) {
-				return (string) ( (float) $price + 1 );
-			},
-			100
+			'woocommerce_product_variation_get_price',
+			static function () {
+				return '40.00';
+			}
 		);
 
-		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $product );
+		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $variation );
 
-		$this->assertSame( '$21.00 $19.00', self::shown_text( $html ) );
+		$this->assertSame( '$40.00 $36.00', self::shown_text( $html ) );
 	}
 
-	public function test_price_html_callbacks_see_the_plan_price_and_the_shared_product_is_unchanged(): void {
+	public function test_the_product_keeps_its_own_price_while_its_plans_are_priced(): void {
+		$this->enable_taxes( 'excl' );
+		update_option( 'woocommerce_price_display_suffix', 'per item' );
 		$product = $this->make_priced_product( '20.00' );
 		$seen    = [];
 		add_filter(
-			'woocommerce_get_price_html',
-			static function ( $html, $filtered_product ) use ( &$seen ) {
-				$seen[] = $filtered_product->get_price();
-				return $html;
+			'woocommerce_get_price_suffix',
+			static function ( $suffix, $suffixed_product ) use ( &$seen ) {
+				$seen[] = $suffixed_product->get_price();
+				return $suffix;
 			},
 			10,
 			2
 		);
 
-		PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $product );
+		PlanChoicePrices::get_plan_choices( [ $this->make_policy_plan( 'percentage', 10 ), $this->make_policy_plan( 'fixed_amount', 5 ) ], $product );
 
-		$this->assertCount( 1, $seen );
-		$this->assertEqualsWithDelta( 18.0, (float) $seen[0], 0.0001 );
+		$this->assertSame( [ '20.00', '20.00' ], $seen, 'A callback reads the product\'s own price for every plan.' );
 		$this->assertSame( '20.00', $product->get_price() );
 	}
 
-	public function test_the_render_mark_is_set_only_while_price_html_callbacks_run(): void {
-		$product = $this->make_priced_product( '20.00' );
-		$inside  = null;
+	public function test_the_product_price_html_filter_is_not_applied_to_plan_prices(): void {
 		add_filter(
 			'woocommerce_get_price_html',
-			static function ( $html ) use ( &$inside ) {
-				$inside = PlanChoicePrices::is_rendering_plan_price();
-				return $html;
+			static function ( $html ) {
+				return $html . ' X';
 			}
 		);
 
-		PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $product );
+		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
 
-		$this->assertTrue( $inside );
-		$this->assertFalse( PlanChoicePrices::is_rendering_plan_price() );
+		$this->assertSame( '$20.00 $18.00', self::shown_text( $html ) );
 	}
 
-	public function test_a_throwing_callback_leaves_no_render_mark(): void {
-		$product = $this->make_priced_product( '20.00' );
-		$plan    = $this->make_policy_plan( 'percentage', 10 );
-		$throw   = static function () {
-			throw new RuntimeException( 'Price filter failed.' );
-		};
-		add_filter( 'woocommerce_get_price_html', $throw );
-		try {
-			PlanChoicePrices::get_plan_price_html( $plan, $product );
-			$this->fail( 'The callback exception was expected.' );
-		} catch ( RuntimeException $e ) {
-			$this->assertSame( 'Price filter failed.', $e->getMessage() );
-		}
+	public function test_the_plan_price_is_the_price_the_cart_shows(): void {
+		$this->enable_taxes( 'incl' );
+		$plan       = $this->make_policy_plan( 'percentage', 15 );
+		$product_id = $this->make_priced_product( '20.00', '12.99' )->get_id();
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		add_filter(
+			'woocommerce_product_get_price',
+			static function ( $price ) {
+				return (string) ( (float) $price + 1 );
+			}
+		);
 
-		$this->assertFalse( PlanChoicePrices::is_rendering_plan_price() );
+		$key  = (string) WC()->cart->add_to_cart( $product_id, 1, 0, [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
+		$html = PlanChoicePrices::get_plan_price_html( $plan, wc_get_product( $product_id ) );
+
+		$cart_price = self::as_text( WC()->cart->get_product_price( WC()->cart->get_cart_item( $key )['data'] ) );
+		$this->assertSame( '$13.08', $cart_price );
+		$this->assertStringEndsWith( ' ' . $cart_price, self::shown_text( $html ) );
 	}
 
 	public function test_a_suffix_filter_returning_false_shows_no_suffix(): void {
-		update_option( 'woocommerce_price_display_suffix', 'per item' );
 		add_filter( 'woocommerce_get_price_suffix', '__return_false' );
 
 		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
@@ -170,39 +176,19 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 		$this->assertSame( '$20.00 $18.00', self::shown_text( $html ) );
 	}
 
-	public function test_a_stringable_price_html_is_converted_to_its_string(): void {
-		add_filter(
-			'woocommerce_get_price_html',
-			static function () {
-				return new class() {
-					/**
-					 * The price HTML.
-					 */
-					public function __toString(): string {
-						return '<span class="amount">From $9</span>';
-					}
-				};
-			}
-		);
+	public function test_a_suffix_filter_returning_an_array_shows_no_suffix(): void {
+		add_filter( 'woocommerce_get_price_suffix', '__return_empty_array' );
 
 		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
 
-		$this->assertSame( '<span class="amount">From $9</span>', $html );
-	}
-
-	public function test_a_non_string_price_html_is_empty(): void {
-		add_filter( 'woocommerce_get_price_html', '__return_empty_array' );
-
-		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
-
-		$this->assertSame( '', $html );
+		$this->assertSame( '$20.00 $18.00', self::shown_text( $html ) );
 	}
 
 	public function test_the_price_html_passes_kses(): void {
 		add_filter(
-			'woocommerce_get_price_html',
-			static function ( $html ) {
-				return $html . '<script>alert(1)</script>';
+			'woocommerce_get_price_suffix',
+			static function ( $suffix ) {
+				return $suffix . '<script>alert(1)</script>';
 			}
 		);
 
@@ -221,15 +207,6 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( '$20.00 $18.00', self::shown_text( $choices[ $ten->get_id() ]['price_html'] ) );
 		$this->assertSame( '$20.00 $15.00', self::shown_text( $choices[ $five->get_id() ]['price_html'] ) );
-		$this->assertSame( '20.00', $product->get_price(), 'The shared product keeps its price.' );
-	}
-
-	public function test_a_hidden_price_stays_hidden(): void {
-		add_filter( 'woocommerce_get_price_html', '__return_empty_string' );
-
-		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
-
-		$this->assertSame( '', $html );
 	}
 
 	public function test_a_product_without_a_price_has_no_price_html_and_no_saving(): void {
@@ -247,21 +224,17 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_without_price_html_the_saving_is_still_worked_out(): void {
-		$plan  = $this->make_policy_plan( 'percentage', 10 );
-		$calls = 0;
-		add_filter(
-			'woocommerce_get_price_html',
-			static function ( $html ) use ( &$calls ) {
-				++$calls;
-				return $html;
-			}
-		);
+		$plan = $this->make_policy_plan( 'percentage', 10 );
 
 		$choice = PlanChoicePrices::get_plan_choices( [ $plan ], $this->make_priced_product( '20.00' ), false )[ $plan->get_id() ];
 
-		$this->assertSame( '', $choice['price_html'] );
-		$this->assertTrue( $choice['saves'] );
-		$this->assertSame( 0, $calls );
+		$this->assertSame(
+			[
+				'price_html' => '',
+				'saves'      => true,
+			],
+			$choice
+		);
 	}
 
 	public function test_a_saving_below_the_store_decimals_is_not_a_saving(): void {

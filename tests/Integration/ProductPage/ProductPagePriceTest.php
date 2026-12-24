@@ -89,24 +89,6 @@ final class ProductPagePriceTest extends LiteIntegrationTestCase {
 		$this->assertSame( 1, substr_count( $html, 'wc-subscriptions-lite-product-price' ), 'One marker, none nested.' );
 	}
 
-	public function test_a_later_price_html_filter_runs_once_on_the_plan_price(): void {
-		$this->make_policy_plan( 'percentage', 10 );
-		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
-		$this->go_to( $product->get_permalink() );
-		add_filter(
-			'woocommerce_get_price_html',
-			static function ( $html ) {
-				return $html . ' X';
-			},
-			100
-		);
-
-		$html = $product->get_price_html();
-
-		$this->assertSame( 1, substr_count( $html, ' X' ) );
-		$this->assertSame( '$20.00 $18.00 X', self::shown_text( $html ) );
-	}
-
 	public function test_another_page_is_left_alone(): void {
 		$this->make_policy_plan( 'percentage', 10 );
 		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, true );
@@ -147,13 +129,30 @@ final class ProductPagePriceTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Call for price', $product->get_price_html() );
 	}
 
-	public function test_a_hidden_price_stays_hidden(): void {
+	/**
+	 * A price another plugin hid stays hidden, and nothing is marked for the picker to fill.
+	 *
+	 * @dataProvider provide_one_time_allowed
+	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
+	 */
+	public function test_a_hidden_price_stays_hidden( bool $allow_one_time ): void {
 		$this->make_policy_plan( 'percentage', 10 );
-		$subscription_only = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, false );
-		$this->go_to( $subscription_only->get_permalink() );
+		$product = $this->product_on_plans( ProductApplicability::MODE_INHERIT_ALL, $allow_one_time );
+		$this->go_to( $product->get_permalink() );
 		add_filter( 'woocommerce_get_price_html', '__return_empty_string', 50 );
 
-		$this->assertSame( '', $subscription_only->get_price_html() );
+		$this->assertSame( '', $product->get_price_html() );
+	}
+
+	/**
+	 * @return array<string, array{0: bool}>
+	 */
+	public function provide_one_time_allowed(): array {
+		return [
+			'sold both ways'              => [ true ],
+			'sold only on a subscription' => [ false ],
+		];
 	}
 
 	public function test_a_container_s_items_are_left_alone(): void {

@@ -4,7 +4,7 @@
  *
  * The price is wrapped in a marker the plan picker's script finds, in classic and block themes
  * alike, to show the selected choice's price. A product sold only on subscription shows its first
- * plan's price, the plan the picker selects first, rendered by {@see PlanChoicePrices}. Product
+ * plan's price, the plan the picker selects first, calculated by {@see PlanChoicePrices}. Product
  * lists and other pages are {@see CatalogPrice}'s.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
@@ -31,8 +31,7 @@ final class ProductPagePrice {
 
 	/**
 	 * Wire the price HTML filter last (`PHP_INT_MAX`), so the marker wraps the fully filtered HTML
-	 * and the first plan's HTML, filtered on its own, replaces it whole. Called once from the
-	 * bootstrap.
+	 * and a price another plugin hid is already empty here. Called once from the bootstrap.
 	 */
 	public static function register(): void {
 		add_filter( 'woocommerce_get_price_html', [ new self(), 'get_price_html' ], PHP_INT_MAX, 2 );
@@ -74,9 +73,6 @@ final class ProductPagePrice {
 
 		if ( ( new ProductPlanResolver() )->needs_plan( $product->get_id() ) ) {
 			$price_html = PlanChoicePrices::get_plan_price_html( reset( $plans ), $product );
-			if ( '' === $price_html ) {
-				return $price_html;
-			}
 		}
 
 		return sprintf(

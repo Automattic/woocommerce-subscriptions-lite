@@ -166,21 +166,14 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		);
 	}
 
-	public function test_a_simple_product_s_plan_prices_pass_through_kses(): void {
+	public function test_a_simple_product_s_hidden_price_leaves_its_plans_without_a_price(): void {
 		$plan    = $this->make_policy_plan( 'percentage', 10 );
 		$product = $this->subscribable_product();
-		add_filter(
-			'woocommerce_get_price_html',
-			static function ( $html ) {
-				return '<script>alert(1)</script>' . $html;
-			}
-		);
+		add_filter( 'woocommerce_get_price_html', '__return_empty_string' );
 
 		$context = self::context_of( ( new PlanPicker() )->render( $product ) );
 
-		$price_html = $context['plans'][ $plan->get_id() ]['price_html'];
-		$this->assertStringNotContainsString( '<script', $price_html, 'Script tags never reach the innerHTML sink.' );
-		$this->assertStringContainsString( 'woocommerce-Price-amount', $price_html, 'The allowed price markup survives.' );
+		$this->assertSame( '', $context['plans'][ $plan->get_id() ]['price_html'] );
 	}
 
 	public function test_a_simple_product_on_sale_prices_its_plans_on_the_sale_price(): void {

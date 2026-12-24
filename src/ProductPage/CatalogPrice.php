@@ -6,8 +6,8 @@
  * A product sold only on plans shows its cheapest plan's price instead of WooCommerce's
  * price; a product sold both ways keeps WooCommerce's price and gains a plan suffix. The
  * wording comes from {@see PlanOptionFormatter}. The product's own page is {@see ProductPagePrice}'s.
- * The checks it shares with that page, such as leaving container items and plan prices alone,
- * are {@see PriceHtmlPlans}'s.
+ * The checks it shares with that page, such as leaving container items alone, are
+ * {@see PriceHtmlPlans}'s.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
  */

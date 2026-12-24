@@ -7,9 +7,8 @@
  * option and plan drive the subscription label and the product's price.
  *
  * No prices are computed in the browser. The server renders every choice's
- * price HTML through WooCommerce's price chain: a simple product's plans in
- * the picker context, a variable product's in each variation's
- * `subscriptions_lite.plans`. This module only swaps the selected choice's
+ * price HTML: a simple product's plans in the picker context, a variable
+ * product's in each variation's `subscriptions_lite.plans`. This module only swaps the selected choice's
  * HTML into the price element: every price marker of a simple product, or
  * the variation price in a variable product's form. It exposes no events or
  * filters.

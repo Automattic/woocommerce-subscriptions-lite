@@ -120,8 +120,9 @@ final class PlanPicker {
 		// Single Product block on another page), after `wp_enqueue_scripts` ran.
 		self::enqueue();
 
-		// A variable product's plan prices come with the chosen variation's data.
-		$plan_choices  = $is_variable ? [] : PlanChoicePrices::get_plan_choices( $plans, $product );
+		// A variable product's plan prices come with the chosen variation's data. A price another
+		// plugin hid stays hidden for the plans too.
+		$plan_choices  = $is_variable ? [] : PlanChoicePrices::get_plan_choices( $plans, $product, ! empty( $product->get_price_html() ) );
 		$first_plan_id = (string) reset( $plans )->get_id();
 		$labels        = [
 			'subscribe'        => __( 'Subscribe', 'woocommerce-subscriptions-lite' ),

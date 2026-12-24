@@ -4,7 +4,7 @@
  *
  * Extends WooCommerce's `woocommerce_available_variation` payload, on both of its paths (the
  * data embedded in the variations form and the per-variation AJAX fetch), with each plan's
- * price HTML for the variation and whether the plan makes it cheaper, rendered by
+ * price HTML for the variation and whether the plan makes it cheaper, from
  * {@see PlanChoicePrices}:
  *
  *   subscriptions_lite: {
@@ -14,9 +14,8 @@
  *   }
  *
  * The picker view module swaps the selected plan's `price_html` into the variation price on
- * `show_variation`, as WooCommerce ships its own `price_html` in the same payload. When
- * WooCommerce shows no variation price (an empty `price_html`), no plan price is rendered and
- * `saves` alone is carried, for the label.
+ * `show_variation`, as WooCommerce ships its own `price_html` in the same payload. When the form
+ * shows no variation price, no plan price is rendered and `saves` alone is carried, for the label.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
  */
@@ -72,9 +71,10 @@ final class VariationPlanData {
 			return $data;
 		}
 
-		// When WooCommerce shows no variation price in the form, nothing follows the plan: no
-		// price HTML is rendered and `saves` alone is carried, for the label.
-		$choices = PlanChoicePrices::get_plan_choices( $plans, $variation, ! empty( $data['price_html'] ) );
+		// The variation price is hidden when WooCommerce shows none in the form (an empty string) or
+		// another plugin emptied it (only WooCommerce's wrapper is left): then no plan price either.
+		$is_price_shown = '' !== trim( wp_strip_all_tags( (string) ( $data['price_html'] ?? '' ) ) );
+		$choices        = PlanChoicePrices::get_plan_choices( $plans, $variation, $is_price_shown );
 		foreach ( $choices as $plan_id => $choice ) {
 			if ( '' === $choice['price_html'] ) {
 				continue;

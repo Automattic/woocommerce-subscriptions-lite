@@ -4,7 +4,7 @@
  *
  * The checks {@see CatalogPrice} and {@see ProductPagePrice} share before they change a price
  * HTML: the price is shown and for sale, the product is simple, the HTML is not a container
- * product's item or a plan price {@see PlanChoicePrices} renders, and the product has plans.
+ * product's item, and the product has plans.
  * Which page each of them acts on stays in each class.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\ProductPage
@@ -53,10 +53,6 @@ final class PriceHtmlPlans {
 		}
 		// Lite does not support plans inside container products, so the items they render keep their price.
 		if ( ContainerProducts::is_rendering_items() ) {
-			return [];
-		}
-		// A plan's price passing the same filter is already the plan's.
-		if ( PlanChoicePrices::is_rendering_plan_price() ) {
 			return [];
 		}
 
