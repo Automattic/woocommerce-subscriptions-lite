@@ -2,7 +2,7 @@
  * PlanModal - modal dialog wrapping PlanForm, with save-UX states.
  */
 
-import { Modal, Notice, Spinner } from '@wordpress/components';
+import { Modal, Notice } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
 import { PlanForm } from './plan-form';
 
@@ -61,7 +61,11 @@ export function PlanModal( {
 					  ) }
 			</p>
 			{ apiErrors.length > 0 && (
-				<Notice status="error" isDismissible={ false }>
+				<Notice
+					status="error"
+					isDismissible={ false }
+					className="wc-subscriptions-lite-plans__notice"
+				>
 					<strong>
 						{ __(
 							'Error saving plan:',
@@ -80,23 +84,16 @@ export function PlanModal( {
 				</Notice>
 			) }
 			{ duplicateWarning && (
-				<Notice status="warning" isDismissible={ false }>
+				<Notice
+					status="warning"
+					isDismissible={ false }
+					className="wc-subscriptions-lite-plans__notice"
+				>
 					{ __(
 						'This plan matches an existing plan. Change its settings to make it unique, then save again.',
 						'woocommerce-subscriptions-lite'
 					) }
 				</Notice>
-			) }
-			{ isSaving && (
-				<div className="wc-subscriptions-lite-plans__saving">
-					<Spinner />
-					<span>
-						{ __(
-							'Saving plan…',
-							'woocommerce-subscriptions-lite'
-						) }
-					</span>
-				</div>
 			) }
 
 			<PlanForm
