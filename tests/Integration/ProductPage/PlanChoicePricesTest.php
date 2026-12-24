@@ -198,6 +198,14 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( '<del', $html, 'The price markup stays.' );
 	}
 
+	public function test_the_price_html_keeps_woocommerce_s_text_direction_and_translate_markup(): void {
+		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( null ), $this->make_priced_product( '20.00' ) );
+
+		$this->assertStringContainsString( '<bdi>', $html );
+		$this->assertStringContainsString( 'translate="no"', $html );
+		$this->assertStringContainsString( 'dir="auto"', $html );
+	}
+
 	public function test_every_plan_is_priced_on_the_same_one_time_price(): void {
 		$product = $this->make_priced_product( '20.00' );
 		$ten     = $this->make_policy_plan( 'percentage', 10 );

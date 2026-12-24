@@ -68,7 +68,7 @@ final class PlanChoicePrices {
 				$suffix = self::to_string( $product->get_price_suffix( $unit_price ) );
 				$html   = PlanOptionFormatter::format_plan_price( $plan_price, $saves ? $one_time_price : null, $suffix );
 
-				$choices[ $plan_id ]['price_html'] = wp_kses_post( $html );
+				$choices[ $plan_id ]['price_html'] = self::kses_price( $html );
 			}
 		}
 
@@ -96,6 +96,20 @@ final class PlanChoicePrices {
 	 */
 	private static function to_display( WC_Product $product, float $amount ): float {
 		return (float) wc_get_price_to_display( $product, [ 'price' => $amount ] );
+	}
+
+	/**
+	 * Price HTML reduced to post markup, plus the `<bdi>` and `translate` that wc_price() prints
+	 * and the post allowlist lacks. The browser injects this HTML with innerHTML.
+	 *
+	 * @param string $html Price HTML.
+	 */
+	private static function kses_price( string $html ): string {
+		$allowed_html                      = wp_kses_allowed_html( 'post' );
+		$allowed_html['bdi']               = [];
+		$allowed_html['span']['translate'] = true;
+
+		return wp_kses( $html, $allowed_html );
 	}
 
 	/**
