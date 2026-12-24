@@ -18,7 +18,8 @@ The repo builds with [`@wordpress/scripts`](https://www.npmjs.com/package/@wordp
 - `npm run build` produces the production build; `npm run start` watches/rebuilds during development.
 - **Admin PHP scripts:** `webpack.scripts.config.js`, entry `client/admin-php/index.js` -> `build/scripts/admin-php.js`. Import the entry's SCSS from its `index.js` (`import './style.scss';`) so wp-scripts compiles it, prefixes it, emits the RTL file, and writes the `admin-php.asset.php` dependency manifest.
 - **Admin React scripts:** `webpack.scripts.config.js`, entry `client/admin-react/index.js` -> `build/scripts/admin-react.js`. Import the entry's SCSS from its `index.js` (`import './style.scss';`) so wp-scripts compiles it, prefixes it, emits the RTL file, and writes the `admin-react.asset.php` dependency manifest.
-- **Interactivity API view modules (storefront):** `webpack.modules.config.js` (`npm run build:modules`, wp-scripts with `--experimental-modules`) builds ALL Interactivity API view modules - the PDP plan picker and the customer-portal store - into `build/modules/` as ESM script modules, with `@wordpress/interactivity` externalized as an import-mapped dependency and each entry's imported SCSS extracted to `style-<entry>.css` (+ RTL variant).
+- **Interactivity API view modules (storefront):** `webpack.modules.config.js` (`npm run build:modules`, wp-scripts with `--experimental-modules`) builds ALL script modules, among them the Interactivity API view modules - the PDP plan picker and the customer-portal store - into `build/modules/` as ESM script modules, with `@wordpress/interactivity` externalized as an import-mapped dependency and each entry's imported SCSS extracted to `style-<entry>.css` (+ RTL variant).
+- **Settings page fields:** `webpack.modules.config.js` also builds `client/admin-react/settings/fields-module.js` -> `build/modules/settings-fields.js`. WordPress takes the JavaScript parts of a settings field only from a script module; this one re-exports them from the admin React script, where the components and their translations live.
 - **Blocks:** `npm run build:blocks` (`wp-scripts build --experimental-modules --blocks-manifest`) builds standard blocks from `src/blocks/`.
 - `@woocommerce/dependency-extraction-webpack-plugin` maps `@wordpress/*` / `@woocommerce/*` imports to WordPress's already-bundled scripts, so `import { Button } from '@wordpress/components'` adds a dependency rather than re-bundling React. Never vendor your own copy of these.
 
@@ -44,10 +45,12 @@ Colours, spacing (`$grid-unit-*`), radius, and breakpoints all have tokens. WooC
 
 Pick the pattern by how interactive the screen is:
 
-1. **Server-rendered screens** (list tables, detail pages, simple settings) - the default for list/detail. Render with `WP_List_Table` and native wp-admin markup (`form-table`, `wp-list-table`, the `mark.order-status` badge pattern). This is what WooCommerce's own Orders list does; it reads as a native surface and inherits wp-admin's styles. Add only a thin SCSS layer (tokens + layout) for what wp-admin doesn't already give you.
+1. **Server-rendered screens** (list tables, detail pages) - the default for list/detail. Render with `WP_List_Table` and native wp-admin markup (`form-table`, `wp-list-table`, the `mark.order-status` badge pattern). This is what WooCommerce's own Orders list does; it reads as a native surface and inherits wp-admin's styles. Add only a thin SCSS layer (tokens + layout) for what wp-admin doesn't already give you.
 2. **Rich, stateful editors** (e.g. a plan editor with live preview) - React + [`@wordpress/components`](https://developer.wordpress.org/block-editor/reference-guides/components/) mounted on an admin page. Use the components as-is; don't restyle them. Start with the lightest thing that works (a mounted React "island" on a screen), not a full single-page app, until a screen genuinely needs more.
 
-Either way: SCSS + `@wordpress/base-styles` tokens, reuse wp-admin / WooCommerce styles, no hardcoded values.
+3. **Settings** - fields on Lite's page of WooCommerce's Modernized Settings screen (`src/Settings/SettingsForm.php`, `client/admin-react/settings/`). Declare a field in PHP and use a stock control where one fits; give it an `Edit` or `render` component only when none does. A message to the merchant is a read-only field with an `isVisible` rule that renders a `Notice`: the screen removes WordPress admin notices.
+
+In every case: SCSS + `@wordpress/base-styles` tokens, reuse wp-admin / WooCommerce styles, no hardcoded values.
 
 ## Storefront UI (PDP plan picker, My Account portal, checkout)
 

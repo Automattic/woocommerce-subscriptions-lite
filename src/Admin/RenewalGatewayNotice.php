@@ -5,8 +5,9 @@
  * Subscription checkouts offer only gateways that can charge renewals automatically, so a
  * store selling on plans with no such gateway enabled cannot sell subscriptions at all.
  * The warning stays while that holds, on WooCommerce screens, Lite's screen and Plugins.
- * WooCommerce removes other plugins' notices from its React Settings > Payments page, so
- * it does not show there (an in-page message is WOOSUBS-2177).
+ * WooCommerce removes other plugins' notices from its React settings pages: Lite's own
+ * settings page shows the warning itself, and Settings > Payments does not show it (an
+ * in-page message there is WOOSUBS-2177).
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Admin
  */
@@ -34,30 +35,35 @@ final class RenewalGatewayNotice {
 	}
 
 	/**
-	 * Print the warning when it applies. Checks run cheapest first: for a store with an
-	 * enabled gateway that can renew, the notice runs no query of its own (the first call
-	 * on a request may load the gateways).
+	 * Print the warning when it applies.
 	 */
 	public function render(): void {
-		if ( ! current_user_can( SettingsPage::CAPABILITY ) || ! self::is_targeted_screen() ) {
+		if ( ! current_user_can( PageController::CAPABILITY ) || ! self::is_targeted_screen() || ! self::is_needed() ) {
 			return;
 		}
 
-		if ( RenewalGateways::has_enabled_renewal_gateway() ) {
-			return;
-		}
+		wp_admin_notice( self::get_message(), [ 'type' => 'warning' ] );
+	}
 
-		if ( ! ( new ApplicabilityStore() )->has_product_on_plans() ) {
-			return;
-		}
+	/**
+	 * Whether the store sells on plans with no enabled gateway that can renew. Checks run
+	 * cheapest first: for a store with an enabled gateway that can renew, this runs no query
+	 * of its own (the first call on a request may load the gateways).
+	 */
+	public static function is_needed(): bool {
+		return ! RenewalGateways::has_enabled_renewal_gateway()
+			&& ( new ApplicabilityStore() )->has_product_on_plans();
+	}
 
-		$message = sprintf(
+	/**
+	 * The warning, with a link to the payments settings: escaped HTML.
+	 */
+	public static function get_message(): string {
+		return sprintf(
 			'%1$s %2$s',
 			'<strong>' . esc_html__( 'Customers can\'t buy subscriptions.', 'woocommerce-subscriptions-lite' ) . '</strong>',
 			RenewalGateways::get_setup_message()
 		);
-
-		wp_admin_notice( $message, [ 'type' => 'warning' ] );
 	}
 
 	/**

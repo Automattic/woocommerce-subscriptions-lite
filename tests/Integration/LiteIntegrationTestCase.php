@@ -45,6 +45,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -806,6 +808,15 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$product->save();
 
 		return $product;
+	}
+
+	/**
+	 * Publish a simple product that sells on every Lite plan.
+	 */
+	protected function publish_product_on_plans(): void {
+		$product = $this->make_priced_product( '24.00' );
+
+		( new ApplicabilityStore() )->set( $product->get_id(), new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 	}
 
 	/**
