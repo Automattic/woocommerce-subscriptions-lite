@@ -377,6 +377,7 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 		$this->assertMatchesRegularExpression( '#<del[^>]*>.*20\.00.*</del>#s', $html );
 		$this->assertMatchesRegularExpression( '#<ins[^>]*>.*18\.00.*</ins>#s', $html );
 		$this->assertMatchesRegularExpression( '#</del>.*<ins#s', $html, 'The crossed-out price comes first.' );
+		$this->assertMatchesRegularExpression( '#<span class="screen-reader-text">[^<]*20\.00[^<]*</span>.*<span class="screen-reader-text">[^<]*18\.00[^<]*</span>#s', $html, 'Screen readers get both prices as text.' );
 	}
 
 	public function test_format_plan_price_appends_the_suffix(): void {

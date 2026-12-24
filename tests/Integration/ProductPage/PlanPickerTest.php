@@ -24,6 +24,7 @@ use WC_Product_External;
 use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
+use WP_HTML_Tag_Processor;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker
@@ -42,6 +43,8 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 			wp_delete_file( $this->override_template );
 			$this->override_template = null;
 		}
+		wp_dequeue_script_module( PlanPicker::MODULE_ID );
+		wp_dequeue_style( PlanPicker::STYLE_HANDLE );
 		parent::tear_down();
 	}
 
@@ -217,21 +220,41 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * The `autocomplete` value of every mode radio and plan select, in document order.
+	 *
+	 * @param string $html Picker HTML.
+	 * @return array<int, string|true|null>
+	 */
+	private static function autocomplete_of_controls( string $html ): array {
+		$values = [];
+		$tags   = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag() ) {
+			if ( in_array( $tags->get_tag(), [ 'INPUT', 'SELECT' ], true ) ) {
+				$values[] = $tags->get_attribute( 'autocomplete' );
+			}
+		}
+
+		return $values;
+	}
+
+	/**
 	 * The browser must not restore the controls on a reload: the context always starts on the
 	 * default mode and the first plan, so restored controls would show and post another choice.
 	 */
 	public function test_the_mode_radios_and_the_plan_select_are_not_restored_on_reload(): void {
 		$this->make_plan();
-		$this->make_plan( 'month', 3 );
 
 		$html = ( new PlanPicker() )->render( $this->subscribable_product() );
 
-		$this->assertSame( 2, preg_match_all( '/<input\s[^>]*type="radio"[^>]*autocomplete="off"/s', $html ) );
-		$this->assertMatchesRegularExpression( '/<select\s[^>]*autocomplete="off"/s', $html );
+		$this->assertSame( [ 'off', 'off', 'off' ], self::autocomplete_of_controls( $html ), 'Two radios and the select.' );
+	}
+
+	public function test_a_subscription_only_product_s_plan_select_is_not_restored_on_reload(): void {
+		$this->make_plan();
 
 		$html = ( new PlanPicker() )->render( $this->subscribable_product( WC_Product_Simple::class, false ) );
 
-		$this->assertMatchesRegularExpression( '/<select\s[^>]*autocomplete="off"/s', $html, 'A subscription-only product\'s select is not restored either.' );
+		$this->assertSame( [ 'off' ], self::autocomplete_of_controls( $html ) );
 	}
 
 	public function test_a_subscription_only_product_shows_the_label_without_radios(): void {
@@ -437,17 +460,12 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 	public function test_rendering_the_picker_outside_a_product_page_enqueues_its_assets(): void {
 		$this->make_plan();
 		$product = $this->subscribable_product();
-		wp_dequeue_script_module( PlanPicker::MODULE_ID );
-		wp_dequeue_style( PlanPicker::STYLE_HANDLE );
 		$this->assertFalse( is_product() );
 
 		( new PlanPicker() )->render( $product );
 
 		$this->assertContains( PlanPicker::MODULE_ID, wp_script_modules()->get_queue() );
 		$this->assertTrue( wp_style_is( PlanPicker::STYLE_HANDLE, 'enqueued' ) );
-
-		wp_dequeue_script_module( PlanPicker::MODULE_ID );
-		wp_dequeue_style( PlanPicker::STYLE_HANDLE );
 	}
 
 	public function test_nothing_is_enqueued_when_the_picker_does_not_render(): void {
@@ -455,11 +473,11 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$product = new WC_Product_Simple();
 		$product->set_regular_price( '24.00' );
 		$product->save();
-		wp_dequeue_script_module( PlanPicker::MODULE_ID );
 
 		( new PlanPicker() )->render( $product );
 
 		$this->assertNotContains( PlanPicker::MODULE_ID, wp_script_modules()->get_queue() );
+		$this->assertFalse( wp_style_is( PlanPicker::STYLE_HANDLE, 'enqueued' ) );
 	}
 
 	public function test_render_returns_empty_and_logs_when_the_plans_cannot_be_read(): void {

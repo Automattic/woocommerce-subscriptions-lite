@@ -19,6 +19,7 @@
  * @var WC_Product $product           Product being rendered (simple or variable).
  * @var array<int, \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Plan> $plans Resolved plans in display order (never empty).
  * @var array<int, array{price_html: string, saves: bool}> $plan_choices Each plan's price HTML and whether it saves, keyed by plan id; empty on a variable product until a variation is shown.
+ * @var string     $first_plan_id     Id of the first plan, the one selected at first.
  * @var array{subscribe: string, subscribeAndSave: string} $labels Translated subscription option labels.
  * @var string     $subscribe_label   The subscription option's label for the first plan.
  * @var bool       $is_variable       Whether the product is variable.
@@ -42,8 +43,6 @@ $wcsl_mode_name = '_wcsl_picker_mode_' . $wcsl_product_id;
 $wcsl_picker_classes = 'wc-subscriptions-lite-plan-picker'
 	. ( $is_variable ? ' wc-subscriptions-lite-plan-picker--variable' : '' );
 
-$wcsl_first_plan_id = (int) reset( $plans )->get_id();
-
 // Variable products keep the picker hidden until a variation is chosen; simple
 // products seed variationChosen true and have nothing to wait for. `plans` is
 // cast to an object so an empty map encodes as `{}`.
@@ -53,7 +52,7 @@ $wcsl_context = (string) wp_json_encode(
 		'isVariable'      => $is_variable,
 		'variationChosen' => ! $is_variable,
 		'plans'           => (object) $plan_choices,
-		'planId'          => (string) $wcsl_first_plan_id,
+		'planId'          => $first_plan_id,
 		'labels'          => $labels,
 	]
 );

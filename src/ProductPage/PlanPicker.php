@@ -136,6 +136,7 @@ final class PlanPicker {
 				'product'           => $product,
 				'plans'             => $plans,
 				'plan_choices'      => $plan_choices,
+				'first_plan_id'     => $first_plan_id,
 				'labels'            => $labels,
 				'subscribe_label'   => self::get_subscribe_label( $plan_choices, $first_plan_id, $labels ),
 				'is_variable'       => $is_variable,
