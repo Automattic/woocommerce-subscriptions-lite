@@ -59,7 +59,7 @@ final class Schedule {
 		];
 		$rows[] = [
 			'label' => __( 'Next payment', 'woocommerce-subscriptions-lite' ),
-			'value' => esc_html( Formatting::date( $contract->get_next_payment_gmt() ) ),
+			'value' => esc_html( Formatting::get_next_payment_date( $contract ) ),
 		];
 		$rows[] = [
 			'label' => __( 'Last payment', 'woocommerce-subscriptions-lite' ),

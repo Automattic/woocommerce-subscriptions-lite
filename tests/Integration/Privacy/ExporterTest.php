@@ -15,7 +15,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Exporter;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -146,7 +145,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 		$this->assertSame(
 			[
 				[ 'Subscription number', '#' . $contract_id ],
-				[ 'Status', 'Pending cancellation' ],
+				[ 'Status', 'Cancels soon' ],
 				[ 'Start date', '2025-12-31 19:00' ],
 				[ 'Next payment', '2026-06-30 23:30' ],
 				[ 'End date', '2026-08-01 08:00' ],
@@ -565,7 +564,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 		$this->set_store_timezone( 'UTC' );
 		$contract_id = $this->create_contract( $this->customer_id );
 		wp_set_current_user( $this->customer_id );
-		( new Hold() )->hold( $contract_id );
+		( new Cancellation() )->cancel_for_customer( $contract_id );
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		( new Cancellation() )->cancel( $contract_id );
 		$this->add_raw_entry( $contract_id, 'some-future-type' );
@@ -590,11 +589,11 @@ final class ExporterTest extends LiteIntegrationTestCase {
 				],
 				[
 					'name'  => '2026-03-01 10:30',
-					'value' => 'Cancelled',
+					'value' => 'Subscription cancelled',
 				],
 				[
 					'name'  => '2026-02-01 09:15',
-					'value' => 'Put on hold, by you',
+					'value' => 'Cancellation scheduled, by you',
 				],
 				[
 					'name'  => '2026-01-01 08:00',
@@ -652,7 +651,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 
 		$item = $this->history_items_of( $this->assert_export( $this->export() ) )[ 'contract-' . $contract_id . '-history' ];
 
-		$this->assertSame( 'Cancelled', $item['data'][0]['value'] );
+		$this->assertSame( 'Subscription cancelled', $item['data'][0]['value'] );
 	}
 
 	public function test_the_requesters_own_merchant_or_system_entry_is_not_by_you(): void {
@@ -672,7 +671,7 @@ final class ExporterTest extends LiteIntegrationTestCase {
 
 		$item = $this->history_items_of( $this->assert_export( $this->export() ) )[ 'contract-' . $contract_id . '-history' ];
 
-		$this->assertSame( [ 'Cancelled', 'Cancelled' ], array_column( $item['data'], 'value' ) );
+		$this->assertSame( [ 'Subscription cancelled', 'Subscription cancelled' ], array_column( $item['data'], 'value' ) );
 	}
 
 	public function test_no_entry_is_by_you_for_a_requester_without_an_account(): void {
@@ -697,8 +696,8 @@ final class ExporterTest extends LiteIntegrationTestCase {
 
 		$items = $this->history_items_of( $this->assert_export( $this->export( $email ) ) );
 
-		$this->assertSame( 'Cancelled', $items[ 'contract-' . $contract_id . '-history' ]['data'][0]['value'], 'A deleted account\'s action is not "by you".' );
-		$this->assertSame( 'Cancelled', $items[ 'contract-' . $guest_id . '-history' ]['data'][0]['value'], 'A guest requester has no actions of their own.' );
+		$this->assertSame( 'Subscription cancelled', $items[ 'contract-' . $contract_id . '-history' ]['data'][0]['value'], 'A deleted account\'s action is not "by you".' );
+		$this->assertSame( 'Subscription cancelled', $items[ 'contract-' . $guest_id . '-history' ]['data'][0]['value'], 'A guest requester has no actions of their own.' );
 	}
 
 	public function test_a_contract_without_history_has_no_history_item(): void {

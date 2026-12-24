@@ -20,8 +20,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstall
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\PastDue;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -31,8 +30,7 @@ use WC_Order;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\PastDue
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler
@@ -133,51 +131,6 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'actor' => self::customer_actor( $customer_id ) ], $entries[0]->get_payload() );
 	}
 
-	public function test_a_hold_records_a_held_entry_by_the_customer_before_its_action(): void {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id );
-		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_held' );
-		wp_set_current_user( $customer_id );
-
-		( new Hold() )->hold( $contract_id );
-
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $seen['types'], 'The action finds the entry.' );
-		$held = $this->get_history( $contract_id, History::TYPE_HELD )[0];
-		$this->assertNull( $held->get_cycle_id() );
-		$this->assertSame( [ 'actor' => self::customer_actor( $customer_id ) ], $held->get_payload() );
-	}
-
-	public function test_a_repeated_hold_records_nothing(): void {
-		$contract_id = $this->create_contract( $this->create_customer(), [ 'status' => 'on-hold' ] );
-
-		( new Hold() )->hold( $contract_id );
-
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-	}
-
-	public function test_a_reactivation_records_a_reactivated_entry_before_its_action(): void {
-		$contract_id = $this->create_contract( $this->create_customer(), [ 'status' => 'on-hold' ] );
-		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_reactivated' );
-		$manager_id  = self::factory()->user->create( [ 'role' => 'shop_manager' ] );
-		wp_set_current_user( $manager_id );
-
-		( new Reactivation() )->reactivate( $contract_id, $this->utc( '2026-01-20 00:00:00' ) );
-
-		$expected = [ History::TYPE_CREATED, History::TYPE_HELD, History::TYPE_REACTIVATED ];
-		$this->assertSame( $expected, $this->get_history_types( $contract_id ) );
-		$this->assertSame( $expected, $seen['types'] );
-		$this->assertSame(
-			[
-				'actor' => [
-					'role'    => History::ROLE_MERCHANT,
-					'user_id' => $manager_id,
-				],
-			],
-			$this->get_history( $contract_id, History::TYPE_REACTIVATED )[0]->get_payload()
-		);
-	}
-
 	public function test_a_cancellation_records_a_cancelled_entry_before_its_action_and_a_repeat_records_nothing(): void {
 		$contract_id = $this->create_contract( $this->create_customer() );
 		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_cancelled' );
@@ -190,19 +143,20 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'actor' => self::system_actor() ], $this->get_history( $contract_id, History::TYPE_CANCELLED )[0]->get_payload() );
 	}
 
-	public function test_a_cancellation_at_period_end_records_the_end_date_and_a_repeat_records_nothing(): void {
-		$contract_id = $this->create_contract( $this->create_customer() );
+	public function test_customer_cancellation_records_the_period_end_before_the_action(): void {
+		$customer_id = $this->create_customer();
+		wp_set_current_user( $customer_id );
+		$contract_id = $this->create_contract( $customer_id );
 		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_pending_cancellation' );
 
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
-		( new Cancellation() )->cancel_at_period_end( $contract_id );
+		( new Cancellation() )->cancel_for_customer( $contract_id );
 
 		$expected = [ History::TYPE_CREATED, History::TYPE_CANCELLATION_SCHEDULED ];
 		$this->assertSame( $expected, $this->get_history_types( $contract_id ) );
 		$this->assertSame( $expected, $seen['types'] );
 		$this->assertSame(
 			[
-				'actor'   => self::system_actor(),
+				'actor'   => self::customer_actor( $customer_id ),
 				'end_gmt' => '2026-02-15 00:00:00',
 			],
 			$this->get_history( $contract_id, History::TYPE_CANCELLATION_SCHEDULED )[0]->get_payload()
@@ -211,16 +165,16 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 
 	public function test_a_failed_history_write_does_not_fail_the_flow(): void {
 		$contract_id = $this->create_contract( $this->create_customer() );
-		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_held' );
+		$seen        = $this->record_types_seen_by( 'woocommerce_subscriptions_lite_contract_cancelled' );
 		$this->capture_log();
 		$this->fail_next_query( self::history_insert() );
 
-		$held = ( new Hold() )->hold( $contract_id );
+		$cancelled = ( new Cancellation() )->cancel( $contract_id );
 
-		$this->assertInstanceOf( ContractView::class, $held );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertInstanceOf( ContractView::class, $cancelled );
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( [ History::TYPE_CREATED ], $seen['types'], 'The action still fires.' );
-		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( sprintf( 'History: the held entry of contract %d could not be recorded', $contract_id ) ) );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( sprintf( 'History: the cancelled entry of contract %d could not be recorded', $contract_id ) ) );
 		$this->assert_lock_released( $contract_id );
 	}
 
@@ -238,9 +192,9 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 			}
 		);
 
-		( new Hold() )->hold( $contract_id );
+		( new Cancellation() )->cancel( $contract_id );
 
-		$this->assertSame( [ Hold::OPERATION ], $lock_states, 'The entry was written while the hold held its lock, which History passes to the engine.' );
+		$this->assertSame( [ Cancellation::OPERATION ], $lock_states, 'The entry was written while cancellation held its lock, which History passes to the engine.' );
 	}
 
 	public function test_a_paid_renewal_records_one_renewal_paid_entry_for_its_cycle(): void {
@@ -277,7 +231,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID ], $this->get_history_types( $contract_id ) );
 	}
 
-	public function test_a_failed_renewal_records_renewal_failed_then_held_before_its_action(): void {
+	public function test_a_failed_renewal_records_renewal_failed_then_past_due_before_its_action(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$seen                    = new \ArrayObject();
 		add_action(
@@ -290,7 +244,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$order->update_status( OrderStatus::FAILED );
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 
-		$expected = [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD ];
+		$expected = [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE ];
 		$this->assertSame( $expected, $this->get_history_types( $contract_id ), 'A re-delivered failure records nothing more.' );
 		$this->assertSame( $expected, $seen['types'] );
 		$cycle_id = $this->head( $contract_id )->get_id();
@@ -303,14 +257,14 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 			],
 			$failed->get_payload()
 		);
-		$held = $this->get_history( $contract_id, History::TYPE_HELD )[0];
-		$this->assertSame( $cycle_id, $held->get_cycle_id() );
+		$past_due = $this->get_history( $contract_id, History::TYPE_PAST_DUE )[0];
+		$this->assertSame( $cycle_id, $past_due->get_cycle_id() );
 		$this->assertSame(
 			[
 				'actor'  => self::system_actor(),
-				'reason' => Hold::REASON_RENEWAL_FAILED,
+				'reason' => PastDue::REASON_RENEWAL_FAILED,
 			],
-			$held->get_payload()
+			$past_due->get_payload()
 		);
 	}
 
@@ -319,12 +273,12 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$this->fail_next_query( self::history_insert() );
 		$order->update_status( OrderStatus::FAILED ); // The bound listener settles it; its entry write fails.
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
 
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD, History::TYPE_RENEWAL_FAILED ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_PAST_DUE, History::TYPE_RENEWAL_FAILED ], $this->get_history_types( $contract_id ) );
 	}
 
 	public function test_a_run_cut_short_before_the_cycle_write_records_one_failure_on_re_delivery(): void {
@@ -340,7 +294,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 		$this->assertSame( '2', wc_get_order( $order->get_id() )->get_meta( '_wcsl_renewal_failures' ), 'The cut-short run skipped a number; the re-delivery reused none.' );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
 	}
 
 	public function test_a_failure_of_a_second_order_on_the_same_cycle_records_a_second_entry(): void {
@@ -378,14 +332,14 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	public function test_paying_a_failed_renewal_records_renewal_paid_then_reactivated_once(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$order->update_status( OrderStatus::FAILED );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 
 		$order->payment_complete(); // The bound listener settles the payment.
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ), $this->utc( '2026-02-16 12:00:00' ) );
 
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
+			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
 			$this->get_history_types( $contract_id ),
 			'A re-delivered settlement records nothing more.'
 		);
@@ -413,7 +367,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$order->update_status( OrderStatus::PROCESSING ); // Marked processing on the order screen.
 
 		$this->assertSame(
-			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
+			[ History::TYPE_CREATED, History::TYPE_RENEWAL_FAILED, History::TYPE_PAST_DUE, History::TYPE_RENEWAL_PAID, History::TYPE_REACTIVATED ],
 			$this->get_history_types( $contract_id )
 		);
 		foreach ( array_slice( $this->get_history( $contract_id ), 1 ) as $entry ) {
@@ -421,13 +375,13 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		}
 	}
 
-	public function test_a_paid_renewal_during_a_customer_hold_records_no_reactivated_entry(): void {
+	public function test_a_paid_renewal_during_suspension_records_no_reactivated_entry(): void {
 		$customer_id = $this->create_customer();
 		$contract_id = $this->create_contract(
 			$customer_id,
 			[
 				'payment_method' => 'cod',
-				'status'         => 'on-hold',
+				'status'         => ContractStatus::SUSPENDED,
 			]
 		);
 		$order       = $this->create_renewal_order(
@@ -442,8 +396,8 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$order->payment_complete();
 		( new Settlement() )->settle( wc_get_order( $order->get_id() ), $this->utc( '2026-02-16 12:00:00' ) );
 
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD, History::TYPE_RENEWAL_PAID ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID ], $this->get_history_types( $contract_id ) );
 	}
 
 	public function test_a_paid_renewal_of_an_active_contract_records_no_reactivated_entry(): void {
@@ -454,13 +408,13 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_RENEWAL_PAID ], $this->get_history_types( $contract_id ) );
 	}
 
-	public function test_a_dead_renewal_order_records_lites_hold_for_the_failed_renewal(): void {
+	public function test_a_dead_renewal_order_records_past_due_for_the_failed_renewal(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 
 		$order->update_status( OrderStatus::CANCELLED );
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
 
-		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
-		$this->assertSame( Hold::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, History::TYPE_HELD )[0]->get_payload()['reason'] );
+		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( PastDue::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, History::TYPE_PAST_DUE )[0]->get_payload()['reason'] );
 	}
 }

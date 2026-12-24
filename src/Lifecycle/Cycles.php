@@ -12,8 +12,11 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use WC_Order;
 
 defined( 'ABSPATH' ) || exit;
@@ -44,9 +47,33 @@ final class Cycles {
 	}
 
 	/**
+	 * Whether settlement billed the latest renewal but still needs to update
+	 * the subscription's schedule. Checkout also creates a billed cycle.
+	 *
+	 * @param ContractView   $contract     The subscription.
+	 * @param CycleView|null $latest_cycle Its newest cycle, if any.
+	 */
+	public static function needs_payment_recovery( ContractView $contract, ?CycleView $latest_cycle ): bool {
+		if ( null === $latest_cycle || CycleStatus::BILLED !== $latest_cycle->get_status()
+			|| null === $latest_cycle->get_order_id() || $contract->get_origin_order_id() === $latest_cycle->get_order_id() ) {
+			return false;
+		}
+
+		$status = $contract->get_status();
+		if ( ContractStatus::ACTIVE !== $status ) {
+			return ContractStatus::PAST_DUE === $status;
+		}
+
+		$next_payment = $contract->get_next_payment_gmt();
+		// A subscription without billable terms intentionally has no next payment.
+		return null === $next_payment
+			? null !== ContractTerms::get_saved_billing_terms_for( $contract )
+			: $next_payment < $latest_cycle->get_ends_at_gmt();
+	}
+
+	/**
 	 * Whether the cycle's payment is outstanding: it failed, or it has an order and is pending or
-	 * processing. On the newest cycle, this tells a hold for a renewal payment from a customer
-	 * hold: both leave the contract on hold with no due moment.
+	 * processing. An outstanding charge in progress must not be retried.
 	 *
 	 * @param CycleView|null $cycle The cycle; null needs no payment.
 	 */
@@ -68,7 +95,8 @@ final class Cycles {
 	 * @param CycleView $cycle The cycle.
 	 */
 	public static function get_payable_order( CycleView $cycle ): ?WC_Order {
-		if ( CycleStatus::BILLED === $cycle->get_status() ) {
+		// A cancelled cycle may still need its order cancelled after an interruption.
+		if ( null === $cycle->get_order_id() || in_array( $cycle->get_status(), [ CycleStatus::BILLED, CycleStatus::PROCESSING ], true ) ) {
 			return null;
 		}
 

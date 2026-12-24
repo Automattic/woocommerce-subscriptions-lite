@@ -15,6 +15,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderReceived;
@@ -115,6 +116,11 @@ final class OrderReceivedTest extends LiteIntegrationTestCase {
 		);
 
 		$this->assertSame( '', trim( $this->render( $order_id ) ) );
+	}
+
+	public function test_scheduled_cancellation_uses_the_shared_label(): void {
+		$id = $this->create_contract( $this->create_customer(), [ 'status' => ContractStatus::PENDING_CANCELLATION ] );
+		$this->assertStringContainsString( 'Cancels soon', $this->render( (int) $this->get_contract( $id )->get_origin_order_id() ) );
 	}
 
 	public function test_renders_nothing_for_a_draft(): void {

@@ -15,6 +15,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\CustomerPor
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\EngineDataProvider;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
@@ -57,7 +59,7 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 		$detail = $this->provider->get_contract( $contract_id, $customer_id );
 
 		$this->assertIsArray( $detail );
-		foreach ( [ 'start_gmt', 'end_gmt', 'last_payment_gmt', 'last_updated_gmt', 'discount_total', 'shipping_total', 'tax_total', 'items', 'addresses' ] as $key ) {
+		foreach ( [ 'start_gmt', 'end_gmt', 'last_payment_gmt', 'discount_total', 'shipping_total', 'tax_total', 'items', 'addresses' ] as $key ) {
 			$this->assertArrayHasKey( $key, $detail );
 		}
 		$this->assertSame( $contract_id, $detail['id'] );
@@ -210,6 +212,23 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 		$this->assertSame( $for_one, $wpdb->num_queries - $before );
 	}
 
+	public function test_a_payable_order_for_someone_else_has_no_payment_link(): void {
+		$customer_id = $this->create_customer();
+		$id          = $this->create_contract( $customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
+		$this->create_renewal_order(
+			$id,
+			$this->create_customer(),
+			[
+				'status'       => 'failed',
+				'cycle_status' => CycleStatus::FAILED,
+			]
+		);
+		$detail = ( new EngineDataProvider() )->get_contract( $id, $customer_id );
+		$this->assertTrue( $detail['needs_immediate_cancellation'] );
+		$this->assertTrue( $detail['has_unpaid_renewal'] );
+		$this->assertSame( '', $detail['unpaid_order_pay_url'] );
+	}
+
 	public function test_drafts_are_hidden_from_the_customer(): void {
 		$customer_id = $this->create_customer();
 		$active_id   = $this->create_contract( $customer_id );
@@ -277,7 +296,7 @@ final class EngineDataProviderTest extends LiteIntegrationTestCase {
 	public function test_a_customer_with_only_foreign_contracts_gets_an_empty_list(): void {
 		$customer_id = $this->create_customer();
 		$this->seed_foreign_contract( $customer_id );
-		$this->seed_foreign_contract( $customer_id, [ 'status' => 'on-hold' ] );
+		$this->seed_foreign_contract( $customer_id, [ 'status' => ContractStatus::SUSPENDED ] );
 
 		$this->assertSame( [], $this->provider->get_contracts_for_customer( $customer_id ) );
 	}

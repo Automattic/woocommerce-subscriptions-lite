@@ -20,6 +20,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\CustomerPortal;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\CustomerActionRules;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
 
@@ -44,10 +45,8 @@ final class ViewModel {
 		return [
 			'id'                   => (int) ( $contract['id'] ?? 0 ),
 			'status'               => $status,
-			'status_label'         => $this->status_label( $status ),
-			'next_payment'         => $this->should_dash_next_payment( $status, $next_payment )
-				? ''
-				: $this->format_date( $next_payment ),
+			'status_label'         => SubscriptionStatuses::get_label( $status ),
+			'next_payment'         => ContractStatus::ACTIVE === $status ? $this->format_date( $next_payment ) : '',
 			'payment_method_title' => $payment_method['title'],
 			'total'                => $this->recurring_summary( $contract ),
 		];
@@ -74,42 +73,36 @@ final class ViewModel {
 	 *
 	 * Carries the per-status logic: the dynamic date-row label/value, the
 	 * recurring summary, the payment-method line, and the action-visibility
-	 * flags (`cancel_visible`, `hold_visible`, `reactivate_visible`,
-	 * `needs_payment_notice` with its `pay_url` and `payment_in_flight`, `at_period_end`).
+	 * flags for cancellation, payment notices and payment links.
 	 *
 	 * @param array<string, mixed>             $contract       Domain-ish contract array.
 	 * @param array<int, array<string, mixed>> $related_orders Domain-ish related-order arrays.
 	 * @return array<string, mixed> Presentation detail view-model.
 	 */
 	public function build_detail( array $contract, array $related_orders = [] ): array {
-		$status             = (string) ( $contract['status'] ?? '' );
-		$has_unpaid_renewal = ! empty( $contract['has_unpaid_renewal'] );
-		$payment_method     = $this->normalize_payment_method( $contract['payment_method'] ?? [] );
-		$needs_payment      = CustomerActionRules::needs_payment( $status, $has_unpaid_renewal );
+		$status         = (string) ( $contract['status'] ?? '' );
+		$payment_method = $this->normalize_payment_method( $contract['payment_method'] ?? [] );
+		$can_cancel     = CustomerActionRules::can_cancel( $status ) && empty( $contract['needs_payment_recovery'] );
+		$at_period_end  = ContractStatus::ACTIVE === $status && empty( $contract['needs_immediate_cancellation'] );
+		$needs_payment  = ContractStatus::PAST_DUE === $status && ! empty( $contract['has_unpaid_renewal'] );
 
 		return [
 			'id'                     => (int) ( $contract['id'] ?? 0 ),
 			'status'                 => $status,
-			'status_label'           => $this->status_label( $status ),
+			'status_label'           => SubscriptionStatuses::get_label( $status ),
 			'recurring_summary'      => $this->recurring_summary( $contract ),
 			'start_date'             => $this->format_date( $this->to_string( $contract['start_gmt'] ?? null ) ),
 			'last_order_date'        => $this->format_date( $this->resolve_last_order_gmt( $contract ) ),
-			'date_row_label'         => $this->date_row_label( $status, $contract ),
+			'date_row_label'         => $this->date_row_label( $status ),
 			'date_row_value'         => $this->date_row_value( $status, $contract ),
 			'payment_method_title'   => $payment_method['title'],
 			'payment_method_expires' => $payment_method['expires'],
-			'cancel_visible'         => CustomerActionRules::can_cancel( $status ),
-			'hold_visible'           => CustomerActionRules::can_hold( $status ),
-			'reactivate_visible'     => CustomerActionRules::can_reactivate( $status, $has_unpaid_renewal ),
+			'cancel_visible'         => $can_cancel,
 			'needs_payment_notice'   => $needs_payment,
 			// An asynchronous charge still awaiting confirmation: nothing to pay or arrange yet.
 			'payment_in_flight'      => $needs_payment && ! empty( $contract['unpaid_renewal_in_flight'] ),
 			'pay_url'                => $needs_payment && empty( $contract['unpaid_renewal_in_flight'] ) ? $this->to_string( $contract['unpaid_order_pay_url'] ?? null ) : '',
-			// Cancel mode the action forwards: active cancels at period end
-			// (graceful -> pending-cancellation); on-hold cancels immediately
-			// (no period to ride out -> cancelled).
-			'at_period_end'          => ContractStatus::ACTIVE === $status,
-			'cancel_modal_copy'      => $this->cancel_modal_copy( $status, $contract ),
+			'cancel_modal_copy'      => $can_cancel ? $this->cancel_modal_copy( $at_period_end, $contract ) : '',
 			'related_orders'         => $this->build_related_orders( $related_orders ),
 			'items'                  => $this->build_items( $contract ),
 			'totals_rows'            => $this->build_totals_rows( $contract ),
@@ -272,33 +265,6 @@ final class ViewModel {
 	}
 
 	/**
-	 * Customer-facing status label.
-	 *
-	 * Most match the admin status names verbatim; `pending-cancellation` is the
-	 * deliberate customer-facing divergence - customers see "Cancels soon"
-	 * rather than the admin-speak status name. Unknown statuses fall through to
-	 * a humanized form so an unexpected value still renders something usable.
-	 *
-	 * @param string $status Status slug.
-	 */
-	public function status_label( string $status ): string {
-		switch ( $status ) {
-			case ContractStatus::ACTIVE:
-				return __( 'Active', 'woocommerce-subscriptions-lite' );
-			case ContractStatus::ON_HOLD:
-				return __( 'On hold', 'woocommerce-subscriptions-lite' );
-			case ContractStatus::PENDING_CANCELLATION:
-				return __( 'Cancels soon', 'woocommerce-subscriptions-lite' );
-			case ContractStatus::CANCELLED:
-				return __( 'Cancelled', 'woocommerce-subscriptions-lite' );
-			case ContractStatus::EXPIRED:
-				return __( 'Expired', 'woocommerce-subscriptions-lite' );
-			default:
-				return ucfirst( str_replace( '-', ' ', $status ) );
-		}
-	}
-
-	/**
 	 * Shape the related-order arrays into presentation rows (formatted date).
 	 *
 	 * @param array<int, array<string, mixed>> $related_orders Domain-ish related-order arrays.
@@ -323,34 +289,11 @@ final class ViewModel {
 	}
 
 	/**
-	 * Whether the next-payment cell should render a dash rather than a date.
-	 *
-	 *  - Pending cancellation / cancelled / expired: always dash (no future
-	 *    payment).
-	 *  - On-hold: dash when no next payment is scheduled (admin-action path);
-	 *    show the date when one is (failed-payment retry path).
-	 *  - Active: show the date.
-	 *
-	 * @param string $status           Status slug.
-	 * @param string $next_payment_gmt GMT next-payment timestamp (empty if unset).
-	 */
-	private function should_dash_next_payment( string $status, string $next_payment_gmt ): bool {
-		if ( in_array( $status, [ ContractStatus::PENDING_CANCELLATION, ContractStatus::CANCELLED, ContractStatus::EXPIRED ], true ) ) {
-			return true;
-		}
-		if ( ContractStatus::ON_HOLD === $status && '' === $next_payment_gmt ) {
-			return true;
-		}
-		return false;
-	}
-
-	/**
 	 * Per-status label for the dynamic date-row in the detail data block.
 	 *
-	 * @param string               $status   Status slug.
-	 * @param array<string, mixed> $contract Domain-ish contract array.
+	 * @param string $status Status slug.
 	 */
-	private function date_row_label( string $status, array $contract ): string {
+	private function date_row_label( string $status ): string {
 		switch ( $status ) {
 			case ContractStatus::ACTIVE:
 				return __( 'Next payment date', 'woocommerce-subscriptions-lite' );
@@ -359,13 +302,8 @@ final class ViewModel {
 			case ContractStatus::CANCELLED:
 			case ContractStatus::EXPIRED:
 				return __( 'End date', 'woocommerce-subscriptions-lite' );
-			case ContractStatus::ON_HOLD:
-				if ( '' !== $this->to_string( $contract['next_payment_gmt'] ?? null ) ) {
-					return __( 'Next payment date', 'woocommerce-subscriptions-lite' );
-				}
-				return __( 'On-hold since', 'woocommerce-subscriptions-lite' );
 			default:
-				return __( 'Date', 'woocommerce-subscriptions-lite' );
+				return '';
 		}
 	}
 
@@ -378,23 +316,14 @@ final class ViewModel {
 	private function date_row_value( string $status, array $contract ): string {
 		$next_payment = $this->to_string( $contract['next_payment_gmt'] ?? null );
 		$end          = $this->to_string( $contract['end_gmt'] ?? null );
-		$updated      = $this->to_string( $contract['last_updated_gmt'] ?? null );
 
 		switch ( $status ) {
 			case ContractStatus::ACTIVE:
 				return $this->format_date( $next_payment );
 			case ContractStatus::PENDING_CANCELLATION:
-				return $this->format_date( '' !== $end ? $end : $next_payment );
 			case ContractStatus::CANCELLED:
 			case ContractStatus::EXPIRED:
 				return $this->format_date( $end );
-			case ContractStatus::ON_HOLD:
-				if ( '' !== $next_payment ) {
-					return $this->format_date( $next_payment );
-				}
-				// Admin-action path: fall back to the last-updated timestamp as
-				// the closest proxy for "when the status flipped".
-				return $this->format_date( $updated );
 			default:
 				return '';
 		}
@@ -403,38 +332,30 @@ final class ViewModel {
 	/**
 	 * State-aware cancel-modal body copy.
 	 *
-	 * Narrates the cancel endpoint's state-machine decision before the customer
-	 * confirms: active cancels at the end of the current cycle (with the date
-	 * when available); on-hold cancels immediately.
-	 *
-	 * @param string               $status   Status slug.
-	 * @param array<string, mixed> $contract Domain-ish contract array.
+	 * @param bool                 $at_period_end Whether cancellation is deferred until the current cycle ends.
+	 * @param array<string, mixed> $contract      Domain-ish contract array.
 	 */
-	private function cancel_modal_copy( string $status, array $contract ): string {
-		if ( ContractStatus::ACTIVE === $status ) {
-			$end_gmt = $this->to_string( $contract['end_gmt'] ?? null );
-			if ( '' === $end_gmt ) {
-				$end_gmt = $this->to_string( $contract['next_payment_gmt'] ?? null );
-			}
-			$end_date = $this->format_date( $end_gmt );
-			if ( '' !== $end_date ) {
-				return sprintf(
-					/* translators: %s: end-of-current-billing-cycle date */
-					__( 'Your subscription will be cancelled at the end of your current billing cycle (%s). You will continue to receive your orders until then.', 'woocommerce-subscriptions-lite' ),
-					$end_date
-				);
-			}
-			return __(
-				'Your subscription will be cancelled at the end of your current billing cycle. You will continue to receive your orders until then.',
-				'woocommerce-subscriptions-lite'
-			);
-		}
-
-		if ( ContractStatus::ON_HOLD === $status ) {
+	private function cancel_modal_copy( bool $at_period_end, array $contract ): string {
+		if ( ! $at_period_end ) {
 			return __( 'Your subscription will be cancelled immediately.', 'woocommerce-subscriptions-lite' );
 		}
 
-		return '';
+		$end_gmt = $this->to_string( $contract['end_gmt'] ?? null );
+		if ( '' === $end_gmt ) {
+			$end_gmt = $this->to_string( $contract['next_payment_gmt'] ?? null );
+		}
+		$end_date = $this->format_date( $end_gmt );
+		if ( '' !== $end_date ) {
+			return sprintf(
+				/* translators: %s: end-of-current-billing-cycle date */
+				__( 'Your subscription will be cancelled at the end of your current billing cycle (%s). You will continue to receive your orders until then.', 'woocommerce-subscriptions-lite' ),
+				$end_date
+			);
+		}
+		return __(
+			'Your subscription will be cancelled at the end of your current billing cycle. You will continue to receive your orders until then.',
+			'woocommerce-subscriptions-lite'
+		);
 	}
 
 	/**

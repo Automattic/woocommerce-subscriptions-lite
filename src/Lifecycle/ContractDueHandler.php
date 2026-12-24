@@ -3,7 +3,7 @@
  * ContractDueHandler - Lite's answer when the engine reports one of its contracts due.
  *
  * Runs under the dispatcher's contract lock (registered in {@see HeldLocks}): an active contract
- * renews; any other status has its due moment cleared (Lite's hold and cancel never leave one).
+ * renews; any other status has its due moment cleared.
  * A failure is logged and rethrown, so the dispatcher keeps the lock until it expires and the
  * kept due moment redispatches the contract then.
  *
@@ -53,7 +53,7 @@ final class ContractDueHandler {
 
 		try {
 			if ( ContractStatus::ACTIVE === $contract->get_status() ) {
-				( new RenewalProcessor() )->renew( $contract, $due_at, new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) ), false, $lock );
+				( new RenewalProcessor() )->renew( $contract, $due_at, new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) ), $lock );
 				return;
 			}
 

@@ -18,13 +18,13 @@
  * Subscription statuses have no WooCommerce order-status equivalent, and
  * @wordpress/base-styles ships no badge-colour token, so the muted palette is
  * defined here in WooCommerce's order-status idiom (active mirrors processing,
- * on-hold mirrors on-hold). Cancelled and expired inherit the grey default from
- * WooCommerce's `.order-status` base, so they need no rule.
+ * suspended mirrors the amber order badge). Cancelled and expired inherit
+ * WooCommerce's grey default from the `.order-status` base.
  */
 $status-active-bg: #c6e1c6;
 $status-active-fg: #2c4700;
-$status-on-hold-bg: #f8dda7;
-$status-on-hold-fg: #573b00;
+$status-suspended-bg: #f8dda7;
+$status-suspended-fg: #573b00;
 $status-pending-cancellation-bg: #fbe9d4;
 $status-pending-cancellation-fg: #b45917;
 
@@ -42,9 +42,14 @@ $status-pending-cancellation-fg: #b45917;
 		color: $status-active-fg;
 	}
 
-	&.wc-subs-lite-status-badge--on-hold {
-		background: $status-on-hold-bg;
-		color: $status-on-hold-fg;
+	&.wc-subs-lite-status-badge--suspended {
+		background: $status-suspended-bg;
+		color: $status-suspended-fg;
+	}
+
+	&.wc-subs-lite-status-badge--past-due {
+		background: colors.$alert-red;
+		color: colors.$white;
 	}
 
 	&.wc-subs-lite-status-badge--pending-cancellation {

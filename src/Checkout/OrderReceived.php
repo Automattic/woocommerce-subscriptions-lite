@@ -25,7 +25,9 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -90,7 +92,7 @@ final class OrderReceived {
 	}
 
 	/**
-	 * The Lite-owned, non-draft contract created from `$order` and owned by the order's
+	 * The customer-visible Lite contract created from `$order` and owned by the order's
 	 * customer, or null: a contract of another extension is skipped.
 	 *
 	 * @param WC_Order $order The order.
@@ -124,7 +126,7 @@ final class OrderReceived {
 		$url          = ( new Endpoints() )->detail_url( $contract_id );
 		$cadence      = $this->get_cadence( $contract );
 		$amount       = wc_price( (float) $contract->get_billing_total(), [ 'currency' => (string) ( $contract->get_currency() ?? '' ) ] );
-		$next_gmt     = $contract->get_next_payment_gmt();
+		$next_gmt     = ContractStatus::ACTIVE === $status ? $contract->get_next_payment_gmt() : null;
 		$next_ts      = null !== $next_gmt ? strtotime( $next_gmt . ' UTC' ) : false;
 		$next_out     = false !== $next_ts ? wp_date( wc_date_format(), $next_ts ) : '';
 		$button_class = wc_wp_theme_get_element_class_name( 'button' );
@@ -153,7 +155,7 @@ final class OrderReceived {
 						</a>
 					</td>
 					<td class="subscription-status order-status woocommerce-orders-table__cell woocommerce-orders-table__cell-order-status" style="white-space:nowrap;" data-title="<?php echo esc_attr_x( 'Status', 'table heading', 'woocommerce-subscriptions-lite' ); ?>">
-						<?php echo esc_html( $this->status_label( $status ) ); ?>
+						<?php echo esc_html( SubscriptionStatuses::get_label( $status ) ); ?>
 					</td>
 					<td class="subscription-next-payment order-date woocommerce-orders-table__cell woocommerce-orders-table__cell-order-date" data-title="<?php echo esc_attr_x( 'Next payment', 'table heading', 'woocommerce-subscriptions-lite' ); ?>">
 						<?php echo esc_html( '' !== $next_out ? $next_out : '-' ); ?>
@@ -188,14 +190,5 @@ final class OrderReceived {
 		$terms = ContractTerms::get_saved_billing_terms_for( $contract );
 
 		return null === $terms ? '' : Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
-	}
-
-	/**
-	 * Human-readable label for a contract status (e.g. "active" -> "Active").
-	 *
-	 * @param string $status The engine status slug.
-	 */
-	private function status_label( string $status ): string {
-		return ucwords( str_replace( [ '-', '_' ], ' ', $status ) );
 	}
 }

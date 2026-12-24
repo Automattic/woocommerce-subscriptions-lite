@@ -22,7 +22,7 @@ final class HeldLocksTest extends LiteIntegrationTestCase {
 
 	public function test_a_registered_lock_is_found_until_it_is_released(): void {
 		$contract_id = $this->seed_contract();
-		$lock        = $this->hold_lock( $contract_id, 'hold' );
+		$lock        = $this->hold_lock( $contract_id, 'renewal' );
 
 		HeldLocks::register( $lock );
 		$this->assertSame( $lock, HeldLocks::get( $contract_id ) );
@@ -48,7 +48,7 @@ final class HeldLocksTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract();
 		$first       = $this->hold_lock( $contract_id, 'engine_due_dispatch' );
 		$first->release();
-		$second = $this->hold_lock( $contract_id, 'hold' );
+		$second = $this->hold_lock( $contract_id, 'renewal' );
 
 		HeldLocks::register( $second );
 		HeldLocks::unregister( $first );
@@ -60,11 +60,11 @@ final class HeldLocksTest extends LiteIntegrationTestCase {
 	public function test_acquire_takes_and_registers_the_lock(): void {
 		$contract_id = $this->seed_contract();
 
-		$lock = HeldLocks::acquire( $contract_id, 'hold' );
+		$lock = HeldLocks::acquire( $contract_id, 'renewal' );
 
 		$this->assertNotNull( $lock );
 		$this->assertSame( $lock, HeldLocks::get( $contract_id ) );
-		$this->assertSame( 'hold', $this->get_contract( $contract_id )->get_lock_state()['operation'] ?? null );
+		$this->assertSame( 'renewal', $this->get_contract( $contract_id )->get_lock_state()['operation'] ?? null );
 		HeldLocks::release( $lock );
 	}
 
@@ -72,8 +72,8 @@ final class HeldLocksTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract();
 		$lock        = $this->hold_lock( $contract_id, 'cancel' );
 
-		$this->assertNull( HeldLocks::acquire( $contract_id, 'hold' ) );
-		$this->assertNull( HeldLocks::acquire( 999999, 'hold' ) );
+		$this->assertNull( HeldLocks::acquire( $contract_id, 'renewal' ) );
+		$this->assertNull( HeldLocks::acquire( 999999, 'renewal' ) );
 		$this->assertNull( HeldLocks::get( $contract_id ) );
 		$lock->release();
 	}
@@ -115,7 +115,7 @@ final class HeldLocksTest extends LiteIntegrationTestCase {
 	public function test_acquire_leaves_a_contract_of_another_extension_unlocked(): void {
 		$foreign_id = $this->seed_contract( [ 'extension_slug' => 'another-extension' ] );
 
-		$this->assertNull( HeldLocks::acquire( $foreign_id, 'hold' ) );
+		$this->assertNull( HeldLocks::acquire( $foreign_id, 'renewal' ) );
 		$this->assertNull( HeldLocks::get( $foreign_id ) );
 		$this->assertNull( $this->get_contract( $foreign_id )->get_lock_state(), 'The foreign contract is never locked.' );
 		$this->assertNull( HeldLocks::get_conflict( $foreign_id ) );
@@ -132,7 +132,7 @@ final class HeldLocksTest extends LiteIntegrationTestCase {
 
 	public function test_a_flow_write_with_the_held_lock_passes_while_an_unlocked_write_is_refused(): void {
 		$contract_id = $this->seed_contract();
-		$lock        = $this->hold_lock( $contract_id, 'hold' );
+		$lock        = $this->hold_lock( $contract_id, 'renewal' );
 
 		try {
 			$updated = Contracts::update(

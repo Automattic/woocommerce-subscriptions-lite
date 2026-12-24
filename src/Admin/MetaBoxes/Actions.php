@@ -15,9 +15,9 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 
 defined( 'ABSPATH' ) || exit;
@@ -33,7 +33,6 @@ final class Actions {
 	 * @param ContractView $contract The contract being viewed.
 	 */
 	public static function output( ContractView $contract ): void {
-		$id     = (int) $contract->get_id();
 		$status = $contract->get_status();
 		// Back-to-list navigation lives in this box, not in the page title.
 		$items = [
@@ -44,18 +43,15 @@ final class Actions {
 			),
 		];
 
-		if ( RenewalProcessor::can_renew_now( $contract ) ) {
-			$items[] = PageController::action_form(
-				PageController::ACTION_RENEW_NOW,
-				$id,
-				__( 'Renew now', 'woocommerce-subscriptions-lite' )
-			);
+		$renewal = PageController::get_renewal_form( $contract );
+		if ( '' !== $renewal ) {
+			$items[] = $renewal;
 		}
 
-		if ( Package::EXTENSION_SLUG === $contract->get_extension_slug() && Cancellation::can_cancel( $status ) ) {
+		if ( Package::EXTENSION_SLUG === $contract->get_extension_slug() && isset( SubscriptionStatuses::get_labels()[ $status ] ) && Cancellation::can_cancel( $status ) ) {
 			$items[] = PageController::action_form(
 				PageController::ACTION_CANCEL,
-				$id,
+				$contract,
 				__( 'Cancel', 'woocommerce-subscriptions-lite' ),
 				'button-link wc-subs-lite-cancel-link',
 				__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' )

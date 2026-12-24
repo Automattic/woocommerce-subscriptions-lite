@@ -14,7 +14,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\ValidationException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Eraser;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\ErasureSetting;
@@ -239,7 +238,8 @@ final class EraserTest extends LiteIntegrationTestCase {
 	public function running_statuses(): array {
 		return [
 			'active'               => [ 'active' ],
-			'on hold'              => [ 'on-hold' ],
+			'suspended'            => [ ContractStatus::SUSPENDED ],
+			'past due'             => [ ContractStatus::PAST_DUE ],
 			'pending cancellation' => [ 'pending-cancellation' ],
 		];
 	}
@@ -269,14 +269,13 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( ContractStatus::CANCELLED, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$this->assertNull( HoldAnchor::read( $contract_id ) );
 		$this->assert_erased( $contract_id );
 		$this->assertSame( [ History::TYPE_PERSONAL_DATA_REMOVED ], $this->get_history_types( $contract_id ), 'The cancellation entry goes with the rest of the history.' );
 	}
 
 	public function test_erasing_a_running_subscription_cancels_its_unpaid_renewal_order(): void {
 		$this->set_erasure( true );
-		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => 'on-hold' ] );
+		$contract_id = $this->create_contract( $this->customer_id, [ 'status' => ContractStatus::PAST_DUE ] );
 		$order       = $this->create_renewal_order(
 			$contract_id,
 			$this->customer_id,

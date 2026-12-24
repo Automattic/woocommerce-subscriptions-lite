@@ -6,7 +6,7 @@
  * Contract creation stores it from the start;
  * {@see \Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms::get_billing_terms_for()}
  * applies it to the contract's billing terms, so every renewal returns to it in months that
- * have it. A renewal, settlement or reactivation whose due date is more than a day off that
+ * have it. A renewal or settlement whose due date is more than a day off that
  * schedule rewrites it under the same lock, and logs it ({@see self::store_reanchored_day()}).
  * A contract without one keeps the day of the date each renewal rolls from. Lite-owned data.
  *

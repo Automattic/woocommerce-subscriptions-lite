@@ -16,7 +16,7 @@
  * avoid the collision; the canonical slugs return once the premium plugin
  * consumes this package.
  *
- * Both pages show only Lite's own contracts, drafts excepted (the provider applies
+ * Both pages show only Lite's own contracts, in visible statuses (the provider applies
  * the rule). Each render callback reads through the engine-backed {@see EngineDataProvider},
  * builds the presentation view-model via {@see ViewModel}, seeds client state with
  * `wp_interactivity_state()`, and renders a server-side template carrying the
@@ -278,24 +278,16 @@ final class Endpoints {
 				// contract's: the engine refuses Lite's actions on another extension's contract.
 				'extensionSlug' => Package::EXTENSION_SLUG,
 				'status'        => $detail['status'],
-				'atPeriodEnd'   => (bool) $detail['at_period_end'],
 				'modalOpen'     => false,
 				'submitting'    => false,
-				// `error` backs the cancel modal's live region; `actionError`
-				// backs the in-page Pause / Reactivate live region. Separate
-				// fields so the two error regions never cross-render.
 				'error'         => '',
-				'actionError'   => '',
 				'restBase'      => Assets::rest_base(),
 				'nonce'         => wp_create_nonce( 'wp_rest' ),
-				'cancelCopy'    => $detail['cancel_modal_copy'],
 				// Translatable copy the store composes failure messages from, so
 				// the strings stay in the text domain without a JS i18n runtime.
 				'i18n'          => [
-					'cancelError'     => __( 'We could not cancel your subscription.', 'woocommerce-subscriptions-lite' ),
-					'holdError'       => __( 'We could not put your subscription on hold.', 'woocommerce-subscriptions-lite' ),
-					'reactivateError' => __( 'We could not reactivate your subscription.', 'woocommerce-subscriptions-lite' ),
-					'errorSuffix'     => __( 'Please try again or contact support.', 'woocommerce-subscriptions-lite' ),
+					'cancelError' => __( 'We could not cancel your subscription.', 'woocommerce-subscriptions-lite' ),
+					'errorSuffix' => __( 'Please try again or contact support.', 'woocommerce-subscriptions-lite' ),
 				],
 			]
 		);
