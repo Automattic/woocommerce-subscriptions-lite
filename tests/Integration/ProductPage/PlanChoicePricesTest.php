@@ -168,20 +168,47 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 		$this->assertStringEndsWith( ' ' . $cart_price, self::shown_text( $html ) );
 	}
 
-	public function test_a_suffix_filter_returning_false_shows_no_suffix(): void {
-		add_filter( 'woocommerce_get_price_suffix', '__return_false' );
+	/**
+	 * A suffix filter may return anything; it reads as WooCommerce would print it, or as no suffix.
+	 *
+	 * @dataProvider provide_non_string_suffixes
+	 *
+	 * @param mixed  $suffix   What the filter returns.
+	 * @param string $expected The shown price.
+	 */
+	public function test_a_suffix_filter_may_return_a_value_that_is_not_a_string( $suffix, string $expected ): void {
+		add_filter(
+			'woocommerce_get_price_suffix',
+			static function () use ( $suffix ) {
+				return $suffix;
+			}
+		);
 
 		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
 
-		$this->assertSame( '$20.00 $18.00', self::shown_text( $html ) );
+		$this->assertSame( $expected, self::shown_text( $html ) );
 	}
 
-	public function test_a_suffix_filter_returning_an_array_shows_no_suffix(): void {
-		add_filter( 'woocommerce_get_price_suffix', '__return_empty_array' );
+	/**
+	 * Suffix filter results that are not strings, with the price they show.
+	 *
+	 * @return array<string, array{0: mixed, 1: string}>
+	 */
+	public static function provide_non_string_suffixes(): array {
+		$stringable = new class() {
+			/**
+			 * The suffix as a string.
+			 */
+			public function __toString(): string {
+				return ' per kg';
+			}
+		};
 
-		$html = PlanChoicePrices::get_plan_price_html( $this->make_policy_plan( 'percentage', 10 ), $this->make_priced_product( '20.00' ) );
-
-		$this->assertSame( '$20.00 $18.00', self::shown_text( $html ) );
+		return [
+			'false'               => [ false, '$20.00 $18.00' ],
+			'an array'            => [ [], '$20.00 $18.00' ],
+			'a stringable object' => [ $stringable, '$20.00 $18.00 per kg' ],
+		];
 	}
 
 	public function test_the_price_html_passes_kses(): void {

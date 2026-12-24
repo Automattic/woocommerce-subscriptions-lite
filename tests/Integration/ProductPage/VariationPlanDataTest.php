@@ -27,24 +27,21 @@ use WC_Product_Variation;
 final class VariationPlanDataTest extends LiteIntegrationTestCase {
 
 	/**
-	 * Persist a Lite-owned monthly plan with a 10% discount, or without a
-	 * pricing policy when $discount is false.
-	 *
-	 * @param bool $discount Whether the plan carries the 10% discount.
+	 * Persist a Lite-owned monthly plan with a 10% discount.
 	 */
-	private function discounted_plan( bool $discount = true ): PlanView {
+	private function discounted_plan(): PlanView {
 		return $this->make_plan(
 			'month',
 			1,
 			null,
 			[
 				'name'           => 'Monthly',
-				'pricing_policy' => $discount ? [
+				'pricing_policy' => [
 					'discount' => [
 						'type'  => 'percentage',
 						'value' => 10.0,
 					],
-				] : null,
+				],
 			]
 		);
 	}
@@ -217,30 +214,6 @@ final class VariationPlanDataTest extends LiteIntegrationTestCase {
 		$this->dispatch_payload( [], $parent, $this->variation_of( $parent, '20.00' ) );
 
 		$this->assertSame( 1, $reads );
-	}
-
-	/**
-	 * The view module injects the plan prices via innerHTML, so they pass through
-	 * wp_kses_post - markup a price suffix filter smuggles in is reduced to its safe subset.
-	 */
-	public function test_plan_prices_pass_through_kses(): void {
-		$this->discounted_plan( false );
-		$parent    = $this->subscribable_parent();
-		$variation = $this->variation_of( $parent, '30.00' );
-
-		add_filter(
-			'woocommerce_get_price_suffix',
-			static function ( $suffix ) {
-				return '<script>alert(1)</script>' . $suffix;
-			}
-		);
-
-		$result = $this->dispatch_payload( self::shown_price_payload(), $parent, $variation );
-
-		$price_html = implode( '', array_column( $result['subscriptions_lite']['plans'], 'price_html' ) );
-		$this->assertStringNotContainsString( '<script', $price_html, 'Script tags never reach the innerHTML sink.' );
-		$this->assertStringContainsString( 'woocommerce-Price-amount', $price_html, 'The allowed price markup survives.' );
-		$this->assertSame( '$30.00', self::shown_text( str_replace( 'alert(1)', '', $price_html ) ) );
 	}
 
 	/**
