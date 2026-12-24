@@ -103,22 +103,22 @@ final class PlanChoicePrices {
 	 * filter that throws leaves it unset.
 	 *
 	 * @param PlanView   $plan            Plan.
-	 * @param WC_Product $clone           Clone of the product or variation the plan applies to.
+	 * @param WC_Product $priced          Clone of the product or variation the plan applies to.
 	 * @param float      $one_time_price  The product's one-time display price.
 	 * @param bool       $with_price_html Whether to render the price HTML.
 	 * @return array{price_html: string, saves: bool}
 	 */
-	private static function get_choice( PlanView $plan, WC_Product $clone, float $one_time_price, bool $with_price_html ): array {
+	private static function get_choice( PlanView $plan, WC_Product $priced, float $one_time_price, bool $with_price_html ): array {
 		$filter = self::get_filter();
-		$filter->set_plan( $clone, $plan );
+		$filter->set_plan( $priced, $plan );
 		try {
-			$plan_price = (float) wc_get_price_to_display( $clone );
+			$plan_price = (float) wc_get_price_to_display( $priced );
 			$saves      = PlanDisplayPrice::is_lower_display_price( $plan_price, $one_time_price );
 			$price_html = $with_price_html
-				? self::get_price_html( $clone, $plan_price, $saves ? $one_time_price : null )
+				? self::get_price_html( $priced, $plan_price, $saves ? $one_time_price : null )
 				: '';
 		} finally {
-			$filter->remove_plan( $clone );
+			$filter->remove_plan( $priced );
 		}
 
 		return [
@@ -132,17 +132,17 @@ final class PlanChoicePrices {
 	 * released in a `finally`. The HTML is injected with innerHTML in the browser, so it passes
 	 * wp_kses_post() here, once for every caller.
 	 *
-	 * @param WC_Product $clone              Clone with the plan set.
+	 * @param WC_Product $priced             Clone with the plan set.
 	 * @param float      $plan_price         The plan's display price.
 	 * @param float|null $crossed_out_price  The one-time price to cross out, or null.
 	 */
-	private static function get_price_html( WC_Product $clone, float $plan_price, ?float $crossed_out_price ): string {
-		$html = PlanOptionFormatter::format_plan_price( $plan_price, $crossed_out_price, self::to_string( $clone->get_price_suffix() ) );
+	private static function get_price_html( WC_Product $priced, float $plan_price, ?float $crossed_out_price ): string {
+		$html = PlanOptionFormatter::format_plan_price( $plan_price, $crossed_out_price, self::to_string( $priced->get_price_suffix() ) );
 
 		++self::$open_renders;
 		try {
 			// phpcs:ignore WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's own price HTML filter, applied as get_price_html() does.
-			$filtered = apply_filters( 'woocommerce_get_price_html', $html, $clone );
+			$filtered = apply_filters( 'woocommerce_get_price_html', $html, $priced );
 		} finally {
 			--self::$open_renders;
 		}
