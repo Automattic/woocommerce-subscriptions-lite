@@ -13,8 +13,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Settings\SettingsForm;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTextRenderer;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Settings\SettingsForm
@@ -97,28 +97,28 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 			$this->assertNotEmpty( $matches[0], $id );
 
 			foreach ( $matches[0] as $placeholder ) {
-				SubscriptionTexts::set( $id, 'Before ' . $placeholder . ' after' );
-				$html = SubscriptionTextRenderer::get_html( $id, 'Place order' );
+				TermsAgreementTexts::set( $id, 'Before ' . $placeholder . ' after' );
+				$html = TermsAgreementTextRenderer::get_html( $id, 'Place order' );
 
 				$this->assertStringNotContainsString( $placeholder, $html, $id );
 				$this->assertMatchesRegularExpression( '/^Before \S.* after$/', $html, $id . ' ' . $placeholder );
 			}
-			SubscriptionTexts::set( $id, '' );
+			TermsAgreementTexts::set( $id, '' );
 		}
 	}
 
 	public function test_the_layout_puts_the_warning_above_the_cards(): void {
-		[ $notice, $card, $wording ] = wp_get_entity_view_config( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME )['form']['fields'];
+		[ $notice, $card, $terms ] = wp_get_entity_view_config( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME )['form']['fields'];
 
 		$this->assertSame( 'renewal_gateway_notice', $notice['id'] );
 		$this->assertSame( 'none', $notice['layout']['labelPosition'] );
 		$this->assertSame( 'card', $card['layout']['type'] );
 		$this->assertSame( 'Storewide subscription plans', $card['label'] );
 		$this->assertSame( [ 'plans' ], array_column( $card['children'], 'id' ) );
-		$this->assertSame( 'card', $wording['layout']['type'] );
-		$this->assertSame( 'Checkout wording', $wording['label'] );
-		$this->assertStringContainsString( 'what shoppers agree to', $wording['description'] );
-		$this->assertSame( self::TEXT_FIELD_IDS, $wording['children'] );
+		$this->assertSame( 'card', $terms['layout']['type'] );
+		$this->assertSame( 'Terms agreement', $terms['label'] );
+		$this->assertStringContainsString( 'shoppers agree to', $terms['description'] );
+		$this->assertSame( self::TEXT_FIELD_IDS, $terms['children'] );
 	}
 
 	public function test_an_unexpected_view_config_is_left_alone(): void {

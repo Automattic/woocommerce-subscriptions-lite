@@ -7,16 +7,16 @@
 
 declare( strict_types=1 );
 
-namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Texts;
+namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\TermsAgreement;
 
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTextRenderer;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 /**
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTextRenderer
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer
  */
-final class SubscriptionTextRendererTest extends LiteIntegrationTestCase {
+final class TermsAgreementTextRendererTest extends LiteIntegrationTestCase {
 
 	/**
 	 * Create a page and set it as one of WooCommerce's pages.
@@ -43,9 +43,9 @@ final class SubscriptionTextRendererTest extends LiteIntegrationTestCase {
 	 * @param string $order_button_label Label of the order button.
 	 */
 	private function render_disclosure( string $text, string $order_button_label = '' ): string {
-		SubscriptionTexts::set( SubscriptionTexts::DISCLOSURE, $text );
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, $text );
 
-		return SubscriptionTextRenderer::get_html( SubscriptionTexts::DISCLOSURE, $order_button_label );
+		return TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE, $order_button_label );
 	}
 
 	public function test_the_default_texts_are_ready_to_print(): void {
@@ -55,11 +55,11 @@ final class SubscriptionTextRendererTest extends LiteIntegrationTestCase {
 		$instructions = 'You can cancel any time from <a href="' . $url . '">your account</a>.';
 
 		$this->assertStringContainsString( 'subscriptions-lite', $url );
-		$this->assertSame( $instructions, SubscriptionTextRenderer::get_html( SubscriptionTexts::CANCELLATION_INSTRUCTIONS ) );
-		$this->assertStringEndsWith( 'or you cancel. ' . $instructions, SubscriptionTextRenderer::get_html( SubscriptionTexts::DISCLOSURE ) );
+		$this->assertSame( $instructions, TermsAgreementTextRenderer::get_html( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS ) );
+		$this->assertStringEndsWith( 'or you cancel. ' . $instructions, TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ) );
 		$this->assertSame(
 			'By selecting Place order, you expressly agree to these charges.',
-			SubscriptionTextRenderer::get_html( SubscriptionTexts::AGREEMENT_SENTENCE, 'Place order' )
+			TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE, 'Place order' )
 		);
 	}
 
@@ -84,9 +84,9 @@ final class SubscriptionTextRendererTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_cancellation_instructions_do_not_contain_themselves(): void {
-		SubscriptionTexts::set( SubscriptionTexts::CANCELLATION_INSTRUCTIONS, 'Email us. [cancellation_instructions]' );
+		TermsAgreementTexts::set( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS, 'Email us. [cancellation_instructions]' );
 
-		$this->assertSame( 'Email us. [cancellation_instructions]', SubscriptionTextRenderer::get_html( SubscriptionTexts::CANCELLATION_INSTRUCTIONS ) );
+		$this->assertSame( 'Email us. [cancellation_instructions]', TermsAgreementTextRenderer::get_html( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS ) );
 		$this->assertSame( 'Renews. Email us. [cancellation_instructions]', $this->render_disclosure( 'Renews. [cancellation_instructions]' ) );
 	}
 
@@ -104,6 +104,6 @@ final class SubscriptionTextRendererTest extends LiteIntegrationTestCase {
 	public function test_unsafe_html_in_a_stored_text_is_not_printed(): void {
 		update_option( 'woocommerce_subscriptions_lite_disclosure', 'Renews.<img src="x" onerror="alert(1)">' );
 
-		$this->assertSame( 'Renews.<img src="x">', SubscriptionTextRenderer::get_html( SubscriptionTexts::DISCLOSURE ) );
+		$this->assertSame( 'Renews.<img src="x">', TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ) );
 	}
 }

@@ -6,7 +6,7 @@
  * `wc/v3/subscriptions-lite/settings/general` and saves the edited fields to it. The record has:
  * - `renewal_gateway_notice`: escaped HTML, empty when the store needs no warning
  *   ({@see RenewalGatewayNotice}). Read-only.
- * - one property per editable text, by text id ({@see SubscriptionTexts}).
+ * - one property per editable text, by text id ({@see TermsAgreementTexts}).
  * - `default_texts`: the default of each text, for "Reset to default". Read-only.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Settings
@@ -17,7 +17,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RenewalGatewayNotice;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -48,10 +48,6 @@ final class SettingsController {
 	 * Register the settings record's route.
 	 */
 	public function register_routes(): void {
-		$can_manage = static function (): bool {
-			return current_user_can( self::CAPABILITY );
-		};
-
 		register_rest_route(
 			self::REST_NAMESPACE,
 			self::ROUTE . '/' . SettingsForm::ENTITY_NAME,
@@ -59,14 +55,14 @@ final class SettingsController {
 				[
 					'methods'             => WP_REST_Server::READABLE,
 					'callback'            => [ $this, 'get_settings' ],
-					'permission_callback' => $can_manage,
+					'permission_callback' => [ $this, 'can_manage_settings' ],
 				],
 				[
 					'methods'             => WP_REST_Server::EDITABLE,
 					'callback'            => [ $this, 'update_settings' ],
-					'permission_callback' => $can_manage,
+					'permission_callback' => [ $this, 'can_manage_settings' ],
 					'args'                => array_fill_keys(
-						SubscriptionTexts::get_ids(),
+						TermsAgreementTexts::get_ids(),
 						[
 							'description'       => __( 'Text shown to shoppers. An empty text returns to the default.', 'woocommerce-subscriptions-lite' ),
 							'type'              => 'string',
@@ -76,6 +72,13 @@ final class SettingsController {
 				],
 			]
 		);
+	}
+
+	/**
+	 * Whether the current user can read and save the settings.
+	 */
+	public function can_manage_settings(): bool {
+		return current_user_can( self::CAPABILITY );
 	}
 
 	/**
@@ -110,10 +113,10 @@ final class SettingsController {
 		$record = [
 			'id'                     => SettingsForm::ENTITY_NAME,
 			'renewal_gateway_notice' => RenewalGatewayNotice::is_needed() ? RenewalGatewayNotice::get_message() : '',
-			'default_texts'          => SubscriptionTexts::get_defaults(),
+			'default_texts'          => TermsAgreementTexts::get_defaults(),
 		];
-		foreach ( SubscriptionTexts::get_ids() as $text_id ) {
-			$record[ $text_id ] = SubscriptionTexts::get( $text_id );
+		foreach ( TermsAgreementTexts::get_ids() as $text_id ) {
+			$record[ $text_id ] = TermsAgreementTexts::get( $text_id );
 		}
 
 		return new WP_REST_Response( $record );
@@ -126,9 +129,9 @@ final class SettingsController {
 	 * @param WP_REST_Request $request Request.
 	 */
 	public function update_settings( WP_REST_Request $request ): WP_REST_Response {
-		foreach ( SubscriptionTexts::get_ids() as $text_id ) {
+		foreach ( TermsAgreementTexts::get_ids() as $text_id ) {
 			if ( $request->has_param( $text_id ) ) {
-				SubscriptionTexts::set( $text_id, $request->get_param( $text_id ) );
+				TermsAgreementTexts::set( $text_id, $request->get_param( $text_id ) );
 			}
 		}
 

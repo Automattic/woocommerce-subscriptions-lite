@@ -7,39 +7,39 @@
 
 declare( strict_types=1 );
 
-namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Texts;
+namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\TermsAgreement;
 
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 /**
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts
  */
-final class SubscriptionTextsTest extends LiteIntegrationTestCase {
+final class TermsAgreementTextsTest extends LiteIntegrationTestCase {
 
 	private const DISCLOSURE_OPTION = 'woocommerce_subscriptions_lite_disclosure';
 
 	public function test_unedited_texts_are_the_defaults(): void {
-		$this->assertSame( 'You can cancel any time from [my_account].', SubscriptionTexts::get( SubscriptionTexts::CANCELLATION_INSTRUCTIONS ) );
+		$this->assertSame( 'You can cancel any time from [my_account].', TermsAgreementTexts::get( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS ) );
 		$this->assertSame(
 			"Your cart contains an automatically renewing subscription. You'll be charged the recurring amount shown automatically until the subscription ends or you cancel. [cancellation_instructions]",
-			SubscriptionTexts::get( SubscriptionTexts::DISCLOSURE )
+			TermsAgreementTexts::get( TermsAgreementTexts::DISCLOSURE )
 		);
-		$this->assertSame( 'By selecting [order_button], you expressly agree to these charges.', SubscriptionTexts::get( SubscriptionTexts::AGREEMENT_SENTENCE ) );
-		$this->assertSame( SubscriptionTexts::get_ids(), array_keys( SubscriptionTexts::get_defaults() ) );
+		$this->assertSame( 'By selecting [order_button], you expressly agree to these charges.', TermsAgreementTexts::get( TermsAgreementTexts::AGREEMENT_SENTENCE ) );
+		$this->assertSame( TermsAgreementTexts::get_ids(), array_keys( TermsAgreementTexts::get_defaults() ) );
 	}
 
 	public function test_an_edited_text_is_stored_in_its_own_option(): void {
-		SubscriptionTexts::set( SubscriptionTexts::DISCLOSURE, "  It renews. <a href=\"https://example.com/refunds\">Refunds</a>\n" );
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, "  It renews. <a href=\"https://example.com/refunds\">Refunds</a>\n" );
 
 		$expected = 'It renews. <a href="https://example.com/refunds">Refunds</a>';
-		$this->assertSame( $expected, SubscriptionTexts::get( SubscriptionTexts::DISCLOSURE ) );
+		$this->assertSame( $expected, TermsAgreementTexts::get( TermsAgreementTexts::DISCLOSURE ) );
 		$this->assertSame( $expected, get_option( self::DISCLOSURE_OPTION ) );
-		$this->assertSame( SubscriptionTexts::get_defaults()[ SubscriptionTexts::AGREEMENT_SENTENCE ], SubscriptionTexts::get( SubscriptionTexts::AGREEMENT_SENTENCE ) );
+		$this->assertSame( TermsAgreementTexts::get_defaults()[ TermsAgreementTexts::AGREEMENT_SENTENCE ], TermsAgreementTexts::get( TermsAgreementTexts::AGREEMENT_SENTENCE ) );
 	}
 
 	public function test_unsafe_html_is_removed_on_save(): void {
-		SubscriptionTexts::set( SubscriptionTexts::DISCLOSURE, 'It <strong onclick="alert(1)">renews</strong>.' );
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, 'It <strong onclick="alert(1)">renews</strong>.' );
 
 		$this->assertSame( 'It <strong>renews</strong>.', get_option( self::DISCLOSURE_OPTION ) );
 	}
@@ -50,13 +50,13 @@ final class SubscriptionTextsTest extends LiteIntegrationTestCase {
 	 * @param string|null $text Text to save, or null for the default.
 	 */
 	public function test_an_empty_or_default_text_is_not_stored( ?string $text ): void {
-		$default = SubscriptionTexts::get_defaults()[ SubscriptionTexts::DISCLOSURE ];
-		SubscriptionTexts::set( SubscriptionTexts::DISCLOSURE, 'Edited' );
+		$default = TermsAgreementTexts::get_defaults()[ TermsAgreementTexts::DISCLOSURE ];
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, 'Edited' );
 
-		SubscriptionTexts::set( SubscriptionTexts::DISCLOSURE, $text ?? $default );
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, $text ?? $default );
 
 		$this->assertFalse( get_option( self::DISCLOSURE_OPTION ) );
-		$this->assertSame( $default, SubscriptionTexts::get( SubscriptionTexts::DISCLOSURE ) );
+		$this->assertSame( $default, TermsAgreementTexts::get( TermsAgreementTexts::DISCLOSURE ) );
 	}
 
 	/**
@@ -80,7 +80,7 @@ final class SubscriptionTextsTest extends LiteIntegrationTestCase {
 			}
 		);
 
-		SubscriptionTexts::set( SubscriptionTexts::DISCLOSURE, $default );
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, $default );
 
 		$this->assertFalse( get_option( self::DISCLOSURE_OPTION ) );
 	}
@@ -103,12 +103,12 @@ final class SubscriptionTextsTest extends LiteIntegrationTestCase {
 		);
 		$this->assertSame( 'de_DE', determine_locale(), 'The admin uses another language.' );
 
-		$default = SubscriptionTexts::get_defaults()[ SubscriptionTexts::AGREEMENT_SENTENCE ];
+		$default = TermsAgreementTexts::get_defaults()[ TermsAgreementTexts::AGREEMENT_SENTENCE ];
 
 		$this->assertStringStartsWith( 'en_US: ', $default );
 		$this->assertSame( 'de_DE', determine_locale(), 'The language of the admin is restored.' );
 
-		SubscriptionTexts::set( SubscriptionTexts::AGREEMENT_SENTENCE, $default );
+		TermsAgreementTexts::set( TermsAgreementTexts::AGREEMENT_SENTENCE, $default );
 		$this->assertFalse( get_option( 'woocommerce_subscriptions_lite_agreement_sentence' ) );
 	}
 
@@ -119,10 +119,10 @@ final class SubscriptionTextsTest extends LiteIntegrationTestCase {
 			$names[] = (string) $key['name'];
 		}
 
-		foreach ( SubscriptionTexts::get_ids() as $text_id ) {
-			SubscriptionTexts::set( $text_id, 'Edited' );
+		foreach ( TermsAgreementTexts::get_ids() as $text_id ) {
+			TermsAgreementTexts::set( $text_id, 'Edited' );
 		}
-		$this->assertCount( count( SubscriptionTexts::get_ids() ), $names );
+		$this->assertCount( count( TermsAgreementTexts::get_ids() ), $names );
 		foreach ( $names as $name ) {
 			$this->assertSame( 'Edited', get_option( $name ), $name );
 		}

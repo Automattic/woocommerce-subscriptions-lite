@@ -1,24 +1,24 @@
 <?php
 /**
- * SubscriptionTexts - the texts about subscription terms that a merchant can edit.
+ * TermsAgreementTexts - the texts about subscription terms that a merchant can edit.
  *
  * Each text is one option, stored only when it differs from the default. A text that is not
- * stored follows the default, in the store's language. {@see SubscriptionTextRenderer} fills in
+ * stored follows the default, in the store's language. {@see TermsAgreementTextRenderer} fills in
  * the placeholders. `wpml-config.xml` lists the options for multilingual plugins.
  *
- * @package Automattic\WooCommerce\SubscriptionsLite\Texts
+ * @package Automattic\WooCommerce\SubscriptionsLite\TermsAgreement
  */
 
 declare( strict_types=1 );
 
-namespace Automattic\WooCommerce\SubscriptionsLite\Texts;
+namespace Automattic\WooCommerce\SubscriptionsLite\TermsAgreement;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Editable subscription texts.
+ * Editable texts about the subscription terms.
  */
-final class SubscriptionTexts {
+final class TermsAgreementTexts {
 
 	public const CANCELLATION_INSTRUCTIONS = 'cancellation_instructions';
 

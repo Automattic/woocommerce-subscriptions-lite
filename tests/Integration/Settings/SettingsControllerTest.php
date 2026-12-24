@@ -11,7 +11,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RenewalGatewayNotice;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use WP_REST_Request;
 use WP_REST_Response;
 
@@ -48,7 +48,7 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 
 	public function test_store_managers_get_the_record(): void {
 		$this->enable_only_gateways( [ 'bacs' ] );
-		$defaults = SubscriptionTexts::get_defaults();
+		$defaults = TermsAgreementTexts::get_defaults();
 
 		foreach ( [ 'administrator', 'shop_manager' ] as $role ) {
 			$response = $this->get_settings_as( $role );

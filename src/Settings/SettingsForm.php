@@ -15,7 +15,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Texts\SubscriptionTexts;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -114,7 +114,7 @@ final class SettingsForm {
 				],
 				[ 'id' => 'plans' ],
 				[
-					'id'          => SubscriptionTexts::CANCELLATION_INSTRUCTIONS,
+					'id'          => TermsAgreementTexts::CANCELLATION_INSTRUCTIONS,
 					'type'        => 'text',
 					'label'       => __( 'Cancellation instructions', 'woocommerce-subscriptions-lite' ),
 					'description' => sprintf(
@@ -125,7 +125,7 @@ final class SettingsForm {
 					),
 				],
 				[
-					'id'          => SubscriptionTexts::DISCLOSURE,
+					'id'          => TermsAgreementTexts::DISCLOSURE,
 					'type'        => 'text',
 					'label'       => __( 'Disclosure', 'woocommerce-subscriptions-lite' ),
 					'description' => sprintf(
@@ -135,7 +135,7 @@ final class SettingsForm {
 					),
 				],
 				[
-					'id'          => SubscriptionTexts::AGREEMENT_SENTENCE,
+					'id'          => TermsAgreementTexts::AGREEMENT_SENTENCE,
 					'type'        => 'text',
 					'label'       => __( 'Agreement sentence', 'woocommerce-subscriptions-lite' ),
 					'description' => sprintf(
@@ -150,7 +150,7 @@ final class SettingsForm {
 	}
 
 	/**
-	 * Lay out the page: the warning, the plans card, then the checkout wording card.
+	 * Lay out the page: the warning, the plans card, then the terms agreement card.
 	 *
 	 * @param mixed $config View config container of the page's entity.
 	 * @return mixed
@@ -190,11 +190,11 @@ final class SettingsForm {
 							],
 						],
 						[
-							'id'          => 'checkout-wording-card',
-							'label'       => __( 'Checkout wording', 'woocommerce-subscriptions-lite' ),
-							'description' => __( 'This wording is what shoppers agree to. Adjust it as the places you sell to require. You can use HTML links.', 'woocommerce-subscriptions-lite' ),
+							'id'          => 'terms-agreement-card',
+							'label'       => __( 'Terms agreement', 'woocommerce-subscriptions-lite' ),
+							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links.', 'woocommerce-subscriptions-lite' ),
 							'layout'      => $card,
-							'children'    => SubscriptionTexts::get_ids(),
+							'children'    => TermsAgreementTexts::get_ids(),
 						],
 					],
 				],

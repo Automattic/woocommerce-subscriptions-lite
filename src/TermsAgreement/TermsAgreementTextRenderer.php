@@ -1,35 +1,35 @@
 <?php
 /**
- * SubscriptionTextRenderer - gives a subscription text ready to print.
+ * TermsAgreementTextRenderer - gives a terms agreement text ready to print.
  *
- * @package Automattic\WooCommerce\SubscriptionsLite\Texts
+ * @package Automattic\WooCommerce\SubscriptionsLite\TermsAgreement
  */
 
 declare( strict_types=1 );
 
-namespace Automattic\WooCommerce\SubscriptionsLite\Texts;
+namespace Automattic\WooCommerce\SubscriptionsLite\TermsAgreement;
 
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\Endpoints;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Fills in the placeholders of the texts in {@see SubscriptionTexts}.
+ * Fills in the placeholders of the texts in {@see TermsAgreementTexts}.
  */
-final class SubscriptionTextRenderer {
+final class TermsAgreementTextRenderer {
 
 	/**
 	 * Get a text as safe inline HTML, with its placeholders filled in. The caller adds the
 	 * markup around it. A word in square brackets that is not a placeholder stays as written.
 	 *
-	 * @param string $text_id            One of the {@see SubscriptionTexts} constants.
+	 * @param string $text_id            One of the {@see TermsAgreementTexts} constants.
 	 * @param string $order_button_label Plain label of the button the shopper uses. Without it,
 	 *                                   `[order_button]` stays as written.
 	 */
 	public static function get_html( string $text_id, string $order_button_label = '' ): string {
-		$text = SubscriptionTexts::get( $text_id );
-		if ( SubscriptionTexts::CANCELLATION_INSTRUCTIONS !== $text_id ) {
-			$instructions = SubscriptionTexts::get( SubscriptionTexts::CANCELLATION_INSTRUCTIONS );
+		$text = TermsAgreementTexts::get( $text_id );
+		if ( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS !== $text_id ) {
+			$instructions = TermsAgreementTexts::get( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS );
 			$text         = str_replace( '[cancellation_instructions]', $instructions, $text );
 		}
 
