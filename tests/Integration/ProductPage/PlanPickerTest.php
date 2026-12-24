@@ -206,6 +206,24 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe</span>#', $html );
 	}
 
+	/**
+	 * The browser must not restore the controls on a reload: the context always starts on the
+	 * default mode and the first plan, so restored controls would show and post another choice.
+	 */
+	public function test_the_mode_radios_and_the_plan_select_are_not_restored_on_reload(): void {
+		$this->make_plan();
+		$this->make_plan( 'month', 3 );
+
+		$html = ( new PlanPicker() )->render( $this->subscribable_product() );
+
+		$this->assertSame( 2, preg_match_all( '/<input\s[^>]*type="radio"[^>]*autocomplete="off"/s', $html ) );
+		$this->assertMatchesRegularExpression( '/<select\s[^>]*autocomplete="off"/s', $html );
+
+		$html = ( new PlanPicker() )->render( $this->subscribable_product( WC_Product_Simple::class, false ) );
+
+		$this->assertMatchesRegularExpression( '/<select\s[^>]*autocomplete="off"/s', $html, 'A subscription-only product\'s select is not restored either.' );
+	}
+
 	public function test_a_subscription_only_product_shows_the_label_without_radios(): void {
 		$this->make_policy_plan( 'percentage', 10 );
 		$product = $this->subscribable_product( WC_Product_Simple::class, false );
@@ -269,7 +287,7 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 
 		// The body wrapper binds its visibility to the variation-chosen state,
 		// is server-painted hidden, and seeds variationChosen false; the view
-		// module reveals it on found_variation. The `\s+hidden\s*>` guard
+		// module reveals it on show_variation. The `\s+hidden\s*>` guard
 		// matches only the standalone boolean attribute, not the "hidden" inside
 		// data-wp-bind--hidden.
 		$this->assertStringContainsString( 'data-wp-bind--hidden="state.isPickerHidden"', $html );

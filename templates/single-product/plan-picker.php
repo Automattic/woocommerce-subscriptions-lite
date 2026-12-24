@@ -95,7 +95,7 @@ $wcsl_context = (string) wp_json_encode(
 
 	<?php
 	// On a variable product the picker stays hidden until a variation is
-	// chosen (the view module flips `variationChosen` on `found_variation`);
+	// chosen (the view module flips `variationChosen` on `show_variation`);
 	// this mirrors WooCommerce hiding its own add-to-cart controls until then.
 	?>
 	<div
@@ -105,6 +105,10 @@ $wcsl_context = (string) wp_json_encode(
 			hidden
 		<?php endif; ?>
 	>
+	<?php
+	// `autocomplete="off"` on the radios and the plan select stops the browser restoring
+	// them on a reload, so the controls always start in the state the context starts in.
+	?>
 	<?php if ( $one_time_allowed ) : ?>
 		<ul class="wc-subscriptions-lite-plan-picker__modes">
 			<li class="wc-subscriptions-lite-plan-picker__mode">
@@ -114,6 +118,7 @@ $wcsl_context = (string) wp_json_encode(
 						name="<?php echo esc_attr( $wcsl_mode_name ); ?>"
 						value="one-time"
 						checked="checked"
+						autocomplete="off"
 						data-wp-on--change="actions.setMode"
 					/>
 					<?php esc_html_e( 'One-time purchase', 'woocommerce-subscriptions-lite' ); ?>
@@ -132,6 +137,7 @@ $wcsl_context = (string) wp_json_encode(
 						name="<?php echo esc_attr( $wcsl_mode_name ); ?>"
 						value="subscribe"
 						disabled="disabled"
+						autocomplete="off"
 						data-wp-on--change="actions.setMode"
 						data-wp-init="callbacks.enableSubscribeRadio"
 					/>
@@ -157,6 +163,7 @@ $wcsl_context = (string) wp_json_encode(
 			id="<?php echo esc_attr( $wcsl_select_id ); ?>"
 			class="wc-subscriptions-lite-plan-picker__select"
 			name="_wcsl_selling_plan_id"
+			autocomplete="off"
 			data-wp-bind--disabled="state.isOneTime"
 			data-wp-on--change="actions.setPlan"
 			<?php disabled( $one_time_allowed ); ?>
