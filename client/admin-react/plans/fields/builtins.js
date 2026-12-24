@@ -22,9 +22,8 @@
  * Lite core.
  *
  * `toPayload` runs in registry order, each step receiving the previous
- * payload. It must be pure and must not throw on partial input: the form
- * also calls it while rendering an unnamed new plan, on unvalidated data, to
- * suggest the name.
+ * payload, and must be pure. The plan's name is built from the finished
+ * payload (see ../transforms.js); a field that sets `name` replaces it.
  *
  * Pricing: the discount field writes the whole `pricing_policy`: its one
  * `discount` ({ type, value }, or null when the value is empty). Billing:
@@ -35,7 +34,6 @@
  */
 
 import { __ } from '@wordpress/i18n';
-import { NameEdit } from '../components/fields/name-field';
 import { FrequencyEdit } from '../components/fields/frequency-field';
 import { ExpirationEdit } from '../components/fields/expiration-field';
 import { DiscountEdit } from '../components/fields/discount-field';
@@ -83,29 +81,6 @@ function baseBillingPolicy( payload, plan ) {
  */
 export function builtInFields() {
 	return [
-		{
-			id: 'name',
-			// `null` until the merchant types a name; the form shows and saves
-			// a suggested name meanwhile. A stored plan loads its own name.
-			default: { name: null },
-			Edit: NameEdit,
-			fromPlan: ( plan ) => ( { name: plan.name ?? '' } ),
-			toPayload: ( formData, payload ) =>
-				typeof formData.name === 'string'
-					? { ...payload, name: formData.name.trim() }
-					: payload,
-			// Required, as the engine requires it; an emptied name is never
-			// replaced with the suggested one.
-			validate: ( formData ) =>
-				typeof formData.name === 'string' && ! formData.name.trim()
-					? {
-							name: __(
-								'Name is required.',
-								'woocommerce-subscriptions-lite'
-							),
-					  }
-					: null,
-		},
 		{
 			id: 'frequency',
 			default: { interval: 1, period: 'month' },
