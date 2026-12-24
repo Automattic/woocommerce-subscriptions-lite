@@ -1,0 +1,7 @@
+<wpml-config>
+	<admin-texts>
+		<key name="woocommerce_subscriptions_lite_cancellation_instructions" />
+		<key name="woocommerce_subscriptions_lite_disclosure" />
+		<key name="woocommerce_subscriptions_lite_agreement_sentence" />
+	</admin-texts>
+</wpml-config>

@@ -13,6 +13,7 @@ import { createReduxStore, register } from '@wordpress/data';
 import { createRoot } from '@wordpress/element';
 import { fieldParts } from '../field-parts';
 import { PlanManager } from '../../plans/components/plan-manager';
+import { TextWithReset } from '../text-with-reset';
 
 // React 18 requires an explicit opt-in for act() outside react-test-renderer.
 global.IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,6 +63,16 @@ describe( 'loading the admin script', () => {
 describe( 'fieldParts', () => {
 	it( 'edits plans with the plans manager', () => {
 		expect( fieldParts.plans.Edit ).toBe( PlanManager );
+	} );
+
+	it( 'edits every text in a box with a reset action', () => {
+		[
+			'cancellation_instructions',
+			'disclosure',
+			'agreement_sentence',
+		].forEach( ( id ) =>
+			expect( fieldParts[ id ].Edit ).toBe( TextWithReset )
+		);
 	} );
 
 	it( 'shows the warning only when the record has one', () => {

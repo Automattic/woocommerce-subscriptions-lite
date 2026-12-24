@@ -15,6 +15,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Settings;
 
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -41,6 +42,10 @@ final class SettingsForm {
 	public const SCREEN_SLUG = 'wc-settings-screen-wp-admin';
 
 	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
+
+	private const LINK_PLACEHOLDERS = '[my_account], [store_email], [terms], [privacy_policy]';
+
+	private const CHECKOUT_PLACEHOLDERS = '[order_button], [cancellation_instructions], ' . self::LINK_PLACEHOLDERS;
 
 	/**
 	 * Register WordPress hooks. Called from the bootstrap on every request: WordPress also
@@ -85,7 +90,8 @@ final class SettingsForm {
 	}
 
 	/**
-	 * Register the page's fields with WordPress. They have no labels: the layout shows none.
+	 * Register the page's fields with WordPress. The warning and the plans have no labels: the
+	 * layout shows none.
 	 *
 	 * On every admin page with the editor script, WordPress lists the modules of all registered
 	 * fields in the import map and reports the ones that are not registered. Only the settings
@@ -107,13 +113,44 @@ final class SettingsForm {
 					'readOnly' => true,
 				],
 				[ 'id' => 'plans' ],
+				[
+					'id'          => TermsAgreementTexts::CANCELLATION_INSTRUCTIONS,
+					'type'        => 'text',
+					'label'       => __( 'Cancellation instructions', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: 1: the [cancellation_instructions] placeholder, 2: list of placeholders. */
+						__( 'Tells shoppers how to cancel. Used in every text that contains %1$s. Placeholders: %2$s.', 'woocommerce-subscriptions-lite' ),
+						'[cancellation_instructions]',
+						self::LINK_PLACEHOLDERS
+					),
+				],
+				[
+					'id'          => TermsAgreementTexts::DISCLOSURE,
+					'type'        => 'text',
+					'label'       => __( 'Disclosure', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: %s: list of placeholders. */
+						__( 'Tells shoppers that they will be charged automatically. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
+						self::CHECKOUT_PLACEHOLDERS
+					),
+				],
+				[
+					'id'          => TermsAgreementTexts::AGREEMENT_SENTENCE,
+					'type'        => 'text',
+					'label'       => __( 'Agreement sentence', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: %s: list of placeholders. */
+						__( 'Says that shoppers agree to the charges when they place the order. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
+						self::CHECKOUT_PLACEHOLDERS
+					),
+				],
 			],
 			self::FIELDS_MODULE_ID
 		);
 	}
 
 	/**
-	 * Lay out the page: the warning, then the plans card.
+	 * Lay out the page: the warning, the plans card, then the terms agreement card.
 	 *
 	 * @param mixed $config View config container of the page's entity.
 	 * @return mixed
@@ -126,6 +163,10 @@ final class SettingsForm {
 		$without_label = [
 			'type'          => 'regular',
 			'labelPosition' => 'none',
+		];
+		$card          = [
+			'type'          => 'card',
+			'isCollapsible' => false,
 		];
 
 		return $config->merge(
@@ -140,16 +181,20 @@ final class SettingsForm {
 							'id'          => 'plans-card',
 							'label'       => __( 'Storewide subscription plans', 'woocommerce-subscriptions-lite' ),
 							'description' => __( 'Create a set of subscription plans that can be easily added to simple and variable products.', 'woocommerce-subscriptions-lite' ),
-							'layout'      => [
-								'type'          => 'card',
-								'isCollapsible' => false,
-							],
+							'layout'      => $card,
 							'children'    => [
 								[
 									'id'     => 'plans',
 									'layout' => $without_label,
 								],
 							],
+						],
+						[
+							'id'          => 'terms-agreement-card',
+							'label'       => __( 'Terms agreement', 'woocommerce-subscriptions-lite' ),
+							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links.', 'woocommerce-subscriptions-lite' ),
+							'layout'      => $card,
+							'children'    => TermsAgreementTexts::get_ids(),
 						],
 					],
 				],
