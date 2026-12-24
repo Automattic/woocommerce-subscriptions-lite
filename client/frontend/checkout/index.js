@@ -4,7 +4,9 @@
  * Reads the per-item and cart-level data that Lite's Store API extension
  * exposes (namespace `woocommerce-subscriptions-lite`) to:
  *   - append the billing cadence to the line price/subtotal ("<price/> / month");
- *   - relabel the order total "Total due today" when the cart has a subscription.
+ *   - relabel the order total "Total due today" when the cart has a subscription;
+ *   - send back the hash of the terms shown for each line when the order is placed, so the
+ *     server can refuse an order on terms that changed since.
  *
  * The cadence string is preformatted server-side (`price_cadence`) so the PHP
  * formatter is the single source of truth and the two surfaces cannot drift.
@@ -15,6 +17,7 @@
 
 // eslint-disable-next-line import/no-unresolved -- Provided by WooCommerce Blocks at runtime; externalized to `wc-blocks-checkout` at build, not bundled.
 import { registerCheckoutFilters } from '@woocommerce/blocks-checkout';
+import { dispatch, select, subscribe } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 
 const NAMESPACE = 'woocommerce-subscriptions-lite';
@@ -52,3 +55,34 @@ registerCheckoutFilters( NAMESPACE, {
 			: value;
 	},
 } );
+
+let sentHashes = '';
+
+/**
+ * Put the terms hash of every subscription line in the checkout request data. Runs on every
+ * change of the cart store, so the request always carries what the page shows.
+ */
+const syncPlanTermsHashes = () => {
+	const cart = select( 'wc/store/cart' )?.getCartData();
+	const checkout = dispatch( 'wc/store/checkout' );
+	if ( ! cart?.items || ! checkout?.setExtensionData ) {
+		return;
+	}
+
+	const hashes = {};
+	cart.items.forEach( ( item ) => {
+		const hash = liteData( item.extensions )?.terms_hash;
+		if ( hash ) {
+			hashes[ item.key ] = hash;
+		}
+	} );
+
+	const serialized = JSON.stringify( hashes );
+	if ( serialized !== sentHashes ) {
+		sentHashes = serialized;
+		checkout.setExtensionData( NAMESPACE, { plan_terms_hashes: hashes } );
+	}
+};
+
+subscribe( syncPlanTermsHashes, 'wc/store/cart' );
+syncPlanTermsHashes();

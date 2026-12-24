@@ -17,14 +17,10 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks;
 
-use RuntimeException;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\OutdatedPlanTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -41,22 +37,8 @@ final class StoreApiExtension {
 	private const DATA_NAMESPACE = Package::EXTENSION_SLUG;
 
 	/**
-	 * Resolves a line's plan with the rule cart pricing uses.
-	 *
-	 * @var ProductPlanResolver
-	 */
-	private ProductPlanResolver $resolver;
-
-	/**
-	 * Build the extension over the plan resolver.
-	 */
-	public function __construct() {
-		$this->resolver = new ProductPlanResolver();
-	}
-
-	/**
-	 * Register the per-item and cart-level endpoint data, if core's Store API is
-	 * present.
+	 * Register the per-item and cart-level endpoint data and the checkout request field, if
+	 * core's Store API is present.
 	 */
 	public static function register(): void {
 		if ( ! function_exists( 'woocommerce_store_api_register_endpoint_data' ) ) {
@@ -84,24 +66,28 @@ final class StoreApiExtension {
 				'schema_type'     => ARRAY_A,
 			]
 		);
+
+		woocommerce_store_api_register_endpoint_data(
+			[
+				'endpoint'        => \Automattic\WooCommerce\StoreApi\Schemas\V1\CheckoutSchema::IDENTIFIER,
+				'namespace'       => self::DATA_NAMESPACE,
+				'schema_callback' => [ $instance, 'get_checkout_schema' ],
+				'schema_type'     => ARRAY_A,
+			]
+		);
 	}
 
 	/**
-	 * Build the per-item payload for a plan line; `[]` for one-time lines and for a line
-	 * whose plan cannot be read.
+	 * Build the per-item payload from the terms saved on a plan line; `[]` for a line without
+	 * them.
 	 *
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @return array<string, mixed>
 	 */
 	public function get_item_data( array $cart_item ): array {
-		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
-		} catch ( RuntimeException $e ) {
-			self::log_read_failure( $cart_item, $e );
-			return [];
-		}
-		$terms = null === $plan ? null : BillingTerms::from_plan( $plan );
-		if ( null === $plan || null === $terms ) {
+		$snapshot = PlanSnapshot::from_cart_item( $cart_item );
+		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
+		if ( null === $snapshot || null === $terms ) {
 			return [];
 		}
 
@@ -109,12 +95,13 @@ final class StoreApiExtension {
 		$product = $cart_item['data'] ?? null;
 
 		return [
-			'plan_id'          => (int) $plan->get_id(),
-			'plan_label'       => PlanOptionFormatter::plan_label( $plan ),
-			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $plan ),
+			'plan_id'          => $snapshot->get_selling_plan_id(),
+			'plan_label'       => PlanOptionFormatter::plan_label( $terms ),
+			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $terms ),
 			'billing_period'   => $terms->get_period(),
 			'billing_interval' => $terms->get_interval(),
 			'recurring_amount' => $product instanceof WC_Product ? (float) $product->get_price() : 0.0,
+			'terms_hash'       => $snapshot->get_terms_hash(),
 		];
 	}
 
@@ -161,13 +148,19 @@ final class StoreApiExtension {
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,
 			],
+			'terms_hash'       => [
+				'description' => __( 'Hash of the subscription terms shown for this line. Send it back when placing the order.', 'woocommerce-subscriptions-lite' ),
+				'type'        => 'string',
+				'context'     => [ 'view', 'edit' ],
+				'readonly'    => true,
+			],
 		];
 	}
 
 	/**
 	 * Build the cart-level payload: whether any line is a subscription. The
-	 * "Total due today" relabel trigger. Not a recurring-totals array. A line whose plan
-	 * cannot be read does not count: the flag only changes a label.
+	 * "Total due today" relabel trigger. Not a recurring-totals array. A line without
+	 * saved terms does not count: the flag only changes a label.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -175,16 +168,7 @@ final class StoreApiExtension {
 		$has  = false;
 		$cart = function_exists( 'WC' ) && WC()->cart ? WC()->cart->get_cart() : [];
 		foreach ( $cart as $cart_item ) {
-			// Resolve the plan (not just the raw meta) so the flag agrees with
-			// pricing: a line whose plan no longer resolves is priced as one-time
-			// and must not read as a subscription here.
-			try {
-				$plan = $this->resolve_cart_item_plan( $cart_item );
-			} catch ( RuntimeException $e ) {
-				self::log_read_failure( $cart_item, $e );
-				continue;
-			}
-			if ( $plan instanceof PlanView ) {
+			if ( null !== PlanSnapshot::from_cart_item( $cart_item ) ) {
 				$has = true;
 				break;
 			}
@@ -209,26 +193,19 @@ final class StoreApiExtension {
 	}
 
 	/**
-	 * Log a failed plan read for a cart line, once per cart item per request.
+	 * Describe what the checkout request can carry: the `terms_hash` of each line the page showed,
+	 * by cart item key ({@see OutdatedPlanTerms}). Optional, because not every client sends it.
 	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @param RuntimeException     $error     The read failure.
+	 * @return array<string, mixed>
 	 */
-	private static function log_read_failure( array $cart_item, RuntimeException $error ): void {
-		$cart_item_key = isset( $cart_item['key'] ) && is_string( $cart_item['key'] ) ? $cart_item['key'] : '';
-		PlanReadFailureLog::log( $cart_item_key, sprintf( 'StoreApiExtension: failed to read the plan of cart item %s', $cart_item_key ), $error );
-	}
-
-	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_plan()}),
-	 * or null for a one-time cart item.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private function resolve_cart_item_plan( array $cart_item ): ?PlanView {
-		$plan_id = isset( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] : 0;
-
-		return $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
+	public function get_checkout_schema(): array {
+		return [
+			'plan_terms_hashes' => [
+				'description'          => __( 'Hash of the subscription terms shown for each cart line, by cart item key.', 'woocommerce-subscriptions-lite' ),
+				'type'                 => [ 'object', 'null' ],
+				'context'              => [],
+				'additionalProperties' => [ 'type' => 'string' ],
+			],
+		];
 	}
 }

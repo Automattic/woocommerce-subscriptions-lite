@@ -521,37 +521,32 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 20.0, self::line_price( $one_time_line ) );
 	}
 
-	public function test_a_line_returns_to_its_own_price_when_its_plan_is_deleted(): void {
+	public function test_a_line_keeps_the_terms_it_was_shown_with_when_its_plan_is_edited_or_deleted(): void {
 		[ $product_id, $plan_id ] = $this->make_product_on_plan();
 		$key                      = $this->add_to_cart( $product_id, $plan_id );
-		WC()->cart->calculate_totals();
-		$this->assertSame( 18.0, self::line_price( $key ) );
 
-		$this->delete_plan( $plan_id );
-		WC()->cart->calculate_totals();
+		foreach ( [ 'edited', 'deleted' ] as $change ) {
+			$this->change_plan( $plan_id, $change );
+			WC()->cart->calculate_totals();
+			$cart_item = WC()->cart->get_cart_item( $key );
 
-		$this->assertSame( 20.0, self::line_price( $key ) );
+			$this->assertSame( 18.0, self::line_price( $key ), $change );
+			$this->assertStringContainsString( '/ month', apply_filters( 'woocommerce_cart_item_price', '', $cart_item, $key ), $change );
+		}
 	}
 
-	public function test_copy_to_line_item_meta_skips_an_unresolvable_plan(): void {
-		// Money-path safety: a plan id that no longer resolves is priced as
-		// one-time, so no plan meta is written (no phantom subscription).
+	public function test_a_plan_line_without_terms_stops_the_order(): void {
 		$item = new WC_Order_Item_Product();
 
-		( new CartPlanHooks() )->copy_to_line_item_meta(
-			$item,
-			'cart-key',
-			[ CartPlanHooks::SELLING_PLAN_ID_KEY => 999999 ]
-		);
-
-		$this->assertFalse( $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) );
+		$this->expectExceptionMessage( 'Your subscription could not be processed right now. Please try again.' );
+		( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', [ CartPlanHooks::SELLING_PLAN_ID_KEY => 999999 ] );
 	}
 
 	public function test_get_item_data_adds_a_plan_label_row(): void {
 		// Post the name/description drop, a plan's customer-facing label is its
 		// cadence read as an adjective.
 		$plan      = $this->make_plan( 'month', 1 );
-		$cart_item = [ CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id() ];
+		$cart_item = [ PlanSnapshot::CART_ITEM_KEY => PlanSnapshot::from_plan( $plan )->to_array() ];
 
 		$rows = ( new CartPlanHooks() )->get_item_data( [], $cart_item );
 
@@ -559,18 +554,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Monthly', $rows[0]['value'] );
 	}
 
-	public function test_a_line_on_a_deleted_plan_has_no_plan_row(): void {
-		$plan = $this->make_plan( 'month', 1 );
-		$this->delete_plan( $plan->get_id() );
 
-		$this->assertSame( [], ( new CartPlanHooks() )->get_item_data( [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] ) );
-	}
-
-	public function test_a_line_on_a_plan_without_usable_billing_reads_as_one_time(): void {
-		$plan = $this->make_unvalidated_plan( 'month', 1, null, [ 'billing_policy' => null ] );
-
-		$this->assertSame( [], ( new CartPlanHooks() )->get_item_data( [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] ) );
-	}
 
 	public function test_get_item_data_leaves_one_time_lines_untouched(): void {
 		$rows = ( new CartPlanHooks() )->get_item_data( [], [] );
@@ -580,7 +564,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 
 	public function test_cart_item_price_appends_the_cadence(): void {
 		$plan      = $this->make_plan( 'month', 1 );
-		$cart_item = [ CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id() ];
+		$cart_item = [ PlanSnapshot::CART_ITEM_KEY => PlanSnapshot::from_plan( $plan )->to_array() ];
 
 		$html = ( new CartPlanHooks() )->cart_item_price( '<span>$18.00</span>', $cart_item );
 
@@ -596,7 +580,10 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		( new CartPlanHooks() )->copy_to_line_item_meta(
 			$item,
 			'cart-key',
-			[ CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id() ]
+			[
+				CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id(),
+				PlanSnapshot::CART_ITEM_KEY        => PlanSnapshot::from_plan( $plan )->to_array(),
+			]
 		);
 
 		$this->assertEquals( PlanSnapshot::from_plan( $plan ), PlanSnapshot::from_order_item( $item ) );
@@ -653,82 +640,8 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		return implode( ' ', wp_list_pluck( wc_get_notices( 'error' ), 'notice' ) );
 	}
 
-	/**
-	 * Make a saved product virtual, so checkout needs no shipping.
-	 *
-	 * @param int $product_id Product id.
-	 */
-	private function make_virtual( int $product_id ): void {
-		$product = wc_get_product( $product_id );
-		$product->set_virtual( true );
-		$product->save();
-	}
 
-	/**
-	 * Submit the classic checkout form as its AJAX request does, paying by cash on delivery.
-	 *
-	 * @return array<string, mixed> The JSON response.
-	 */
-	private function submit_classic_checkout(): array {
-		// phpcs:disable WordPress.Security.NonceVerification -- The test builds the request; checkout verifies its nonce.
-		$post_before    = $_POST;
-		$request_before = $_REQUEST;
-		$_POST          = [
-			'payment_method'                     => 'cod',
-			'woocommerce-process-checkout-nonce' => wp_create_nonce( 'woocommerce-process_checkout' ),
-		];
-		foreach ( self::BILLING_ADDRESS as $field => $value ) {
-			$_POST[ 'billing_' . $field ] = $value;
-		}
-		$_REQUEST = $_POST;
-		// phpcs:enable WordPress.Security.NonceVerification
 
-		// wp_send_json() ends the request through wp_die(). WooCommerce can catch the Error thrown here
-		// and answer again, so only the output of the first wp_die() is the response.
-		$response = null;
-		$stop     = static function () use ( &$response ): callable {
-			return static function () use ( &$response ): void {
-				$response = $response ?? (string) ob_get_contents();
-				throw new Error( 'wp_die' );
-			};
-		};
-		add_filter( 'wp_doing_ajax', '__return_true' );
-		add_filter( 'wp_die_ajax_handler', $stop );
-		ob_start();
-		try {
-			WC()->checkout()->process_checkout();
-			$this->fail( 'Checkout must answer with JSON.' );
-		} catch ( Error $e ) {
-			$this->assertSame( 'wp_die', $e->getMessage() );
-		} finally {
-			ob_end_clean();
-			remove_filter( 'wp_doing_ajax', '__return_true' );
-			remove_filter( 'wp_die_ajax_handler', $stop );
-			$_POST    = $post_before;
-			$_REQUEST = $request_before;
-		}
-
-		return (array) json_decode( (string) $response, true );
-	}
-
-	/**
-	 * A product with plans that apply to it, and the first plan's id. With one plan, a product sold
-	 * only on plans gets that plan on a plan-less add; with two, it is refused.
-	 *
-	 * @param bool $allow_one_time Whether the product also sells one-time.
-	 * @param int  $plan_count     Plans the product is sold on: the first one at 10% off, then 20%.
-	 * @return array{0: int, 1: int} Product id, first plan id.
-	 */
-	private function make_product_on_plan( bool $allow_one_time = true, int $plan_count = 1 ): array {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_ids   = [];
-		for ( $i = 1; $i <= $plan_count; $i++ ) {
-			$plan_ids[] = (int) $this->make_policy_plan( 'percentage', 10.0 * $i )->get_id();
-		}
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, $plan_ids, $allow_one_time ) );
-
-		return [ $product_id, $plan_ids[0] ];
-	}
 
 	/**
 	 * A variable product sold only on a plan, with one variation.
@@ -883,6 +796,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertSame( 409, $response->get_status(), $body );
 		$this->assertStringContainsString( $code, $body );
 		$this->assertStringContainsString( $message, $body );
+		$this->assertStringNotContainsString( '&quot;', $body, 'Block checkout shows the message as text.' );
 	}
 
 	public function test_the_cart_check_refuses_a_line_whose_plan_cannot_be_read(): void {
@@ -1069,41 +983,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices() );
 	}
 
-	public function test_checkout_line_item_creation_stops_when_the_plan_cannot_be_read(): void {
-		$plan = $this->make_plan();
-		$item = new WC_Order_Item_Product();
-		$this->capture_log();
 
-		$this->fail_next_query( self::plan_read() );
-		try {
-			( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', [ CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id() ] );
-			$this->fail( 'Checkout must stop.' );
-		} catch ( Exception $e ) {
-			$this->assertSame( 'Your subscription could not be processed right now. Please try again.', $e->getMessage() );
-		}
-
-		$this->assertFalse( $item->meta_exists( PlanSnapshot::ORDER_ITEM_META_KEY ) );
-		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
-	}
-
-	/**
-	 * Classic checkout submission calculates the totals before it runs the cart check, which
-	 * then refuses it. The cart and checkout page render run the check before their totals.
-	 */
-	public function test_a_failed_pricing_read_fails_the_cart_check_run_after_the_totals(): void {
-		[ $product_id, $plan_id ] = $this->make_product_on_plan();
-		$this->add_to_cart( $product_id, $plan_id );
-		wc_clear_notices();
-
-		$this->fail_next_query( self::plan_read() );
-		WC()->cart->calculate_totals(); // The pricing pass does not throw.
-
-		$this->assertCount( 1, WC()->cart->get_cart() );
-
-		do_action( 'woocommerce_check_cart_items' );
-
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', self::error_notices() );
-	}
 
 	public function test_a_cart_priced_without_a_failure_passes_the_cart_check(): void {
 		[ $product_id, $plan_id ] = $this->make_product_on_plan();
@@ -1116,19 +996,26 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'could not be processed', self::error_notices() );
 	}
 
-	public function test_a_later_pricing_pass_that_reads_the_plan_clears_the_refusal(): void {
+	public function test_a_line_without_terms_is_refused_until_its_plan_can_be_read(): void {
 		[ $product_id, $plan_id ] = $this->make_product_on_plan();
 		$key                      = $this->add_to_cart( $product_id, $plan_id );
 		wc_clear_notices();
+		unset( WC()->cart->cart_contents[ $key ][ PlanSnapshot::CART_ITEM_KEY ] );
 
 		$this->fail_next_query( self::plan_read() );
 		WC()->cart->calculate_totals();
-		WC()->cart->calculate_totals(); // The plan reads again in the same request.
-
 		do_action( 'woocommerce_check_cart_items' );
 
-		$this->assertStringNotContainsString( 'could not be processed', self::error_notices() );
-		$this->assertSame( 18.0, (float) WC()->cart->get_cart()[ $key ]['data']->get_price(), 'Priced at the plan price.' );
+		$this->assertSame( 20.0, self::line_price( $key ), 'Without terms, the product keeps its own price.' );
+		$this->assertStringContainsString( 'could not be processed', self::error_notices() );
+		wc_clear_notices();
+
+		WC()->cart->calculate_totals(); // The plan reads again in the same request.
+		do_action( 'woocommerce_check_cart_items' );
+
+		$this->assertSame( '', self::error_notices() );
+		$this->assertSame( 0, wc_notice_count( 'notice' ), 'The shopper was shown no other terms, so nothing changed for them.' );
+		$this->assertSame( 18.0, self::line_price( $key ) );
 	}
 
 	public function test_a_failed_pricing_read_flags_only_its_own_line(): void {
@@ -1138,6 +1025,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$healthy_key                              = $this->add_to_cart( $healthy_product_id, $healthy_plan_id );
 		$this->assertSame( [ $failed_key, $healthy_key ], array_keys( WC()->cart->get_cart() ), 'The failing line is priced first.' );
 
+		unset( WC()->cart->cart_contents[ $failed_key ][ PlanSnapshot::CART_ITEM_KEY ] );
 		$this->fail_next_query( self::plan_read() );
 		WC()->cart->calculate_totals();
 		$cart = WC()->cart->get_cart();
@@ -1198,25 +1086,14 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) wp_json_encode( $response->get_data() ) );
 	}
 
-	public function test_the_display_hooks_degrade_when_the_plan_cannot_be_read(): void {
-		[ $product_id, $plan_id ] = $this->make_product_on_plan();
-		$key                      = $this->add_to_cart( $product_id, $plan_id );
-		$cart_item                = WC()->cart->get_cart()[ $key ];
-		$this->capture_log();
-
-		$this->fail_every_query( self::plan_read() );
-
-		$this->assertSame( [], apply_filters( 'woocommerce_get_item_data', [], $cart_item ), 'No plan label row.' );
-		$this->assertSame( '$18.00', apply_filters( 'woocommerce_cart_item_price', '$18.00', $cart_item, $key ), 'No cadence.' );
-		$this->assertSame( '$18.00', apply_filters( 'woocommerce_cart_item_subtotal', '$18.00', $cart_item, $key ), 'No cadence.' );
-		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
-	}
 
 	public function test_a_failed_plan_read_is_logged_once_per_cart_item_per_request(): void {
 		[ $product_id, $plan_id ]  = $this->make_product_on_plan();
 		[ $other_id, $other_plan ] = $this->make_product_on_plan();
 		$key                       = $this->add_to_cart( $product_id, $plan_id );
 		$other_key                 = $this->add_to_cart( $other_id, $other_plan );
+		unset( WC()->cart->cart_contents[ $key ][ PlanSnapshot::CART_ITEM_KEY ] );
+		unset( WC()->cart->cart_contents[ $other_key ][ PlanSnapshot::CART_ITEM_KEY ] );
 		$this->capture_log();
 
 		$this->fail_every_query( self::plan_read() );
@@ -1248,8 +1125,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', $body );
 		$data = json_decode( $body, true );
 		$this->assertCount( 1, $data['items'] );
-		$this->assertSame( [], $data['items'][0]['item_data'], 'No plan label row.' );
-		$this->assertFalse( $data['extensions']['woocommerce-subscriptions-lite']['has_subscriptions'] );
+		$this->assertSame( 'Monthly', $data['items'][0]['item_data'][0]['value'], 'The line keeps its wording.' );
 	}
 
 	public function test_with_every_plan_read_failing_the_classic_cart_and_checkout_render_and_every_checkout_is_refused(): void {

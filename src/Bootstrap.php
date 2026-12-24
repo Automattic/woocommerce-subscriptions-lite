@@ -78,6 +78,8 @@ final class Bootstrap {
 		// Cart: carry the chosen plan through cart item data, price the line at
 		// the recurring amount, and write the plan onto the order line item.
 		Cart\CartPlanHooks::register();
+		// Cart: update lines whose plan changed, and refuse an order on outdated terms.
+		Cart\OutdatedPlanTerms::register();
 
 		// Pricing: validate Lite's pricing terms on plan writes through
 		// the engine's plans REST route (REST requests are not is_admin()).

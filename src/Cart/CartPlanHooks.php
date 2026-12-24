@@ -20,13 +20,14 @@
  *     `woocommerce_before_calculate_totals` - update the plan of each cart item's product
  *     object in {@see CartItemPlanPrice}, once other plugins' per-item filters have run, so
  *     every read of its price gives the plan's cycle-1 recurring amount and cart, checkout,
- *     and the order total reflect what the picker promised. The plan id sits beside the
- *     product on the cart item, not on it, and the price filter sees only the product.
+ *     and the order total reflect what the picker promised. The plan's terms are saved on the
+ *     cart item ({@see PlanSnapshot::CART_ITEM_KEY}) after its key is made, so they are not in
+ *     the cart_id hash; {@see OutdatedPlanTerms} replaces them when the plan changed.
  *  4. `woocommerce_get_item_data` - a plan-label row under the line (relayed to
  *     the Blocks cart automatically). Frequency lives on the price, not here.
  *  5. `woocommerce_cart_item_price` / `_subtotal` - append the cadence to the
  *     classic price/subtotal ("$21.60 / month").
- *  6. `woocommerce_checkout_create_order_line_item` - save the plan's terms on the
+ *  6. `woocommerce_checkout_create_order_line_item` - copy the cart item's terms to the
  *     order line item ({@see PlanSnapshot}); `Checkout\ContractCreationHandler`
  *     reads them. Fires for both classic and Blocks checkout.
  *  7. `woocommerce_check_cart_items` / `woocommerce_store_api_validate_cart_item` -
@@ -35,9 +36,8 @@
  *
  * A failed plan read fails closed where money is decided: the add is refused,
  * checkout is refused or stopped, and the shopper never sees the database error.
- * The display filters leave the line without its plan label and cadence. The
- * pricing and the display filters log a cart item's failure once per request
- * ({@see PlanReadFailureLog}).
+ * A cart item with saved terms keeps its price and wording. A failure is logged once
+ * per cart item per request ({@see PlanReadFailureLog}).
  *
  * Mixed-cart guards are out of scope: this module keeps mixed
  * carts working, it does not police them.
@@ -55,7 +55,6 @@ use WC_Cart;
 use WC_Product;
 use WP_Error;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -65,9 +64,8 @@ use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Cart-side selling-plan plumbing. Instance state is the plan resolver, the plans the
- * cart item products are priced on, and the cart items whose plan could not be read for
- * their pricing in this request.
+ * Cart-side selling-plan plumbing. Instance state is the plan resolver, the writer of the
+ * cart item terms, and the terms the cart item products are priced on.
  */
 final class CartPlanHooks {
 
@@ -86,19 +84,18 @@ final class CartPlanHooks {
 	private $resolver;
 
 	/**
-	 * The plans the cart item products are priced on.
+	 * The terms the cart item products are priced on.
 	 *
 	 * @var CartItemPlanPrice
 	 */
 	private $cart_item_prices;
 
 	/**
-	 * Keys of the cart items whose plan could not be read while pricing them in this request:
-	 * their price may not be the plan's, so checkout is refused.
+	 * Saves the plan's current terms on a cart item.
 	 *
-	 * @var array<string, true>
+	 * @var CartItemPlanTerms
 	 */
-	private $unpriced_cart_items = [];
+	private $cart_item_terms;
 
 	/**
 	 * Construct the module with the applicability resolver it gates adds through.
@@ -108,6 +105,7 @@ final class CartPlanHooks {
 	public function __construct( ?ProductPlanResolver $resolver = null ) {
 		$this->resolver         = $resolver ?? new ProductPlanResolver();
 		$this->cart_item_prices = new CartItemPlanPrice();
+		$this->cart_item_terms  = new CartItemPlanTerms( $this->resolver );
 	}
 
 	/**
@@ -166,7 +164,7 @@ final class CartPlanHooks {
 				}
 				/* translators: %s: product name */
 				$message = __( '"%s" can only be purchased on a subscription plan.', 'woocommerce-subscriptions-lite' );
-				wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
+				wc_add_notice( sprintf( $message, self::get_message_product_name( wc_get_product( $product_id ) ) ), 'error' );
 				return false;
 			}
 			$applicable = $this->resolver->is_plan_applicable_to_product( $plan_id, $product_id );
@@ -178,7 +176,7 @@ final class CartPlanHooks {
 		if ( ! $applicable ) {
 			/* translators: %s: product name */
 			$message = __( 'The selected subscription plan is not available for "%s".', 'woocommerce-subscriptions-lite' );
-			wc_add_notice( esc_html( sprintf( $message, self::get_product_name( $product_id ) ) ), 'error' );
+			wc_add_notice( sprintf( $message, self::get_message_product_name( wc_get_product( $product_id ) ) ), 'error' );
 			return false;
 		}
 		return $passed;
@@ -193,7 +191,8 @@ final class CartPlanHooks {
 	 * paths and never modifies this accumulator, and it does not fire at all on a
 	 * direct `WC()->cart->add_to_cart()`. So any `_wcsl_selling_plan_id` already in
 	 * this accumulator is dropped first and re-added only when it applies to the
-	 * product. A plan-less add gets the product's default plan, if it has one.
+	 * product. A plan-less add gets the product's default plan, if it has one. Saved terms
+	 * are dropped too: they come only from the plan, and must not reach the cart item key.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data accumulator.
 	 * @param int                  $product_id     Parent product id (plans attach to the parent).
@@ -203,7 +202,7 @@ final class CartPlanHooks {
 	 */
 	public function add_cart_item_data( array $cart_item_data, int $product_id ): array {
 		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
-		unset( $cart_item_data[ self::SELLING_PLAN_ID_KEY ] );
+		unset( $cart_item_data[ self::SELLING_PLAN_ID_KEY ], $cart_item_data[ PlanSnapshot::CART_ITEM_KEY ] );
 		try {
 			if ( null === $plan_id ) {
 				$default_plan_id = $this->get_default_plan_id( $product_id, $cart_item_data );
@@ -236,78 +235,70 @@ final class CartPlanHooks {
 		if ( ! $cart instanceof WC_Cart || ! is_string( $cart_item_key ) ) {
 			return;
 		}
-		$cart_contents = $cart->get_cart_contents();
-		if ( isset( $cart_contents[ $cart_item_key ] ) ) {
-			$this->update_plan_on_cart_item( $cart_item_key, $cart_contents[ $cart_item_key ] );
-		}
+		$this->update_plan_on_cart_item( $cart, $cart_item_key );
 	}
 
 	/**
 	 * Update the plan of every cart item: when the cart is loaded from the session, which does
-	 * not recalculate the totals, and again before the totals, so a plan that is no longer
-	 * available stops pricing its cart item, and one whose plan could not be read earlier in the
-	 * request is priced once it can be. The session load also covers a cart item restored after
+	 * not recalculate the totals, and again before the totals, so replaced terms change the price,
+	 * and a cart item whose plan could not be read earlier in the request is priced once it can
+	 * be. The session load also covers a cart item restored after
 	 * its removal, which gets a new product object.
 	 *
 	 * @param WC_Cart $cart Current cart.
 	 */
 	public function update_cart_plans( WC_Cart $cart ): void {
-		foreach ( $cart->get_cart_contents() as $cart_item_key => $cart_item ) {
-			$this->update_plan_on_cart_item( (string) $cart_item_key, $cart_item );
+		foreach ( array_keys( $cart->get_cart_contents() ) as $cart_item_key ) {
+			$this->update_plan_on_cart_item( $cart, (string) $cart_item_key );
 		}
 	}
 
 	/**
-	 * Set the plan of a cart item's product object ({@see CartItemPlanPrice}), or remove it when
-	 * the cart item has no plan or its plan is no longer available. A plan that cannot be read
-	 * leaves the cart item as it is, without throwing, and records it so checkout is refused; a
-	 * later read that succeeds clears the record.
+	 * Price a cart item's product object ({@see CartItemPlanPrice}) on the terms saved on the cart
+	 * item. A cart item with a plan and no terms gets the plan's current ones first. When that
+	 * read fails, the product keeps its own price, and the cart check refuses the cart item.
 	 *
-	 * @param string               $cart_item_key Cart item key.
-	 * @param array<string, mixed> $cart_item     Cart item row.
+	 * @param WC_Cart $cart          Cart.
+	 * @param string  $cart_item_key Cart item key.
 	 */
-	private function update_plan_on_cart_item( string $cart_item_key, array $cart_item ): void {
-		$product = $cart_item['data'] ?? null;
+	private function update_plan_on_cart_item( WC_Cart $cart, string $cart_item_key ): void {
+		$cart_item = $cart->cart_contents[ $cart_item_key ] ?? [];
+		$product   = $cart_item['data'] ?? null;
 		if ( ! $product instanceof WC_Product ) {
 			return;
 		}
-		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
-		} catch ( RuntimeException $e ) {
-			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for its price', $cart_item_key ), $e );
-			$this->unpriced_cart_items[ $cart_item_key ] = true;
-			return;
+		if ( self::get_cart_item_plan_id( $cart_item ) > 0 && null === PlanSnapshot::from_cart_item( $cart_item ) ) {
+			try {
+				$this->cart_item_terms->replace_outdated_terms( $cart, $cart_item_key );
+			} catch ( RuntimeException $e ) {
+				PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for its price', $cart_item_key ), $e );
+			}
 		}
-		unset( $this->unpriced_cart_items[ $cart_item_key ] );
-		if ( $plan instanceof PlanView ) {
-			$this->cart_item_prices->set_plan( $product, $plan );
+		$terms = PlanSnapshot::from_cart_item( $cart->cart_contents[ $cart_item_key ] );
+		if ( null !== $terms ) {
+			$this->cart_item_prices->set_terms( $product, $terms->get_pricing_terms() );
 		} else {
-			$this->cart_item_prices->remove_plan( $product );
+			$this->cart_item_prices->remove_terms( $product );
 		}
 	}
 
 	/**
 	 * Add a plan-name row under the cart line. Frequency is not repeated here -
 	 * it rides the price (see {@see self::cart_item_price()}). Relayed into the
-	 * Blocks cart by core's Store API. A plan that cannot be read adds no row.
+	 * Blocks cart by core's Store API. A cart item without saved terms adds no row.
 	 *
 	 * @param array<int, array{key:string,value:string,display?:string}> $item_data Existing rows.
 	 * @param array<string, mixed>                                       $cart_item Cart item row.
 	 * @return array<int, array{key:string,value:string,display?:string}>
 	 */
 	public function get_item_data( array $item_data, array $cart_item ): array {
-		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
-		} catch ( RuntimeException $e ) {
-			self::log_display_read_failure( $cart_item, $e );
-			return $item_data;
-		}
-		if ( ! $plan instanceof PlanView ) {
+		$terms = PlanSnapshot::from_cart_item( $cart_item );
+		if ( null === $terms ) {
 			return $item_data;
 		}
 		$item_data[] = [
 			'key'     => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
-			'value'   => PlanOptionFormatter::plan_label( $plan ),
+			'value'   => PlanOptionFormatter::plan_label( $terms->get_billing_terms() ),
 			'display' => '',
 		];
 		return $item_data;
@@ -338,33 +329,25 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * Save the plan's terms on the order line item, so a later plan change does not reach
-	 * the order; consumed by `ContractCreationHandler`.
-	 *
-	 * Gated on the same {@see self::resolve_cart_item_plan()} resolution the pricing and
-	 * display use: a line whose plan no longer resolves is priced as one-time,
-	 * so it must not carry plan meta either (else the order would look like a
-	 * subscription the shopper was not charged for). The three consumers of a
-	 * line - price, order meta, and the Blocks subscription flag - stay in
-	 * agreement.
+	 * Copy the cart item's terms to the order line item, so the order carries exactly what the
+	 * shopper was shown and a later plan change does not reach it; consumed by
+	 * `ContractCreationHandler`. The plan is not read here.
 	 *
 	 * @param \WC_Order_Item_Product $order_item    Order line item being created.
-	 * @param string                 $cart_item_key Cart item key, for the log.
+	 * @param string                 $cart_item_key Cart item key (unused).
 	 * @param array<string, mixed>   $values        Cart item row.
-	 * @throws Exception When the plan cannot be read: classic and Store API checkout stop and show
-	 *                   the message, so nothing is charged for an order without its plan.
+	 * @throws Exception When a cart item with a plan has no terms: classic and Store API checkout
+	 *                   stop and show the message, so nothing is charged for an order without its plan.
 	 */
 	public function copy_to_line_item_meta( $order_item, string $cart_item_key, array $values ): void {
-		try {
-			$plan = $this->resolve_cart_item_plan( $values );
-		} catch ( RuntimeException $e ) {
-			PlanReadFailureLog::log( '', sprintf( 'CartPlanHooks: failed to read the plan of cart item %s at checkout', $cart_item_key ), $e );
-			throw new Exception( esc_html( self::get_checkout_failed_message() ) );
-		}
-		if ( ! $plan instanceof PlanView ) {
+		if ( self::get_cart_item_plan_id( $values ) <= 0 ) {
 			return;
 		}
-		$order_item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, PlanSnapshot::from_plan( $plan )->to_array(), true );
+		$terms = PlanSnapshot::from_cart_item( $values );
+		if ( null === $terms ) {
+			throw new Exception( esc_html( self::get_checkout_failed_message() ) );
+		}
+		$order_item->add_meta_data( PlanSnapshot::ORDER_ITEM_META_KEY, $terms->to_array(), true );
 	}
 
 	/**
@@ -379,8 +362,8 @@ final class CartPlanHooks {
 		}
 		foreach ( $cart->get_cart() as $cart_item ) {
 			$error = $this->get_cart_item_error( $cart_item );
-			if ( null !== $error && ! wc_has_notice( esc_html( $error->get_error_message() ), 'error' ) ) {
-				wc_add_notice( esc_html( $error->get_error_message() ), 'error' );
+			if ( null !== $error && ! wc_has_notice( $error->get_error_message(), 'error' ) ) {
+				wc_add_notice( $error->get_error_message(), 'error' );
 			}
 		}
 	}
@@ -400,41 +383,42 @@ final class CartPlanHooks {
 		}
 		$error = $this->get_cart_item_error( $cart_item );
 		if ( null !== $error ) {
-			throw new RouteException( esc_html( (string) $error->get_error_code() ), esc_html( $error->get_error_message() ), 409 );
+			// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Block checkout shows the message as text.
+			throw new RouteException( esc_html( (string) $error->get_error_code() ), $error->get_error_message(), 409 );
 		}
 	}
 
 	/**
-	 * Why a line cannot be checked out: its plan could not be read in this request or is no longer
-	 * available, or its product is subscription-only and it has no plan. Null when it can.
+	 * Why a line cannot be checked out: its plan cannot be read or is no longer available, it has
+	 * no saved terms, or its product is subscription-only and it has no plan. Null when it can.
 	 *
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 */
 	private function get_cart_item_error( array $cart_item ): ?WP_Error {
 		$cart_item_key = (string) ( $cart_item['key'] ?? '' );
-		if ( isset( $this->unpriced_cart_items[ $cart_item_key ] ) ) {
-			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
-		}
+		$plan_id       = self::get_cart_item_plan_id( $cart_item );
 		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
+			$plan = $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
 			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
 		}
-		if ( $plan instanceof PlanView ) {
-			return null;
+		if ( null !== $plan ) {
+			return null !== PlanSnapshot::from_cart_item( $cart_item )
+				? null
+				: new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
 		}
 		$product = $cart_item['data'];
-		if ( (int) ( $cart_item[ self::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0 ) {
+		if ( $plan_id > 0 ) {
 			/* translators: %s: product name */
 			$message = __( 'The subscription plan you selected for "%s" is no longer available. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
-			return new WP_Error( 'woocommerce_subscriptions_lite_plan_unavailable', sprintf( $message, $product->get_name() ) );
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_unavailable', sprintf( $message, self::get_message_product_name( $product ) ) );
 		}
 		// A container decides how its children are sold, so they need no plan.
 		if ( $this->resolver->needs_plan( $product->get_id() ) && ! ContainerProducts::is_child_cart_item( $cart_item ) ) {
 			/* translators: %s: product name */
 			$message = __( '"%s" can only be purchased on a subscription plan. Please update your cart to continue.', 'woocommerce-subscriptions-lite' );
-			return new WP_Error( 'woocommerce_subscriptions_lite_plan_required', sprintf( $message, $product->get_name() ) );
+			return new WP_Error( 'woocommerce_subscriptions_lite_plan_required', sprintf( $message, self::get_message_product_name( $product ) ) );
 		}
 
 		return null;
@@ -459,37 +443,40 @@ final class CartPlanHooks {
 	}
 
 	/**
-	 * The product name for a customer message.
+	 * The product name for a customer message: no tags, so it is safe in a notice, and no
+	 * entities, because block checkout shows the message as text.
 	 *
-	 * @param int $product_id Product (or variation) id.
+	 * @param WC_Product|null|false $product Product or variation.
 	 */
-	private static function get_product_name( int $product_id ): string {
-		$product = wc_get_product( $product_id );
-
-		return $product instanceof WC_Product ? $product->get_name() : '';
+	public static function get_message_product_name( $product ): string {
+		return $product instanceof WC_Product ? wp_strip_all_tags( $product->get_name() ) : '';
 	}
 
 	/**
-	 * Append " {cadence}" to a formatted price string for a plan line. A plan that cannot be
-	 * read appends nothing.
+	 * Id of the plan a cart item was added on; 0 for a one-time cart item.
+	 *
+	 * @param array<string, mixed> $cart_item Cart item row.
+	 */
+	public static function get_cart_item_plan_id( array $cart_item ): int {
+		return absint( $cart_item[ self::SELLING_PLAN_ID_KEY ] ?? 0 );
+	}
+
+	/**
+	 * Append " {cadence}" to a formatted price string for a plan line. A line without saved
+	 * terms appends nothing.
 	 *
 	 * @param string               $html      Formatted price/subtotal HTML.
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @return string
 	 */
 	private function append_cadence( string $html, array $cart_item ): string {
-		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
-		} catch ( RuntimeException $e ) {
-			self::log_display_read_failure( $cart_item, $e );
-			return $html;
-		}
-		if ( ! $plan instanceof PlanView ) {
+		$terms = PlanSnapshot::from_cart_item( $cart_item );
+		if ( null === $terms ) {
 			return $html;
 		}
 		// Wrap the suffix so it is styleable and does not inherit stray styling
 		// from a preceding closed price element.
-		return $html . ' <span class="wc-subscriptions-lite-cadence">' . esc_html( PlanOptionFormatter::cadence_suffix( $plan ) ) . '</span>';
+		return $html . ' <span class="wc-subscriptions-lite-cadence">' . esc_html( PlanOptionFormatter::cadence_suffix( $terms->get_billing_terms() ) ) . '</span>';
 	}
 
 	/**
@@ -502,32 +489,8 @@ final class CartPlanHooks {
 	/**
 	 * The error for a checkout refused because a line's plan could not be read.
 	 */
-	private static function get_checkout_failed_message(): string {
+	public static function get_checkout_failed_message(): string {
 		return __( 'Your subscription could not be processed right now. Please try again.', 'woocommerce-subscriptions-lite' );
-	}
-
-	/**
-	 * Log a plan read that failed while displaying a cart line, once per cart item per request.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @param RuntimeException     $error     The read failure.
-	 */
-	private static function log_display_read_failure( array $cart_item, RuntimeException $error ): void {
-		$cart_item_key = isset( $cart_item['key'] ) && is_string( $cart_item['key'] ) ? $cart_item['key'] : '';
-		PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for its display', $cart_item_key ), $error );
-	}
-
-	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_plan()}),
-	 * or null for a one-time cart item.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private function resolve_cart_item_plan( array $cart_item ): ?PlanView {
-		$plan_id = isset( $cart_item[ self::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ self::SELLING_PLAN_ID_KEY ] : 0;
-
-		return $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
 	}
 
 	/**

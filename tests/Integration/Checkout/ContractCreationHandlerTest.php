@@ -462,8 +462,12 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	 * @param PlanView $plan  The plan in the cart.
 	 */
 	private function check_out( WC_Order $order, PlanView $plan ): void {
+		$cart_item = [
+			CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id(),
+			PlanSnapshot::CART_ITEM_KEY        => PlanSnapshot::from_plan( $plan )->to_array(),
+		];
 		foreach ( $order->get_items() as $item ) {
-			( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
+			( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', $cart_item );
 			$item->save();
 		}
 	}

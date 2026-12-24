@@ -55,6 +55,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuild
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use DateTimeImmutable;
 use DateTimeZone;
+use Error;
 use RuntimeException;
 use WC_Cache_Helper;
 use WC_Order;
@@ -724,9 +725,10 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	/**
 	 * Place the current cart through the Store API checkout route.
 	 *
-	 * @param string $payment_method Gateway id.
+	 * @param string               $payment_method Gateway id.
+	 * @param array<string, mixed> $body           More body parameters.
 	 */
-	protected function place_store_api_order( string $payment_method ): WP_REST_Response {
+	protected function place_store_api_order( string $payment_method, array $body = [] ): WP_REST_Response {
 		$address = self::BILLING_ADDRESS + [
 			'company'   => '',
 			'address_2' => '',
@@ -740,10 +742,86 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				'billing_address'  => (object) $address,
 				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
 				'payment_method'   => $payment_method,
-			]
+			] + $body
 		);
 	}
 
+	/**
+	 * Make a saved product virtual, so checkout needs no shipping.
+	 *
+	 * @param int $product_id Product id.
+	 */
+	protected function make_virtual( int $product_id ): void {
+		$product = wc_get_product( $product_id );
+		$product->set_virtual( true );
+		$product->save();
+	}
+
+	/**
+	 * Submit the classic checkout form as its AJAX request does, paying by cash on delivery.
+	 *
+	 * @param array<string, mixed> $fields More posted fields.
+	 * @return array<string, mixed> The JSON response.
+	 */
+	protected function submit_classic_checkout( array $fields = [] ): array {
+		// phpcs:disable WordPress.Security.NonceVerification -- The test builds the request; checkout verifies its nonce.
+		$post_before    = $_POST;
+		$request_before = $_REQUEST;
+		$_POST          = [
+			'payment_method'                     => 'cod',
+			'woocommerce-process-checkout-nonce' => wp_create_nonce( 'woocommerce-process_checkout' ),
+		] + $fields;
+		foreach ( self::BILLING_ADDRESS as $field => $value ) {
+			$_POST[ 'billing_' . $field ] = $value;
+		}
+		$_REQUEST = $_POST;
+		// phpcs:enable WordPress.Security.NonceVerification
+
+		// wp_send_json() ends the request through wp_die(). WooCommerce can catch the Error thrown here
+		// and answer again, so only the output of the first wp_die() is the response.
+		$response = null;
+		$stop     = static function () use ( &$response ): callable {
+			return static function () use ( &$response ): void {
+				$response = $response ?? (string) ob_get_contents();
+				throw new Error( 'wp_die' );
+			};
+		};
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter( 'wp_die_ajax_handler', $stop );
+		ob_start();
+		try {
+			WC()->checkout()->process_checkout();
+			$this->fail( 'Checkout must answer with JSON.' );
+		} catch ( Error $e ) {
+			$this->assertSame( 'wp_die', $e->getMessage() );
+		} finally {
+			ob_end_clean();
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+			remove_filter( 'wp_die_ajax_handler', $stop );
+			$_POST    = $post_before;
+			$_REQUEST = $request_before;
+		}
+
+		return (array) json_decode( (string) $response, true );
+	}
+	/**
+	 * A product with plans that apply to it, and the first plan's id. With one plan, a product sold
+	 * only on plans gets that plan on a plan-less add; with two, it is refused.
+	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
+	 * @param int  $plan_count     Plans the product is sold on: the first one at 10% off, then 20%.
+	 * @return array{0: int, 1: int} Product id, first plan id.
+	 */
+	protected function make_product_on_plan( bool $allow_one_time = true, int $plan_count = 1 ): array {
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$plan_ids   = [];
+		for ( $i = 1; $i <= $plan_count; $i++ ) {
+			$plan_ids[] = (int) $this->make_policy_plan( 'percentage', 10.0 * $i )->get_id();
+		}
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, $plan_ids, $allow_one_time ) );
+
+		return [ $product_id, $plan_ids[0] ];
+	}
 	/**
 	 * Create a saved variable product with one variation.
 	 *

@@ -15,6 +15,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product_Simple;
@@ -73,6 +74,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'month', $data['billing_period'] );
 		$this->assertSame( 1, $data['billing_interval'] );
 		$this->assertSame( 18.0, (float) $data['recurring_amount'] );
+		$this->assertSame( PlanSnapshot::from_plan( $plan )->get_terms_hash(), $data['terms_hash'] );
 	}
 
 	public function test_recurring_amount_uses_the_sale_price_and_does_not_compound_after_totals(): void {
@@ -97,40 +99,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $data );
 	}
 
-	public function test_per_item_payload_is_empty_for_a_plan_without_usable_billing(): void {
-		$plan = $this->make_unvalidated_plan( 'month', 1, null, [ 'billing_policy' => null ] );
 
-		$data = ( new StoreApiExtension() )->get_item_data(
-			[
-				CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id(),
-				'data'                             => new WC_Product_Simple(),
-			]
-		);
-
-		$this->assertSame( [], $data );
-	}
-
-	public function test_cart_flag_is_false_when_the_plan_billing_becomes_unusable(): void {
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
-		$product_id = (int) $product->save();
-		$plan_id    = (int) $this->make_plan()->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		WC()->cart->add_to_cart( $product_id );
-		$this->update_plan_unvalidated(
-			$plan_id,
-			[
-				'billing_policy' => [
-					'period'   => 'month',
-					'interval' => '1',
-				],
-			]
-		);
-
-		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'], 'The line is priced as one-time, so it is not a subscription.' );
-	}
 
 	public function test_cart_flag_is_true_when_a_subscription_is_present(): void {
 		$product = new WC_Product_Simple();
@@ -155,54 +124,15 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
 	}
 
-	public function test_cart_flag_is_false_when_the_plan_no_longer_resolves(): void {
-		// A plan line whose plan can no longer be found is priced as one-time,
-		// so the flag must agree - resolution, not the raw meta, drives it.
-		// Delete the plan after add-to-cart to drive the real not-found read path.
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
-		$product_id = (int) $product->save();
-		$plan_id    = (int) $this->make_plan()->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		WC()->cart->add_to_cart( $product_id );
-		$this->delete_plan( $plan_id );
-
-		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
-	}
-
-	public function test_per_item_payload_is_empty_when_the_plan_cannot_be_read(): void {
-		$plan = $this->make_plan();
-		$this->capture_log();
-
-		$this->fail_next_query( self::plan_read() );
+	public function test_a_line_without_saved_terms_has_no_payload(): void {
 		$data = ( new StoreApiExtension() )->get_item_data(
 			[
-				CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $plan->get_id(),
+				CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $this->make_plan()->get_id(),
 				'data'                             => new WC_Product_Simple(),
-				'key'                              => 'unreadable-item-' . $plan->get_id(),
 			]
 		);
 
 		$this->assertSame( [], $data );
-		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
-	}
-
-	public function test_cart_flag_is_false_when_the_plan_cannot_be_read(): void {
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
-		$product_id = (int) $product->save();
-		$plan_id    = (int) $this->make_plan()->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		WC()->cart->add_to_cart( $product_id );
-		$this->capture_log();
-
-		$this->fail_next_query( self::plan_read() );
-
-		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
-		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
 }

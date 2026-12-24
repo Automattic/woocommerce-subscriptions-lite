@@ -2,8 +2,9 @@
 /**
  * PlanSnapshot - the plan terms a subscription was sold with, and the schema they are stored in.
  *
- * Checkout saves the terms on the order line ({@see self::to_array()}), and {@see ContractTerms}
- * copies them to the contract as an engine snapshot. Later changes to the plan never reach them.
+ * A cart item keeps the terms it was last shown with, checkout copies them to the order line
+ * ({@see self::to_array()}), and {@see ContractTerms} copies them to the contract as an engine
+ * snapshot. A later plan change never reaches the order or the contract.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Plans
  */
@@ -35,6 +36,11 @@ final class PlanSnapshot {
 	 * Order line meta key holding {@see self::to_array()}.
 	 */
 	public const ORDER_ITEM_META_KEY = '_wcsl_plan_snapshot';
+
+	/**
+	 * Cart item data key holding {@see self::to_array()}: the terms the shopper was last shown.
+	 */
+	public const CART_ITEM_KEY = '_wcsl_plan_snapshot';
 
 	/**
 	 * Version the terms were saved in.
@@ -112,7 +118,24 @@ final class PlanSnapshot {
 	 * @param WC_Order_Item_Product $item Order line.
 	 */
 	public static function from_order_item( WC_Order_Item_Product $item ): ?self {
-		$saved          = $item->get_meta( self::ORDER_ITEM_META_KEY );
+		return self::from_array( $item->get_meta( self::ORDER_ITEM_META_KEY ) );
+	}
+
+	/**
+	 * The terms saved on a cart item; null when there are none, or they are unreadable.
+	 *
+	 * @param array<string, mixed> $cart_item Cart item row.
+	 */
+	public static function from_cart_item( array $cart_item ): ?self {
+		return self::from_array( $cart_item[ self::CART_ITEM_KEY ] ?? null );
+	}
+
+	/**
+	 * Read what {@see self::to_array()} stored; null when it is unreadable.
+	 *
+	 * @param mixed $saved Stored value.
+	 */
+	private static function from_array( $saved ): ?self {
 		$schema_version = is_array( $saved ) ? $saved['schema_version'] ?? null : null;
 		$payload        = is_array( $saved ) ? $saved['payload'] ?? null : null;
 		if ( ! is_int( $schema_version ) || $schema_version < 1 || ! is_array( $payload ) ) {
@@ -159,6 +182,23 @@ final class PlanSnapshot {
 	 */
 	public function get_pricing_terms(): PricingTerms {
 		return PricingTerms::from_array( $this->pricing_policy ?? [] );
+	}
+
+	/**
+	 * Hash of what the shopper agrees to: the billing terms and the discount. The plan's name and
+	 * id are not part of it.
+	 */
+	public function get_terms_hash(): string {
+		$billing_terms = $this->get_billing_terms();
+
+		return md5(
+			(string) wp_json_encode(
+				[
+					null === $billing_terms ? null : [ $billing_terms->get_period(), $billing_terms->get_interval(), $billing_terms->get_max_cycles() ],
+					$this->get_pricing_terms()->get_discount(),
+				]
+			)
+		);
 	}
 
 	/**

@@ -7,8 +7,8 @@
  * 99 applies to the plan price. The stored price is never changed, so every read, before or
  * after the totals, gives the same price, and a price another plugin sets is the new base.
  *
- * The filter gets only the product, and a cart item keeps its plan id beside its product, not
- * on it. So {@see CartPlanHooks} maps each cart item's product object to its plan's calculator
+ * The filter gets only the product, and a cart item keeps its plan's terms beside its product,
+ * not on it. So {@see CartPlanHooks} maps each cart item's product object to a calculator
  * here, where it has both. Premium stores the plan on the product object instead; Lite keeps
  * it off the object, which needs no dynamic property and no meta that a save could write.
  *
@@ -21,8 +21,8 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use SplObjectStorage;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -56,13 +56,13 @@ final class CartItemPlanPrice {
 	}
 
 	/**
-	 * Price a cart item's product on a plan.
+	 * Price a cart item's product on its plan's terms.
 	 *
-	 * @param WC_Product $product The cart item's product object.
-	 * @param PlanView   $plan    The cart item's plan.
+	 * @param WC_Product   $product The cart item's product object.
+	 * @param PricingTerms $terms   Pricing terms saved on the cart item.
 	 */
-	public function set_plan( WC_Product $product, PlanView $plan ): void {
-		$this->calculators[ $product ] = PriceCalculator::for_plan( $plan );
+	public function set_terms( WC_Product $product, PricingTerms $terms ): void {
+		$this->calculators[ $product ] = new PriceCalculator( $terms );
 	}
 
 	/**
@@ -70,7 +70,7 @@ final class CartItemPlanPrice {
 	 *
 	 * @param WC_Product $product The cart item's product object.
 	 */
-	public function remove_plan( WC_Product $product ): void {
+	public function remove_terms( WC_Product $product ): void {
 		unset( $this->calculators[ $product ] );
 	}
 

@@ -99,7 +99,7 @@ final class PaymentRequirement {
 	 *
 	 * @param string $route Requested route.
 	 */
-	private static function is_store_api_order_route( string $route ): bool {
+	public static function is_store_api_order_route( string $route ): bool {
 		if ( ! class_exists( CheckoutOrder::class ) ) {
 			return false;
 		}
