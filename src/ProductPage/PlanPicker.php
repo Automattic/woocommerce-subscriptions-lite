@@ -116,6 +116,9 @@ final class PlanPicker {
 		$applicability = ( new ApplicabilityStore() )->get( $product_id );
 		$is_variable   = 'variable' === $product->get_type();
 		self::seed_server_state();
+		// The picker also renders where `is_product()` is false (a `[product_page]` shortcode, a
+		// Single Product block on another page), after `wp_enqueue_scripts` ran.
+		self::enqueue();
 
 		ob_start();
 		wc_get_template(
@@ -192,17 +195,26 @@ final class PlanPicker {
 	}
 
 	/**
-	 * Enqueue the picker view module and stylesheet on product singulars only.
-	 *
-	 * The module build externalizes `@wordpress/interactivity` as an
-	 * import-mapped dependency (listed in the generated asset file) and emits
-	 * the RTL stylesheet variant, registered via the `rtl` style data.
+	 * Enqueue the picker's assets early on product singulars, so the stylesheet prints in the
+	 * head. Every other page that renders the picker enqueues them as it renders.
 	 */
 	public function enqueue_assets(): void {
 		if ( ! is_product() ) {
 			return;
 		}
 
+		self::enqueue();
+	}
+
+	/**
+	 * Enqueue the picker view module and stylesheet; enqueueing again is a no-op.
+	 *
+	 * The module build externalizes `@wordpress/interactivity` as an
+	 * import-mapped dependency (listed in the generated asset file) and emits
+	 * the RTL stylesheet variant, registered via the `rtl` style data. A module
+	 * or style enqueued while the page body renders prints in the footer.
+	 */
+	private static function enqueue(): void {
 		$asset_path = Package::get_path() . '/build/modules/plan-picker-view.asset.php';
 		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
 		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();

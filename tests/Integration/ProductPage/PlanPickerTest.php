@@ -420,6 +420,38 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'name="_wcsl_selling_plan_id"', $html );
 	}
 
+	/**
+	 * A `[product_page]` shortcode or a Single Product block renders the picker on a page that is
+	 * not the product's, after `wp_enqueue_scripts` ran: rendering enqueues the assets.
+	 */
+	public function test_rendering_the_picker_outside_a_product_page_enqueues_its_assets(): void {
+		$this->make_plan();
+		$product = $this->subscribable_product();
+		wp_dequeue_script_module( PlanPicker::MODULE_ID );
+		wp_dequeue_style( PlanPicker::STYLE_HANDLE );
+		$this->assertFalse( is_product() );
+
+		( new PlanPicker() )->render( $product );
+
+		$this->assertContains( PlanPicker::MODULE_ID, wp_script_modules()->get_queue() );
+		$this->assertTrue( wp_style_is( PlanPicker::STYLE_HANDLE, 'enqueued' ) );
+
+		wp_dequeue_script_module( PlanPicker::MODULE_ID );
+		wp_dequeue_style( PlanPicker::STYLE_HANDLE );
+	}
+
+	public function test_nothing_is_enqueued_when_the_picker_does_not_render(): void {
+		$this->make_plan();
+		$product = new WC_Product_Simple();
+		$product->set_regular_price( '24.00' );
+		$product->save();
+		wp_dequeue_script_module( PlanPicker::MODULE_ID );
+
+		( new PlanPicker() )->render( $product );
+
+		$this->assertNotContains( PlanPicker::MODULE_ID, wp_script_modules()->get_queue() );
+	}
+
 	public function test_render_returns_empty_and_logs_when_the_plans_cannot_be_read(): void {
 		$this->make_plan();
 		$product = $this->subscribable_product();
