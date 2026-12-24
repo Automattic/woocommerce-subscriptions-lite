@@ -19,7 +19,8 @@
  * @var WC_Product $product           Product being rendered (simple or variable).
  * @var array<int, \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Plan> $plans Resolved plans in display order (never empty).
  * @var array<int, array{price_html: string, saves: bool}> $plan_choices Each plan's price HTML and whether it saves, keyed by plan id; empty on a variable product until a variation is shown.
- * @var array{subscribe: string, subscribe_and_save: string} $labels Translated subscription option labels.
+ * @var array{subscribe: string, subscribeAndSave: string} $labels Translated subscription option labels.
+ * @var string     $subscribe_label   The subscription option's label for the first plan.
  * @var bool       $is_variable       Whether the product is variable.
  * @var bool       $one_time_allowed  Whether one-time purchase is offered alongside the plans.
  * @var string     $plan_select_label Translated plan-select label text ("Deliver:" / "Renew:" by fulfillment type).
@@ -43,12 +44,6 @@ $wcsl_picker_classes = 'wc-subscriptions-lite-plan-picker'
 
 $wcsl_first_plan_id = (int) reset( $plans )->get_id();
 
-// "Subscribe & save" when the selected plan makes this product cheaper. A variable
-// product starts on "Subscribe": its plans are priced once a variation is shown.
-$wcsl_subscribe_label = ! empty( $plan_choices[ $wcsl_first_plan_id ]['saves'] )
-	? $labels['subscribe_and_save']
-	: $labels['subscribe'];
-
 // Variable products keep the picker hidden until a variation is chosen; simple
 // products seed variationChosen true and have nothing to wait for. `plans` is
 // cast to an object so an empty map encodes as `{}`.
@@ -59,10 +54,7 @@ $wcsl_context = (string) wp_json_encode(
 		'variationChosen' => ! $is_variable,
 		'plans'           => (object) $plan_choices,
 		'planId'          => (string) $wcsl_first_plan_id,
-		'labels'          => [
-			'subscribe'        => $labels['subscribe'],
-			'subscribeAndSave' => $labels['subscribe_and_save'],
-		],
+		'labels'          => $labels,
 	]
 );
 ?>
@@ -141,12 +133,12 @@ $wcsl_context = (string) wp_json_encode(
 						data-wp-on--change="actions.setMode"
 						data-wp-init="callbacks.enableSubscribeRadio"
 					/>
-					<span data-wp-text="state.subscribeLabel"><?php echo esc_html( $wcsl_subscribe_label ); ?></span>
+					<span data-wp-text="state.subscribeLabel"><?php echo esc_html( $subscribe_label ); ?></span>
 				</label>
 			</li>
 		</ul>
 	<?php else : ?>
-		<p class="wc-subscriptions-lite-plan-picker__mode-label" data-wp-text="state.subscribeLabel"><?php echo esc_html( $wcsl_subscribe_label ); ?></p>
+		<p class="wc-subscriptions-lite-plan-picker__mode-label" data-wp-text="state.subscribeLabel"><?php echo esc_html( $subscribe_label ); ?></p>
 	<?php endif; ?>
 
 	<div

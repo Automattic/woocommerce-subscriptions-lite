@@ -120,18 +120,23 @@ final class PlanPicker {
 		// Single Product block on another page), after `wp_enqueue_scripts` ran.
 		self::enqueue();
 
+		// A variable product's plan prices come with the chosen variation's data.
+		$plan_choices  = $is_variable ? [] : PlanChoicePrices::get_plan_choices( $plans, $product );
+		$first_plan_id = (string) reset( $plans )->get_id();
+		$labels        = [
+			'subscribe'        => __( 'Subscribe', 'woocommerce-subscriptions-lite' ),
+			'subscribeAndSave' => __( 'Subscribe & save', 'woocommerce-subscriptions-lite' ),
+		];
+
 		ob_start();
 		wc_get_template(
 			self::TEMPLATE,
 			[
 				'product'           => $product,
 				'plans'             => $plans,
-				// A variable product's plan prices come with the chosen variation's data.
-				'plan_choices'      => $is_variable ? [] : PlanChoicePrices::get_plan_choices( $plans, $product ),
-				'labels'            => [
-					'subscribe'          => __( 'Subscribe', 'woocommerce-subscriptions-lite' ),
-					'subscribe_and_save' => __( 'Subscribe & save', 'woocommerce-subscriptions-lite' ),
-				],
+				'plan_choices'      => $plan_choices,
+				'labels'            => $labels,
+				'subscribe_label'   => self::get_subscribe_label( $plan_choices, $first_plan_id, $labels ),
 				'is_variable'       => $is_variable,
 				'one_time_allowed'  => $applicability->allows_one_time(),
 				'plan_select_label' => $this->plan_select_label( $product ),
@@ -164,15 +169,30 @@ final class PlanPicker {
 				},
 				'subscribeLabel' => static function (): string {
 					$context = wp_interactivity_get_context();
-					$plan_id = (string) ( $context['planId'] ?? '' );
-					$labels  = (array) ( $context['labels'] ?? [] );
 
-					return ! empty( $context['plans'][ $plan_id ]['saves'] )
-						? (string) ( $labels['subscribeAndSave'] ?? '' )
-						: (string) ( $labels['subscribe'] ?? '' );
+					return self::get_subscribe_label(
+						(array) ( $context['plans'] ?? [] ),
+						(string) ( $context['planId'] ?? '' ),
+						(array) ( $context['labels'] ?? [] )
+					);
 				},
 			]
 		);
+	}
+
+	/**
+	 * "Subscribe & save" when the selected plan makes the product cheaper, else "Subscribe"; the
+	 * first paint and the server-side state both read it here, and view.js mirrors it. A variable
+	 * product starts on "Subscribe": its plans are priced once a variation is shown.
+	 *
+	 * @param array<int|string, mixed> $plan_choices The plan choices, keyed by plan id.
+	 * @param string                   $plan_id      Selected plan id.
+	 * @param array<string, mixed>     $labels       The `subscribe` and `subscribeAndSave` labels.
+	 */
+	private static function get_subscribe_label( array $plan_choices, string $plan_id, array $labels ): string {
+		return ! empty( $plan_choices[ $plan_id ]['saves'] )
+			? (string) ( $labels['subscribeAndSave'] ?? '' )
+			: (string) ( $labels['subscribe'] ?? '' );
 	}
 
 	/**

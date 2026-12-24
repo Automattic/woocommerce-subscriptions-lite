@@ -123,13 +123,11 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 			if ( ! productId ) {
 				return;
 			}
+			// The id is a server-printed integer, so it needs no escaping in the selector.
 			const markers = Array.from(
 				document.querySelectorAll(
-					'.wc-subscriptions-lite-product-price[data-wcsl-product-id]'
+					`.wc-subscriptions-lite-product-price[data-wcsl-product-id="${ productId }"]`
 				)
-			).filter(
-				( marker ) =>
-					marker.getAttribute( 'data-wcsl-product-id' ) === productId
 			);
 			if ( markers.length ) {
 				priceTargets.set(
