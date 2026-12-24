@@ -58,7 +58,7 @@ final class SettingsPage {
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-admin-react';
 
 	/**
-	 * Register WordPress hooks. Must run before `plugins_loaded` priority 9, when WooCommerce
+	 * Register WordPress hooks. Must run before `plugins_loaded` priority 10, when WooCommerce
 	 * reads the feature flag to decide whether to load the screen.
 	 */
 	public static function register(): void {
@@ -90,12 +90,14 @@ final class SettingsPage {
 	}
 
 	/**
-	 * Load the page's script and styles. The screen fires this for every settings area.
+	 * Load the page's scripts and styles. The screen fires this for every settings area.
 	 */
 	public function enqueue_assets(): void {
 		if ( ! self::is_settings_request() ) {
 			return;
 		}
+
+		SettingsForm::register_script_module();
 
 		$asset_path = Package::get_path() . '/build/scripts/admin-react.asset.php';
 		$asset      = is_readable( $asset_path ) ? require $asset_path : [

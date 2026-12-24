@@ -32,7 +32,6 @@ final class RenewalGatewayNoticeTest extends LiteIntegrationTestCase {
 		parent::tear_down();
 	}
 
-
 	/**
 	 * Run the notice's admin_notices callback and return what it prints.
 	 */

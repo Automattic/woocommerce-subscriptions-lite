@@ -30,7 +30,6 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 		return rest_do_request( new WP_REST_Request( 'GET', '/wc/v3/subscriptions-lite/settings/general' ) );
 	}
 
-
 	public function test_store_managers_get_the_record(): void {
 		$this->enable_only_gateways( [ 'bacs' ] );
 

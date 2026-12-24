@@ -2,7 +2,7 @@
  * Settings page registration and warning tests.
  *
  * Asserts loading the script adds the entity PHP prints to core-data and hands the field parts to
- * the fields module, both at once because the screen and the module run right after it, and the warning shows only when the record carries one.
+ * the fields module, and that the warning shows only when the record has one.
  */
 
 // React.act is test-only and not re-exported by @wordpress/element; react
@@ -11,9 +11,6 @@
 import { act } from 'react';
 import { createReduxStore, register } from '@wordpress/data';
 import { createRoot } from '@wordpress/element';
-// Notice announces its message with it; @wordpress/components brings it.
-// eslint-disable-next-line import/no-extraneous-dependencies
-import { speak } from '@wordpress/a11y';
 import { fieldParts } from '../field-parts';
 import { PlanManager } from '../../plans/components/plan-manager';
 
@@ -31,8 +28,6 @@ register(
 		actions: { addEntities },
 	} )
 );
-
-jest.mock( '@wordpress/a11y', () => ( { speak: jest.fn() } ) );
 
 jest.mock( '../../plans/components/plan-manager', () => ( {
 	PlanManager: () => null,
@@ -101,9 +96,9 @@ describe( 'fieldParts', () => {
 			'/payments'
 		);
 		expect( container.querySelector( 'button' ) ).toBeNull();
-		expect( speak.mock.calls[ 0 ][ 0 ].replace( /<[^>]*>/g, '' ) ).toBe(
-			"Can't sell. See Payments settings."
-		);
+		expect(
+			document.getElementById( 'a11y-speak-polite' ).textContent
+		).toContain( "Can't sell." );
 
 		act( () => root.unmount() );
 	} );

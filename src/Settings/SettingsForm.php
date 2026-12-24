@@ -39,15 +39,15 @@ final class SettingsForm {
 	public static function register(): void {
 		$instance = new self();
 
-		add_action( 'init', [ $instance, 'register_script_module' ] );
 		add_action( 'wp_entity_fields_api_init', [ $instance, 'register_fields' ] );
 		add_filter( 'get_entity_view_config_woo_settings_subscriptions_general', [ $instance, 'add_form_layout' ] );
 	}
 
 	/**
-	 * Register the script module with the JavaScript parts of the fields.
+	 * Register the script module with the JavaScript parts of the fields. Only the settings page
+	 * calls it: no other page uses the module.
 	 */
-	public function register_script_module(): void {
+	public static function register_script_module(): void {
 		$asset_path = Package::get_path() . '/build/modules/settings-fields.asset.php';
 		$asset      = is_readable( $asset_path ) ? require $asset_path : [
 			'dependencies' => [],
@@ -64,8 +64,15 @@ final class SettingsForm {
 
 	/**
 	 * Register the page's fields with WordPress. They have no labels: the layout shows none.
+	 *
+	 * WordPress loads the modules of all registered fields on every admin page with the editor
+	 * script, so admin pages without this module get no fields either.
 	 */
 	public function register_fields(): void {
+		if ( is_admin() && ! wp_script_modules()->get_registered( self::FIELDS_MODULE_ID ) ) {
+			return;
+		}
+
 		wp_register_entity_fields(
 			Package::EXTENSION_SLUG,
 			self::ENTITY_KIND,

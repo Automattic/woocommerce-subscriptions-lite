@@ -25,10 +25,13 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-admin-react';
 
+	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
+
 	private const FEATURE = 'experimental-admin-screens';
 
 	public function set_up(): void {
 		parent::set_up();
+		SettingsPage::register();
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 	}
 
@@ -39,6 +42,7 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 		wp_deregister_script( self::SCRIPT_HANDLE );
 		wp_dequeue_style( self::SCRIPT_HANDLE );
 		wp_deregister_style( self::SCRIPT_HANDLE );
+		wp_deregister_script_module( self::FIELDS_MODULE_ID );
 		parent::tear_down();
 	}
 
@@ -78,8 +82,6 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_register_adds_subscriptions_settings_tab(): void {
-		SettingsPage::register();
-
 		$tabs = apply_filters( 'woocommerce_settings_tabs_array', [ 'general' => 'General' ] );
 
 		$this->assertSame( 'Subscriptions', $tabs['subscriptions'] );
@@ -87,8 +89,6 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_tab_opens_the_settings_page(): void {
-		SettingsPage::register();
-
 		$this->assertSame(
 			admin_url( 'admin.php?page=wc-settings-screen-wp-admin&p=%2Fsettings%2Fsubscriptions%2Fgeneral' ),
 			$this->get_tab_redirect( 'subscriptions' )
@@ -98,8 +98,6 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 
 	public function test_on_an_older_woocommerce_the_tab_says_which_versions_are_needed(): void {
 		WC()->version = '11.3.2';
-		SettingsPage::register();
-
 		$this->assertNull( $this->get_tab_redirect( 'subscriptions' ) );
 
 		ob_start();
@@ -111,7 +109,6 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_screen_is_turned_on_only_for_lites_settings(): void {
-		SettingsPage::register();
 		$this->assertFalse( Features::is_enabled( self::FEATURE ), 'An ordinary request.' );
 
 		$this->request_screen( '/settings/subscriptions/general' );
@@ -134,11 +131,10 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_enqueue_assets_only_runs_on_lites_settings(): void {
-		SettingsPage::register();
-
 		$this->request_screen( '/settings/payments/cheque' );
 		do_action( 'wc-settings-screen-wp-admin_init' ); // phpcs:ignore WordPress.NamingConventions.ValidHookName.UseUnderscores -- WooCommerce's hook name.
 		$this->assertFalse( wp_script_is( self::SCRIPT_HANDLE, 'enqueued' ), 'Other settings areas get no Lite assets.' );
+		$this->assertNull( wp_script_modules()->get_registered( self::FIELDS_MODULE_ID ), 'Only the settings page registers the fields module.' );
 
 		$this->request_screen( '/settings/subscriptions/general' );
 		update_option( PlanOrder::OPTION, [ 7, 3 ] );
@@ -146,6 +142,9 @@ final class SettingsPageTest extends LiteIntegrationTestCase {
 
 		$this->assertTrue( wp_script_is( self::SCRIPT_HANDLE, 'enqueued' ) );
 		$this->assertTrue( wp_style_is( self::SCRIPT_HANDLE, 'enqueued' ) );
+		$module = wp_script_modules()->get_registered( self::FIELDS_MODULE_ID );
+		$this->assertNotNull( $module, 'WordPress loads the module by this id.' );
+		$this->assertStringEndsWith( '/build/modules/settings-fields.js', $module['src'] );
 		foreach ( [ wp_scripts(), wp_styles() ] as $dependencies ) {
 			$asset = $dependencies->query( self::SCRIPT_HANDLE );
 			$this->assertNotFalse( $asset );
