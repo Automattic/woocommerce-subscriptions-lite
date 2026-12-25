@@ -1249,7 +1249,7 @@ final class CartPlanHooksTest extends LiteIntegrationTestCase {
 		$data = json_decode( $body, true );
 		$this->assertCount( 1, $data['items'] );
 		$this->assertSame( [], $data['items'][0]['item_data'], 'No plan label row.' );
-		$this->assertFalse( $data['extensions']['woocommerce-subscriptions-lite']['has_subscriptions'] );
+		$this->assertTrue( $data['extensions']['woocommerce-subscriptions-lite']['has_subscriptions'], 'The subscription terms still show.' );
 	}
 
 	public function test_with_every_plan_read_failing_the_classic_cart_and_checkout_render_and_every_checkout_is_refused(): void {

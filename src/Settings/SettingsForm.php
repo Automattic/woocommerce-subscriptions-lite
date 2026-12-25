@@ -77,11 +77,7 @@ final class SettingsForm {
 	 * calls it: no other page uses the module.
 	 */
 	public static function register_script_module(): void {
-		$asset_path = Package::get_path() . '/build/modules/settings-fields.asset.php';
-		$asset      = is_readable( $asset_path ) ? require $asset_path : [
-			'dependencies' => [],
-			'version'      => Package::get_version(),
-		];
+		$asset = Package::get_build_asset( 'modules/settings-fields' );
 
 		wp_register_script_module(
 			self::FIELDS_MODULE_ID,

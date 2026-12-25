@@ -133,9 +133,7 @@ final class PageController {
 	 * screen too, with our overrides layered on top.
 	 */
 	public static function enqueue_assets(): void {
-		$asset_path = Package::get_path() . '/build/scripts/admin-php.asset.php';
-		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
-		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
+		$asset = Package::get_build_asset( 'scripts/admin-php' );
 
 		// @wordpress/scripts extracts the SCSS imported from the admin entry to
 		// `style-admin-php.css` (the `style-` prefix is its convention for an entry's
@@ -145,7 +143,7 @@ final class PageController {
 			'wc-subscriptions-lite-admin-php',
 			Package::get_url() . '/build/scripts/style-admin-php.css',
 			[ 'woocommerce_admin_styles' ],
-			$version
+			$asset['version']
 		);
 		wp_style_add_data( 'wc-subscriptions-lite-admin-php', 'rtl', 'replace' );
 	}

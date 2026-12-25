@@ -5,7 +5,7 @@
  * A thin, structured extension of WooCommerce *core's* Store API - the engine
  * exposes no Store API; the Blocks are consumer UI. Per-item data drives the
  * checkout filters (frequency suffix); a cart-level `has_subscriptions` flag
- * drives the "Total due today" relabel. The structured fields are the
+ * drives the "Total due today" relabel and the terms agreement. The structured fields are the
  * forward-compatible contract: Premium adds trial/fee/divergence fields and a
  * recurring-totals panel additively on top of this, without Lite carrying any
  * recurring-carts machinery.
@@ -18,11 +18,10 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks;
 
 use RuntimeException;
+use WC_Cart;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartSubscriptions;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
@@ -39,20 +38,6 @@ final class StoreApiExtension {
 	 * `cartItem.extensions[...]` / `cart.extensions[...]`.
 	 */
 	private const DATA_NAMESPACE = Package::EXTENSION_SLUG;
-
-	/**
-	 * Resolves a line's plan with the rule cart pricing uses.
-	 *
-	 * @var ProductPlanResolver
-	 */
-	private ProductPlanResolver $resolver;
-
-	/**
-	 * Build the extension over the plan resolver.
-	 */
-	public function __construct() {
-		$this->resolver = new ProductPlanResolver();
-	}
 
 	/**
 	 * Register the per-item and cart-level endpoint data, if core's Store API is
@@ -95,9 +80,10 @@ final class StoreApiExtension {
 	 */
 	public function get_item_data( array $cart_item ): array {
 		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
+			$plan = CartSubscriptions::get_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
-			self::log_read_failure( $cart_item, $e );
+			$cart_item_key = isset( $cart_item['key'] ) && is_string( $cart_item['key'] ) ? $cart_item['key'] : '';
+			PlanReadFailureLog::log( $cart_item_key, sprintf( 'StoreApiExtension: failed to read the plan of cart item %s', $cart_item_key ), $e );
 			return [];
 		}
 		$terms = null === $plan ? null : BillingTerms::from_plan( $plan );
@@ -165,31 +151,16 @@ final class StoreApiExtension {
 	}
 
 	/**
-	 * Build the cart-level payload: whether any line is a subscription. The
-	 * "Total due today" relabel trigger. Not a recurring-totals array. A line whose plan
-	 * cannot be read does not count: the flag only changes a label.
+	 * Build the cart-level payload: whether any line is a subscription
+	 * ({@see CartSubscriptions::has_subscriptions()}). It relabels the order total and shows the
+	 * terms agreement. Not a recurring-totals array.
 	 *
 	 * @return array<string, mixed>
 	 */
 	public function get_cart_data(): array {
-		$has  = false;
-		$cart = function_exists( 'WC' ) && WC()->cart ? WC()->cart->get_cart() : [];
-		foreach ( $cart as $cart_item ) {
-			// Resolve the plan (not just the raw meta) so the flag agrees with
-			// pricing: a line whose plan no longer resolves is priced as one-time
-			// and must not read as a subscription here.
-			try {
-				$plan = $this->resolve_cart_item_plan( $cart_item );
-			} catch ( RuntimeException $e ) {
-				self::log_read_failure( $cart_item, $e );
-				continue;
-			}
-			if ( $plan instanceof PlanView ) {
-				$has = true;
-				break;
-			}
-		}
-		return [ 'has_subscriptions' => $has ];
+		$cart = WC()->cart;
+
+		return [ 'has_subscriptions' => $cart instanceof WC_Cart && CartSubscriptions::has_subscriptions( $cart ) ];
 	}
 
 	/**
@@ -206,29 +177,5 @@ final class StoreApiExtension {
 				'readonly'    => true,
 			],
 		];
-	}
-
-	/**
-	 * Log a failed plan read for a cart line, once per cart item per request.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @param RuntimeException     $error     The read failure.
-	 */
-	private static function log_read_failure( array $cart_item, RuntimeException $error ): void {
-		$cart_item_key = isset( $cart_item['key'] ) && is_string( $cart_item['key'] ) ? $cart_item['key'] : '';
-		PlanReadFailureLog::log( $cart_item_key, sprintf( 'StoreApiExtension: failed to read the plan of cart item %s', $cart_item_key ), $error );
-	}
-
-	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_plan()}),
-	 * or null for a one-time cart item.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private function resolve_cart_item_plan( array $cart_item ): ?PlanView {
-		$plan_id = isset( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] : 0;
-
-		return $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
 	}
 }
