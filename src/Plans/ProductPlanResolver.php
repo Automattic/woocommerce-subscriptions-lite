@@ -242,8 +242,8 @@ final class ProductPlanResolver {
 	/**
 	 * A Lite plan by id, while it exists, with billable terms ({@see BillingTerms::from_plan()}).
 	 * Null for a non-positive id, an unknown (deleted) or foreign plan, or unusable billing.
-	 * The one rule cart pricing, the Store API and checkout share; an order line item keeps
-	 * the plan's terms ({@see PlanSnapshot}).
+	 * Used to get a plan's current terms; cart items and order lines keep a copy of them
+	 * ({@see PlanSnapshot}).
 	 *
 	 * @param int $plan_id Plan id.
 	 */

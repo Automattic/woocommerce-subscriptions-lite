@@ -20,7 +20,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
 use Automattic\WooCommerce\StoreApi\Routes\V1\CheckoutOrder;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
@@ -99,7 +99,7 @@ final class PaymentRequirement {
 	 *
 	 * @param string $route Requested route.
 	 */
-	private static function is_store_api_order_route( string $route ): bool {
+	public static function is_store_api_order_route( string $route ): bool {
 		if ( ! class_exists( CheckoutOrder::class ) ) {
 			return false;
 		}
@@ -268,7 +268,7 @@ final class PaymentRequirement {
 		$total    = 0.0;
 		$has_plan = false;
 		foreach ( $cart->get_cart() as $cart_item ) {
-			if ( is_array( $cart_item ) && (int) ( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0 ) {
+			if ( CartItemPlan::get_plan_id( $cart_item ) > 0 ) {
 				$has_plan = true;
 				$total   += (float) ( $cart_item['line_total'] ?? 0 ) + (float) ( $cart_item['line_tax'] ?? 0 );
 			}
@@ -282,21 +282,6 @@ final class PaymentRequirement {
 	 */
 	private static function is_plan_in_current_cart(): bool {
 		// Before wp_loaded the session is not loaded, and reading the cart is a doing-it-wrong.
-		return did_action( 'wp_loaded' ) > 0 && function_exists( 'WC' ) && WC()->cart instanceof WC_Cart && self::cart_has_item_with_plan( WC()->cart );
-	}
-
-	/**
-	 * Whether a cart has an item carrying a Lite plan.
-	 *
-	 * @param WC_Cart $cart The cart.
-	 */
-	private static function cart_has_item_with_plan( WC_Cart $cart ): bool {
-		foreach ( $cart->get_cart() as $cart_item ) {
-			if ( is_array( $cart_item ) && (int) ( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ?? 0 ) > 0 ) {
-				return true;
-			}
-		}
-
-		return false;
+		return did_action( 'wp_loaded' ) > 0 && function_exists( 'WC' ) && WC()->cart instanceof WC_Cart && CartItemPlan::cart_has_plan( WC()->cart );
 	}
 }

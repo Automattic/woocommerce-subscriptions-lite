@@ -10,7 +10,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Payments;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
@@ -37,7 +37,7 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 
 	public function tear_down(): void {
 		WC()->cart->empty_cart();
-		unset( $_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		unset( $GLOBALS['wp']->query_vars['order-pay'] );
 		parent::tear_down();
 	}
@@ -111,9 +111,9 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 	private function add_to_cart( int $product_id, bool $on_plan ): void {
 		if ( $on_plan ) {
 			( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-			$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $this->make_plan()->get_id();
+			$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $this->make_plan()->get_id();
 		} else {
-			unset( $_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+			unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		}
 		WC()->cart->add_to_cart( $product_id );
 		WC()->cart->calculate_totals();

@@ -10,7 +10,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage;
 
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanChoicePrices;
@@ -160,7 +160,7 @@ final class PlanChoicePricesTest extends LiteIntegrationTestCase {
 			}
 		);
 
-		$key  = (string) WC()->cart->add_to_cart( $product_id, 1, 0, [], [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
+		$key  = (string) WC()->cart->add_to_cart( $product_id, 1, 0, [], [ CartItemPlan::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
 		$html = PlanChoicePrices::get_plan_price_html( $plan, wc_get_product( $product_id ) );
 
 		$cart_price = self::as_text( WC()->cart->get_product_price( WC()->cart->get_cart_item( $key )['data'] ) );

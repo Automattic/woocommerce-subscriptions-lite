@@ -15,7 +15,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use WC_Cart;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -39,28 +40,10 @@ final class AccountRequirement {
 	 * @return bool
 	 */
 	public function require_account_for_subscriptions( $required ): bool {
-		if ( ! is_user_logged_in() && $this->cart_contains_plan() ) {
+		if ( ! is_user_logged_in() && WC()->cart instanceof WC_Cart && CartItemPlan::cart_has_plan( WC()->cart ) ) {
 			return true;
 		}
 
 		return (bool) $required;
-	}
-
-	/**
-	 * Whether the current cart holds at least one plan line.
-	 */
-	private function cart_contains_plan(): bool {
-		$cart = function_exists( 'WC' ) ? WC()->cart : null;
-		if ( null === $cart ) {
-			return false;
-		}
-
-		foreach ( $cart->get_cart() as $cart_item ) {
-			if ( ! empty( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ) {
-				return true;
-			}
-		}
-
-		return false;
 	}
 }

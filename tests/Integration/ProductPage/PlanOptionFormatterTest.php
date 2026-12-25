@@ -18,6 +18,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product;
@@ -128,25 +129,25 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_plan_label_reads_a_single_interval_as_an_adjective(): void {
-		$this->assertSame( 'Daily', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'day', 1 ) ) );
-		$this->assertSame( 'Weekly', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'week', 1 ) ) );
-		$this->assertSame( 'Monthly', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'month', 1 ) ) );
-		$this->assertSame( 'Yearly', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'year', 1 ) ) );
+		$this->assertSame( 'Daily', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $this->make_priced_plan( null, 'day', 1 ) ) ) );
+		$this->assertSame( 'Weekly', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $this->make_priced_plan( null, 'week', 1 ) ) ) );
+		$this->assertSame( 'Monthly', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $this->make_priced_plan( null, 'month', 1 ) ) ) );
+		$this->assertSame( 'Yearly', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $this->make_priced_plan( null, 'year', 1 ) ) ) );
 	}
 
 	public function test_plan_label_reads_a_multi_interval_as_a_count(): void {
-		$this->assertSame( 'Every 2 weeks', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'week', 2 ) ) );
-		$this->assertSame( 'Every 3 months', PlanOptionFormatter::plan_label( $this->make_priced_plan( null, 'month', 3 ) ) );
+		$this->assertSame( 'Every 2 weeks', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $this->make_priced_plan( null, 'week', 2 ) ) ) );
+		$this->assertSame( 'Every 3 months', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $this->make_priced_plan( null, 'month', 3 ) ) ) );
 	}
 
 	public function test_cadence_suffix_uses_the_slash_form_at_interval_one(): void {
-		$this->assertSame( '/ month', PlanOptionFormatter::cadence_suffix( $this->make_priced_plan( null, 'month', 1 ) ) );
-		$this->assertSame( '/ week', PlanOptionFormatter::cadence_suffix( $this->make_priced_plan( null, 'week', 1 ) ) );
+		$this->assertSame( '/ month', PlanOptionFormatter::cadence_suffix( BillingTerms::from_plan( $this->make_priced_plan( null, 'month', 1 ) ) ) );
+		$this->assertSame( '/ week', PlanOptionFormatter::cadence_suffix( BillingTerms::from_plan( $this->make_priced_plan( null, 'week', 1 ) ) ) );
 	}
 
 	public function test_cadence_suffix_uses_the_every_form_above_interval_one(): void {
-		$this->assertSame( 'every 2 weeks', PlanOptionFormatter::cadence_suffix( $this->make_priced_plan( null, 'week', 2 ) ) );
-		$this->assertSame( 'every 3 months', PlanOptionFormatter::cadence_suffix( $this->make_priced_plan( null, 'month', 3 ) ) );
+		$this->assertSame( 'every 2 weeks', PlanOptionFormatter::cadence_suffix( BillingTerms::from_plan( $this->make_priced_plan( null, 'week', 2 ) ) ) );
+		$this->assertSame( 'every 3 months', PlanOptionFormatter::cadence_suffix( BillingTerms::from_plan( $this->make_priced_plan( null, 'month', 3 ) ) ) );
 	}
 
 	public function test_format_discount_returns_the_placeholder_when_there_is_nothing_to_show(): void {
@@ -181,8 +182,8 @@ final class PlanOptionFormatterTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$this->assertSame( '', PlanOptionFormatter::cadence_suffix( $plan ) );
-		$this->assertSame( '', PlanOptionFormatter::plan_label( $plan ) );
+		$this->assertSame( '', PlanOptionFormatter::cadence_suffix( BillingTerms::from_plan( $plan ) ) );
+		$this->assertSame( '', PlanOptionFormatter::plan_label( BillingTerms::from_plan( $plan ) ) );
 		$this->assertSame( '', PlanOptionFormatter::format_frequency( $plan ) );
 	}
 
