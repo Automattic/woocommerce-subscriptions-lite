@@ -148,7 +148,7 @@ final class Cancellation {
 	private function cancel_now( ContractView $contract, ?CycleView $latest_cycle, ContractLock $lock ): ?ContractView {
 		// Before the contract: if this throws, the subscription can still be cancelled again.
 		if ( null !== $latest_cycle ) {
-			self::cancel_unpaid_cycle( $latest_cycle, $lock );
+			self::cancel_unpaid_cycle( $latest_cycle, ContractStatus::CANCELLED, $lock );
 		}
 
 		$cancelled_contract = $contract;
@@ -183,16 +183,17 @@ final class Cancellation {
 	}
 
 	/**
-	 * Cancel a cycle and its order, as part of cancelling the subscription, if the order can still be
-	 * paid; any other cycle is left alone. The cycle goes first: settlement of the cancelled order
-	 * then writes nothing, and a payment that arrives later is flagged for a refund. A failure to
-	 * cancel the order is logged, not thrown.
+	 * Cancel a cycle and its order, as part of cancelling or suspending the subscription, if the
+	 * order can still be paid; any other cycle is left alone. The cycle goes first: settlement of the
+	 * cancelled order then writes nothing, and a payment that arrives later is flagged for a refund.
+	 * A failure to cancel the order is logged, not thrown.
 	 *
-	 * @param CycleView    $cycle The cycle, as stored now.
-	 * @param ContractLock $lock  The held lock on its contract.
+	 * @param CycleView    $cycle           The cycle, as stored now.
+	 * @param string       $contract_status Why the cycle is cancelled: the subscription is `cancelled` or `suspended`.
+	 * @param ContractLock $lock            The held lock on its contract.
 	 * @throws ContractLockedException If the lock was lost.
 	 */
-	public static function cancel_unpaid_cycle( CycleView $cycle, ContractLock $lock ): void {
+	public static function cancel_unpaid_cycle( CycleView $cycle, string $contract_status, ContractLock $lock ): void {
 		$order = Cycles::get_payable_order( $cycle );
 		if ( null === $order ) {
 			return;
@@ -210,18 +211,23 @@ final class Cancellation {
 			$lock
 		);
 		if ( ! $cancelled ) {
-			self::log_order_failure( sprintf( 'Cancellation: cycle %d of contract %d changed while it was being cancelled; its order %d is not cancelled.', $cycle->get_id(), $contract_id, $order_id ), $contract_id, $order_id );
+			self::log_order_failure( sprintf( 'Cycle %d of contract %d changed while it was being cancelled; its order %d is not cancelled.', $cycle->get_id(), $contract_id, $order_id ), $contract_id, $order_id );
 			return;
 		}
 
-		try {
+		$order_note = ContractStatus::SUSPENDED === $contract_status
 			/* translators: %d: subscription number. */
-			$order_cancelled = $order->update_status( OrderStatus::CANCELLED, sprintf( __( 'Order cancelled because subscription #%d was cancelled.', 'woocommerce-subscriptions-lite' ), $contract_id ) );
+			? __( 'Order cancelled because subscription #%d was suspended.', 'woocommerce-subscriptions-lite' )
+			/* translators: %d: subscription number. */
+			: __( 'Order cancelled because subscription #%d was cancelled.', 'woocommerce-subscriptions-lite' );
+
+		try {
+			$order_cancelled = $order->update_status( OrderStatus::CANCELLED, sprintf( $order_note, $contract_id ) );
 			if ( ! $order_cancelled ) {
-				self::log_order_failure( sprintf( 'Cancellation: renewal order %d could not be cancelled with contract %d and may still be payable.', $order_id, $contract_id ), $contract_id, $order_id );
+				self::log_order_failure( sprintf( 'Renewal order %d of contract %d could not be cancelled and may still be payable.', $order_id, $contract_id ), $contract_id, $order_id );
 			}
 		} catch ( Throwable $e ) {
-			self::log_order_failure( sprintf( 'Cancellation: cancelling renewal order %d with contract %d was cut short: %s', $order_id, $contract_id, $e->getMessage() ), $contract_id, $order_id );
+			self::log_order_failure( sprintf( 'Cancelling renewal order %d of contract %d was cut short: %s', $order_id, $contract_id, $e->getMessage() ), $contract_id, $order_id );
 		}
 	}
 

@@ -69,8 +69,14 @@ list whenever a diff introduces a predicate a view consults.
   `get_line_plan()`, which trusts the plan id the cart item already carries. Checkout saves
   the plan's terms on the order line, and `Checkout\ContractCreationHandler` reads only those.
 - **Merchant actions.** Trace `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`
-  through `Admin\RowActionController`. Compare the cancellation controls with
-  `Lifecycle\Cancellation::can_cancel()` and the admin path in `Cancellation::cancel()`.
+  through `Admin\RowActionController`. Both screens take their controls from the
+  `Admin\PageController::get_*_form()` methods.
+  Compare `get_cancel_form()` with `Lifecycle\Cancellation::can_cancel()` and the admin
+  path in `Cancellation::cancel()`.
+  Compare `get_suspend_form()` with the locked check in `Lifecycle\Suspension::suspend()`:
+  both use `Suspension::can_suspend()`, which allows Active only. A repeated suspend
+  returns the Suspended subscription and records nothing. Suspend and immediate cancel
+  both use `Cancellation::cancel_unpaid_cycle()` to cancel an order that can still be paid.
   For Renew now, `Admin\PageController::get_renewal_form()` and
   `Lifecycle\Renewal\RenewalProcessor::renew_now()` must apply `can_renew_now()` to the
   latest cycle. Under the lock, check that the submitted contract status, cycle ID,

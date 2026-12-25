@@ -60,7 +60,7 @@ $status-pending-cancellation-fg: #b45917;
 
 /*
  * Row actions are native WP_List_Table hover actions under the Subscription
- * column ("Renew now | Cancel"). The mutating actions are POST forms rendered
+ * column ("Suspend | Cancel"). The mutating actions are POST forms rendered
  * inline so they read as links; WP_List_Table supplies the " | " separators.
  * wp-admin's `.button-link` already resets the button chrome to a link. This
  * stylesheet only loads on the subscriptions screen, so `.row-actions` is our
@@ -218,4 +218,29 @@ $status-pending-cancellation-fg: #b45917;
 	.button-link {
 		text-decoration: none;
 	}
+}
+
+/*
+ * Confirmation dialog for Suspend and Cancel. The browser centres it, dims the
+ * page behind it and manages focus; the buttons are wp-admin's own.
+ */
+.wc-subs-lite-confirm-dialog {
+	box-sizing: border-box;
+	max-width: variables.$modal-width-small;
+	padding: variables.$grid-unit-30;
+	border: 0;
+	border-radius: variables.$radius-large;
+	box-shadow: variables.$shadow-modal;
+
+	p {
+		margin: 0 0 variables.$grid-unit-30;
+		font-size: variables.$default-font-size;
+	}
+}
+
+.wc-subs-lite-confirm-dialog-actions {
+	display: flex;
+	flex-wrap: wrap;
+	justify-content: flex-end;
+	gap: variables.$grid-unit-10;
 }

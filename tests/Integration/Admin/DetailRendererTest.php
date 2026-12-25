@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use WP_HTML_Tag_Processor;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer
@@ -94,8 +95,49 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'Subscription #' . $id, $html );
 		$this->assertStringContainsString( 'wc-subs-lite-status-badge--active', $html );
 		$this->assertStringNotContainsString( PageController::ACTION_RENEW_NOW, $html );
+		$this->assertStringNotContainsString( PageController::ACTION_SUSPEND, $html );
 		$this->assertStringNotContainsString( PageController::ACTION_CANCEL, $html );
 		$this->assertStringNotContainsString( PageController::ACTION_ADD_NOTE, $html );
+	}
+
+	/**
+	 * @testWith ["active", true, true]
+	 *           ["past-due", false, true]
+	 *           ["suspended", false, true]
+	 *           ["pending-cancellation", false, true]
+	 *           ["cancelled", false, false]
+	 *           ["expired", false, false]
+	 *
+	 * @param string $status      Contract status.
+	 * @param bool   $can_suspend Whether the page offers Suspend.
+	 * @param bool   $can_cancel  Whether the page offers Cancel.
+	 */
+	public function test_suspend_and_cancel_are_offered_by_status( string $status, bool $can_suspend, bool $can_cancel ): void {
+		$html = $this->render_detail( $this->seed_contract( [ 'status' => $status ] ) );
+
+		$this->assertSame( $can_suspend ? 1 : 0, substr_count( $html, 'value="' . PageController::ACTION_SUSPEND . '"' ) );
+		$this->assertSame( $can_cancel ? 1 : 0, substr_count( $html, 'value="' . PageController::ACTION_CANCEL . '"' ) );
+	}
+
+	public function test_a_draft_gets_no_suspend_or_cancel_form(): void {
+		$draft = $this->get_contract( $this->seed_contract( [ 'status' => ContractStatus::DRAFT ] ) );
+
+		$this->assertSame( '', PageController::get_suspend_form( $draft ) );
+		$this->assertSame( '', PageController::get_cancel_form( $draft ) );
+	}
+
+	public function test_suspend_and_cancel_carry_a_prompt_and_a_button_that_names_the_action(): void {
+		$contract = $this->get_contract( $this->seed_contract() );
+
+		$suspend = new WP_HTML_Tag_Processor( PageController::get_suspend_form( $contract ) );
+		$this->assertTrue( $suspend->next_tag( 'form' ) );
+		$this->assertSame( 'This suspends the subscription immediately. It will not renew while it is suspended.', $suspend->get_attribute( 'data-wcsl-confirm' ) );
+		$this->assertSame( 'Suspend subscription', $suspend->get_attribute( 'data-wcsl-confirm-button' ) );
+
+		$cancel = new WP_HTML_Tag_Processor( PageController::get_cancel_form( $contract ) );
+		$this->assertTrue( $cancel->next_tag( 'form' ) );
+		$this->assertSame( 'Cancel this subscription immediately? This cannot be undone.', $cancel->get_attribute( 'data-wcsl-confirm' ) );
+		$this->assertSame( 'Cancel subscription', $cancel->get_attribute( 'data-wcsl-confirm-button' ) );
 	}
 
 	public function test_stopped_subscriptions_hide_a_stored_next_payment_date(): void {

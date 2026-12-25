@@ -472,9 +472,8 @@ final class ProductPlansPanel {
 	}
 
 	/**
-	 * Enqueue the admin-php bundle on the product edit screens only. Same
-	 * handles as {@see PageController::enqueue_assets()} - one bundle, gated
-	 * per surface; the script self-gates on the panel's DOM marker.
+	 * Enqueue the admin-php bundle on the product edit screens only; the script
+	 * self-gates on the panel's DOM marker.
 	 *
 	 * @param string $hook_suffix Current admin page hook suffix.
 	 */
@@ -488,29 +487,7 @@ final class ProductPlansPanel {
 			return;
 		}
 
-		$asset_path = Package::get_path() . '/build/scripts/admin-php.asset.php';
-		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
-		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
-
-		if ( ! wp_script_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) ) {
-			wp_enqueue_script(
-				'wc-subscriptions-lite-admin-php',
-				Package::get_url() . '/build/scripts/admin-php.js',
-				isset( $asset['dependencies'] ) ? (array) $asset['dependencies'] : [],
-				$version,
-				true
-			);
-		}
-
-		if ( ! wp_style_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) ) {
-			wp_enqueue_style(
-				'wc-subscriptions-lite-admin-php',
-				Package::get_url() . '/build/scripts/style-admin-php.css',
-				[ 'woocommerce_admin_styles' ],
-				$version
-			);
-			wp_style_add_data( 'wc-subscriptions-lite-admin-php', 'rtl', 'replace' );
-		}
+		PageController::enqueue_assets();
 	}
 
 	/**
