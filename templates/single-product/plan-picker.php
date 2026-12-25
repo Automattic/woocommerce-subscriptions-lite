@@ -25,6 +25,8 @@
  * @var bool       $is_variable       Whether the product is variable.
  * @var bool       $one_time_allowed  Whether one-time purchase is offered alongside the plans.
  * @var string     $plan_select_label Translated plan-select label text ("Deliver:" / "Renew:" by fulfillment type).
+ * @var string     $renewal_line_html Text saying that the subscription renews, as safe HTML.
+ * @var string[]   $fixed_length_plan_ids Ids of the plans that end after a set number of payments.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite
  * @version 0.1.0
@@ -48,12 +50,13 @@ $wcsl_picker_classes = 'wc-subscriptions-lite-plan-picker'
 // cast to an object so an empty map encodes as `{}`.
 $wcsl_context = (string) wp_json_encode(
 	[
-		'mode'            => $one_time_allowed ? 'one-time' : 'subscribe',
-		'isVariable'      => $is_variable,
-		'variationChosen' => ! $is_variable,
-		'plans'           => (object) $plan_choices,
-		'planId'          => $first_plan_id,
-		'labels'          => $labels,
+		'mode'               => $one_time_allowed ? 'one-time' : 'subscribe',
+		'isVariable'         => $is_variable,
+		'variationChosen'    => ! $is_variable,
+		'plans'              => (object) $plan_choices,
+		'planId'             => $first_plan_id,
+		'labels'             => $labels,
+		'fixedLengthPlanIds' => $fixed_length_plan_ids,
 	]
 );
 ?>
@@ -165,6 +168,18 @@ $wcsl_context = (string) wp_json_encode(
 				</option>
 			<?php endforeach; ?>
 		</select>
+		<div class="wc-subscriptions-lite-plan-picker__renewal-line">
+			<?php echo wp_kses_post( $renewal_line_html ); ?>
+			<?php // Always rendered, so that a screen reader announces the sentence when a plan brings it. ?>
+			<span aria-live="polite">
+				<span
+					data-wp-bind--hidden="!state.isFixedLength"
+					<?php if ( ! in_array( $first_plan_id, $fixed_length_plan_ids, true ) ) : ?>
+						hidden
+					<?php endif; ?>
+				><?php esc_html_e( 'The subscription ends after the last payment.', 'woocommerce-subscriptions-lite' ); ?></span>
+			</span>
+		</div>
 	</div>
 	</div>
 </fieldset>

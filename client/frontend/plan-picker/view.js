@@ -70,6 +70,11 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 			const context = getContext();
 			return context.isVariable && ! context.variationChosen;
 		},
+		/** Whether the selected plan ends after a set number of payments. */
+		get isFixedLength() {
+			const context = getContext();
+			return context.fixedLengthPlanIds.includes( context.planId );
+		},
 		/**
 		 * "Subscribe & save" when the selected plan makes this product (or
 		 * the shown variation) cheaper, else "Subscribe".

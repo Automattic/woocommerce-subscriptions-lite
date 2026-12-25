@@ -24,9 +24,13 @@ namespace Automattic\WooCommerce\SubscriptionsLite\ProductPage;
 
 use RuntimeException;
 use WC_Product;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -133,15 +137,17 @@ final class PlanPicker {
 		wc_get_template(
 			self::TEMPLATE,
 			[
-				'product'           => $product,
-				'plans'             => $plans,
-				'plan_choices'      => $plan_choices,
-				'first_plan_id'     => $first_plan_id,
-				'labels'            => $labels,
-				'subscribe_label'   => self::get_subscribe_label( $plan_choices, $first_plan_id, $labels ),
-				'is_variable'       => $is_variable,
-				'one_time_allowed'  => $applicability->allows_one_time(),
-				'plan_select_label' => $this->plan_select_label( $product ),
+				'product'               => $product,
+				'plans'                 => $plans,
+				'plan_choices'          => $plan_choices,
+				'first_plan_id'         => $first_plan_id,
+				'labels'                => $labels,
+				'subscribe_label'       => self::get_subscribe_label( $plan_choices, $first_plan_id, $labels ),
+				'is_variable'           => $is_variable,
+				'one_time_allowed'      => $applicability->allows_one_time(),
+				'plan_select_label'     => $this->plan_select_label( $product ),
+				'renewal_line_html'     => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::RENEWAL_LINE ),
+				'fixed_length_plan_ids' => self::get_fixed_length_plan_ids( $plans ),
 			],
 			'',
 			Package::get_path() . '/templates/'
@@ -169,6 +175,11 @@ final class PlanPicker {
 
 					return ! empty( $context['isVariable'] ) && empty( $context['variationChosen'] );
 				},
+				'isFixedLength'  => static function (): bool {
+					$context = wp_interactivity_get_context();
+
+					return in_array( $context['planId'] ?? '', (array) ( $context['fixedLengthPlanIds'] ?? [] ), true );
+				},
 				'subscribeLabel' => static function (): string {
 					$context = wp_interactivity_get_context();
 
@@ -195,6 +206,24 @@ final class PlanPicker {
 		return ! empty( $plan_choices[ $plan_id ]['saves'] )
 			? (string) ( $labels['subscribeAndSave'] ?? '' )
 			: (string) ( $labels['subscribe'] ?? '' );
+	}
+
+	/**
+	 * The ids of the plans that end after a set number of payments, as the plan select has them.
+	 *
+	 * @param array<int, PlanView> $plans The product's plans.
+	 * @return string[]
+	 */
+	private static function get_fixed_length_plan_ids( array $plans ): array {
+		$plan_ids = [];
+		foreach ( $plans as $plan ) {
+			$terms = BillingTerms::from_plan( $plan );
+			if ( null !== $terms && null !== $terms->get_max_cycles() ) {
+				$plan_ids[] = (string) $plan->get_id();
+			}
+		}
+
+		return $plan_ids;
 	}
 
 	/**

@@ -134,6 +134,17 @@ describe( 'simple product', () => {
 		).toBe( true );
 	} );
 
+	it( 'tells a fixed-length plan from one that renews until cancelled', () => {
+		context.fixedLengthPlanIds = [ '2' ];
+		expect( run( () => state.isFixedLength, context, picker ) ).toBe(
+			false
+		);
+		context.planId = '2';
+		expect( run( () => state.isFixedLength, context, picker ) ).toBe(
+			true
+		);
+	} );
+
 	it( 'enables the subscribe radio on hydration', () => {
 		const subscribe = picker.querySelector( '[value="subscribe"]' );
 		subscribe.disabled = true;

@@ -70,6 +70,7 @@ describe( 'fieldParts', () => {
 			'cancellation_instructions',
 			'disclosure',
 			'agreement_sentence',
+			'renewal_line',
 		].forEach( ( id ) =>
 			expect( fieldParts[ id ].Edit ).toBe( TextWithReset )
 		);
