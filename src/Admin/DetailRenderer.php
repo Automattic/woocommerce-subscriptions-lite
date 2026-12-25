@@ -142,7 +142,7 @@ final class DetailRenderer {
 		}
 
 		// Side column: actions on top (always registered - it carries the back-to-list
-		// link and the status-gated Renew now / Cancel controls), then the schedule and
+		// link and the status-gated Renew now / Suspend / Cancel controls), then the schedule and
 		// the customer.
 		add_meta_box(
 			'wc-subs-lite-actions',
@@ -246,7 +246,7 @@ final class DetailRenderer {
 
 	/**
 	 * Inline notice while another operation holds the contract's lock (state as of the read).
-	 * Renew now / Cancel stay offered: the lock may lapse before the merchant acts, and a
+	 * The actions stay offered: the lock may lapse before the merchant acts, and a
 	 * refused action already returns the conflict notice.
 	 *
 	 * @param ContractView $contract The contract being viewed.

@@ -18,6 +18,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\StatusLabels;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Eraser;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
@@ -54,6 +55,7 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Cancellation scheduled', StatusLabels::history_type_label( History::TYPE_CANCELLATION_SCHEDULED ) );
 		$this->assertSame( 'Subscription became past due', StatusLabels::history_type_label( History::TYPE_PAST_DUE ) );
 		$this->assertSame( 'Subscription reactivated', StatusLabels::history_type_label( History::TYPE_REACTIVATED ) );
+		$this->assertSame( 'Subscription suspended', StatusLabels::history_type_label( History::TYPE_SUSPENDED ) );
 		$this->assertSame( 'Subscription cancelled', StatusLabels::history_type_label( History::TYPE_CANCELLED ) );
 		$this->assertSame( 'Note', StatusLabels::history_type_label( History::TYPE_NOTE ) );
 		$this->assertSame( 'some-future-type', StatusLabels::history_type_label( 'some-future-type' ) );
@@ -66,6 +68,10 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 
 	public function test_lock_operation_label_names_the_personal_data_erasure(): void {
 		$this->assertSame( 'personal data erasure', StatusLabels::get_lock_operation_label( Eraser::OPERATION ) );
+	}
+
+	public function test_lock_operation_label_names_the_suspension(): void {
+		$this->assertSame( 'suspension', StatusLabels::get_lock_operation_label( Suspension::OPERATION ) );
 	}
 
 	public function test_lock_operation_label_falls_back_to_a_generic_label(): void {

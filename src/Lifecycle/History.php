@@ -46,6 +46,12 @@ final class History {
 	public const TYPE_REACTIVATED = 'reactivated';
 
 	/**
+	 * Entry type: the subscription was suspended; its payload carries the `next_payment_gmt` the
+	 * suspension cleared, or null when none was set.
+	 */
+	public const TYPE_SUSPENDED = 'suspended';
+
+	/**
 	 * Entry type: the subscription was cancelled.
 	 */
 	public const TYPE_CANCELLED = 'cancelled';

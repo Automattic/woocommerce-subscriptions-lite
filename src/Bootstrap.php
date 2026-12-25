@@ -124,8 +124,8 @@ final class Bootstrap {
 		Privacy\Eraser::register();
 
 		// Admin (back office only): the WooCommerce > Subscriptions list + detail
-		// page, its Renew now / Cancel handlers (Lite's renewal and cancel flows)
-		// and its add-note handler.
+		// page, its Renew now / Suspend / Cancel handlers (Lite's renewal, suspension
+		// and cancel flows) and its add-note handler.
 		// Front-end requests never need this.
 		if ( is_admin() ) {
 			Admin\PageController::register();
