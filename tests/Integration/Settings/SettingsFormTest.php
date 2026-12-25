@@ -98,7 +98,8 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 			foreach ( $matches[0] as $placeholder ) {
 				TermsAgreementTexts::set( $id, 'Before ' . $placeholder . ' after' );
-				$html = TermsAgreementTextRenderer::get_html( $id, 'Place order' );
+				// The checkouts put the button's label in place of [order_button].
+				$html = str_replace( '[order_button]', 'Place order', TermsAgreementTextRenderer::get_html( $id ) );
 
 				$this->assertStringNotContainsString( $placeholder, $html, $id );
 				$this->assertMatchesRegularExpression( '/^Before \S.* after$/', $html, $id . ' ' . $placeholder );

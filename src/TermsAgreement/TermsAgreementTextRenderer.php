@@ -20,26 +20,27 @@ final class TermsAgreementTextRenderer {
 
 	/**
 	 * Get a text as safe inline HTML, with its placeholders filled in. The caller adds the
-	 * markup around it. A word in square brackets that is not a placeholder stays as written.
+	 * markup around it, and puts the button's label in place of `[order_button]`: the label can
+	 * change in the browser. Any other word in square brackets stays as written.
 	 *
-	 * @param string $text_id            One of the {@see TermsAgreementTexts} constants.
-	 * @param string $order_button_label Plain label of the button the shopper uses. Without it,
-	 *                                   `[order_button]` stays as written.
+	 * @param string $text_id One of the {@see TermsAgreementTexts} constants.
 	 */
-	public static function get_html( string $text_id, string $order_button_label = '' ): string {
+	public static function get_html( string $text_id ): string {
+		// The words of the links are in the store's language, as the default texts are.
+		$is_switched = switch_to_locale( get_locale() );
+
 		$text = TermsAgreementTexts::get( $text_id );
 		if ( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS !== $text_id ) {
 			$instructions = TermsAgreementTexts::get( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS );
 			$text         = str_replace( '[cancellation_instructions]', $instructions, $text );
 		}
+		$html = wp_kses_post( strtr( wc_replace_policy_page_link_placeholders( $text ), self::get_link_values() ) );
 
-		$values = self::get_link_values();
-		if ( '' !== $order_button_label ) {
-			$values['[order_button]'] = esc_html( $order_button_label );
+		if ( $is_switched ) {
+			restore_previous_locale();
 		}
 
-		// The policy links go first: the button label is not searched for placeholders.
-		return wp_kses_post( strtr( wc_replace_policy_page_link_placeholders( $text ), $values ) );
+		return $html;
 	}
 
 	/**

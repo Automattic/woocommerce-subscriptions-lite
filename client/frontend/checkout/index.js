@@ -13,7 +13,6 @@
  * equals the recurring amount in the free tier.
  */
 
-// eslint-disable-next-line import/no-unresolved -- Provided by WooCommerce Blocks at runtime; externalized to `wc-blocks-checkout` at build, not bundled.
 import { registerCheckoutFilters } from '@woocommerce/blocks-checkout';
 import { __ } from '@wordpress/i18n';
 

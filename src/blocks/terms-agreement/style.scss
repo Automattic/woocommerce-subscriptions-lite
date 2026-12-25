@@ -1,0 +1,15 @@
+// Subscription terms - structural rules only. The theme owns colors and type.
+
+@use "@wordpress/base-styles/variables";
+
+.wp-block-woocommerce-subscriptions-lite-terms-agreement {
+	margin-bottom: variables.$grid-unit-30;
+
+	p {
+		margin: 0 0 variables.$grid-unit-10;
+
+		&:last-child {
+			margin-bottom: 0;
+		}
+	}
+}

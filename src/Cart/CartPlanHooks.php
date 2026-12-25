@@ -272,7 +272,7 @@ final class CartPlanHooks {
 			return;
 		}
 		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
+			$plan = CartSubscriptions::get_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for its price', $cart_item_key ), $e );
 			$this->unpriced_cart_items[ $cart_item_key ] = true;
@@ -297,7 +297,7 @@ final class CartPlanHooks {
 	 */
 	public function get_item_data( array $item_data, array $cart_item ): array {
 		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
+			$plan = CartSubscriptions::get_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			self::log_display_read_failure( $cart_item, $e );
 			return $item_data;
@@ -341,7 +341,7 @@ final class CartPlanHooks {
 	 * Save the plan's terms on the order line item, so a later plan change does not reach
 	 * the order; consumed by `ContractCreationHandler`.
 	 *
-	 * Gated on the same {@see self::resolve_cart_item_plan()} resolution the pricing and
+	 * Gated on the same {@see CartSubscriptions::get_item_plan()} resolution the pricing and
 	 * display use: a line whose plan no longer resolves is priced as one-time,
 	 * so it must not carry plan meta either (else the order would look like a
 	 * subscription the shopper was not charged for). The three consumers of a
@@ -356,7 +356,7 @@ final class CartPlanHooks {
 	 */
 	public function copy_to_line_item_meta( $order_item, string $cart_item_key, array $values ): void {
 		try {
-			$plan = $this->resolve_cart_item_plan( $values );
+			$plan = CartSubscriptions::get_item_plan( $values );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( '', sprintf( 'CartPlanHooks: failed to read the plan of cart item %s at checkout', $cart_item_key ), $e );
 			throw new Exception( esc_html( self::get_checkout_failed_message() ) );
@@ -416,7 +416,7 @@ final class CartPlanHooks {
 			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
 		}
 		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
+			$plan = CartSubscriptions::get_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for the cart check', $cart_item_key ), $e );
 			return new WP_Error( 'woocommerce_subscriptions_lite_plan_read_failed', self::get_checkout_failed_message() );
@@ -479,7 +479,7 @@ final class CartPlanHooks {
 	 */
 	private function append_cadence( string $html, array $cart_item ): string {
 		try {
-			$plan = $this->resolve_cart_item_plan( $cart_item );
+			$plan = CartSubscriptions::get_item_plan( $cart_item );
 		} catch ( RuntimeException $e ) {
 			self::log_display_read_failure( $cart_item, $e );
 			return $html;
@@ -515,19 +515,6 @@ final class CartPlanHooks {
 	private static function log_display_read_failure( array $cart_item, RuntimeException $error ): void {
 		$cart_item_key = isset( $cart_item['key'] ) && is_string( $cart_item['key'] ) ? $cart_item['key'] : '';
 		PlanReadFailureLog::log( $cart_item_key, sprintf( 'CartPlanHooks: failed to read the plan of cart item %s for its display', $cart_item_key ), $error );
-	}
-
-	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_plan()}),
-	 * or null for a one-time cart item.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private function resolve_cart_item_plan( array $cart_item ): ?PlanView {
-		$plan_id = isset( $cart_item[ self::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ self::SELLING_PLAN_ID_KEY ] : 0;
-
-		return $plan_id > 0 ? $this->resolver->get_plan( $plan_id ) : null;
 	}
 
 	/**

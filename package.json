@@ -3,7 +3,7 @@
 	"version": "0.0.1-dev",
 	"private": true,
 	"scripts": {
-		"//": "Keep `postinstall` in sync with `build/`-enqueued bundles. `build:scripts` emits the classic admin script bundles (build/scripts); `build:modules` emits ALL script modules (build/modules). If a blocks bundle gets enqueued, switch to `npm run build`.",
+		"//": "Keep `postinstall` in sync with `build/`-enqueued bundles. `build:scripts` emits the admin and checkout script bundles, with the blocks that use WooCommerce's scripts (build/scripts); `build:modules` emits ALL script modules (build/modules). If a bundle of `build:blocks` gets enqueued, switch to `npm run build`.",
 		"postinstall": "npm run build:scripts && npm run build:modules",
 		"build": "npm run build:scripts && npm run build:modules && npm run build:blocks",
 		"build:scripts": "wp-scripts build --config webpack.scripts.config.js",
@@ -31,6 +31,7 @@
 		"@wordpress/dataviews": "20.0.0",
 		"@wordpress/element": "^9.0.0",
 		"@wordpress/env": "^11.0.0",
+		"@wordpress/escape-html": "^3.57.0",
 		"@wordpress/hooks": "^4.49.0",
 		"@wordpress/html-entities": "^4.57.0",
 		"@wordpress/i18n": "^6.22.0",
