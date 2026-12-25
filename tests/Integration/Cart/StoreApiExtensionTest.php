@@ -13,7 +13,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
@@ -41,7 +41,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 	 */
 	public function tear_down(): void {
 		WC()->cart->empty_cart();
-		unset( $_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		parent::tear_down();
 	}
 
@@ -63,8 +63,8 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 
 		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
-		$key = (string) WC()->cart->add_to_cart( $product_id );
+		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
+		$key                                        = (string) WC()->cart->add_to_cart( $product_id );
 
 		$data = ( new StoreApiExtension() )->get_item_data( WC()->cart->get_cart()[ $key ] );
 
@@ -81,9 +81,9 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$plan       = $this->make_policy_plan( 'percentage', 10 );
 		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
-		$key       = (string) WC()->cart->add_to_cart( $product_id );
-		$extension = new StoreApiExtension();
+		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
+		$key                                        = (string) WC()->cart->add_to_cart( $product_id );
+		$extension                                  = new StoreApiExtension();
 
 		$before = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
 		WC()->cart->calculate_totals();
@@ -108,7 +108,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$plan_id    = (int) $this->make_plan()->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
+		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
 		WC()->cart->add_to_cart( $product_id );
 
 		$this->assertTrue( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
@@ -128,8 +128,8 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 	public function test_a_line_without_saved_terms_has_no_payload(): void {
 		$data = ( new StoreApiExtension() )->get_item_data(
 			[
-				CartPlanHooks::SELLING_PLAN_ID_KEY => (int) $this->make_plan()->get_id(),
-				'data'                             => new WC_Product_Simple(),
+				CartItemPlan::SELLING_PLAN_ID_KEY => (int) $this->make_plan()->get_id(),
+				'data'                            => new WC_Product_Simple(),
 			]
 		);
 

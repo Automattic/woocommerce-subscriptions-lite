@@ -8,8 +8,7 @@
  * after the totals, gives the same price, and a price another plugin sets is the new base.
  *
  * The filter gets only the product, and a cart item keeps its plan's terms beside its product,
- * not on it. So {@see CartPlanHooks} maps each cart item's product object to a calculator
- * here, where it has both. Premium stores the plan on the product object instead; Lite keeps
+ * not on it. So this class maps each cart item's product object to a calculator. Premium stores the plan on the product object instead; Lite keeps
  * it off the object, which needs no dynamic property and no meta that a save could write.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Cart
@@ -20,9 +19,10 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use SplObjectStorage;
+use WC_Cart;
 use WC_Product;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -48,30 +48,58 @@ final class CartItemPlanPrice {
 	}
 
 	/**
-	 * Apply the plan to the price filters of every product and variation, at priority 99.
+	 * Wire the hooks. Called once from the Lite bootstrap. A cart item is put on its plan at the
+	 * steps Premium uses, after the per-item filters of other plugins, so a price they set is the
+	 * base the plan applies to.
 	 */
-	public function register(): void {
-		add_filter( 'woocommerce_product_get_price', [ $this, 'get_price' ], 99, 2 );
-		add_filter( 'woocommerce_product_variation_get_price', [ $this, 'get_price' ], 99, 2 );
+	public static function register(): void {
+		$instance = new self();
+		add_action( 'woocommerce_add_to_cart', [ $instance, 'set_added_cart_item_terms' ], 19 );
+		add_action( 'woocommerce_cart_loaded_from_session', [ $instance, 'set_cart_terms' ], 5 );
+		add_action( 'woocommerce_before_calculate_totals', [ $instance, 'set_cart_terms' ] );
+		add_filter( 'woocommerce_product_get_price', [ $instance, 'get_price' ], 99, 2 );
+		add_filter( 'woocommerce_product_variation_get_price', [ $instance, 'get_price' ], 99, 2 );
 	}
 
 	/**
-	 * Price a cart item's product on its plan's terms.
+	 * Price a cart item just added on its terms.
 	 *
-	 * @param WC_Product   $product The cart item's product object.
-	 * @param PricingTerms $terms   Pricing terms saved on the cart item.
+	 * The argument is untyped and checked here, because an action guarantees no types.
+	 *
+	 * @param mixed $cart_item_key Cart item key.
 	 */
-	public function set_terms( WC_Product $product, PricingTerms $terms ): void {
-		$this->calculators[ $product ] = new PriceCalculator( $terms );
+	public function set_added_cart_item_terms( $cart_item_key ): void {
+		$cart = WC()->cart;
+		if ( $cart instanceof WC_Cart && is_string( $cart_item_key ) ) {
+			$this->set_terms( $cart->cart_contents[ $cart_item_key ] ?? [] );
+		}
 	}
 
 	/**
-	 * Price a cart item's product at its own price again.
+	 * Price every cart item on its terms: when the cart is loaded from the session, which does not
+	 * recalculate the totals, and before the totals, which covers updated terms and a cart item
+	 * restored after its removal, which has a new product object.
 	 *
-	 * @param WC_Product $product The cart item's product object.
+	 * @param WC_Cart $cart Cart.
 	 */
-	public function remove_terms( WC_Product $product ): void {
-		unset( $this->calculators[ $product ] );
+	public function set_cart_terms( WC_Cart $cart ): void {
+		foreach ( $cart->get_cart_contents() as $cart_item ) {
+			$this->set_terms( $cart_item );
+		}
+	}
+
+	/**
+	 * Price a cart item's product on the terms saved on the cart item. Without saved terms the
+	 * product keeps its own price.
+	 *
+	 * @param array<string, mixed> $cart_item Cart item row.
+	 */
+	private function set_terms( array $cart_item ): void {
+		$product = $cart_item['data'] ?? null;
+		$terms   = PlanSnapshot::from_cart_item( $cart_item );
+		if ( $product instanceof WC_Product && null !== $terms ) {
+			$this->calculators[ $product ] = new PriceCalculator( $terms->get_pricing_terms() );
+		}
 	}
 
 	/**

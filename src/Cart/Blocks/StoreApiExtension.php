@@ -17,8 +17,9 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks;
 
+use WC_Cart;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\OutdatedPlanTerms;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
@@ -159,21 +160,14 @@ final class StoreApiExtension {
 
 	/**
 	 * Build the cart-level payload: whether any line is a subscription. The
-	 * "Total due today" relabel trigger. Not a recurring-totals array. A line without
-	 * saved terms does not count: the flag only changes a label.
+	 * "Total due today" relabel trigger. Not a recurring-totals array.
 	 *
 	 * @return array<string, mixed>
 	 */
 	public function get_cart_data(): array {
-		$has  = false;
-		$cart = function_exists( 'WC' ) && WC()->cart ? WC()->cart->get_cart() : [];
-		foreach ( $cart as $cart_item ) {
-			if ( null !== PlanSnapshot::from_cart_item( $cart_item ) ) {
-				$has = true;
-				break;
-			}
-		}
-		return [ 'has_subscriptions' => $has ];
+		$cart = WC()->cart;
+
+		return [ 'has_subscriptions' => $cart instanceof WC_Cart && CartItemPlan::cart_has_plan( $cart ) ];
 	}
 
 	/**
@@ -194,7 +188,7 @@ final class StoreApiExtension {
 
 	/**
 	 * Describe what the checkout request can carry: the `terms_hash` of each line the page showed,
-	 * by cart item key ({@see OutdatedPlanTerms}). Optional, because not every client sends it.
+	 * by cart item key (`Checkout\PlanTermsCheck`). Optional, because not every client sends it.
 	 *
 	 * @return array<string, mixed>
 	 */

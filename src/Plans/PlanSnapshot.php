@@ -2,7 +2,7 @@
 /**
  * PlanSnapshot - the plan terms a subscription was sold with, and the schema they are stored in.
  *
- * A cart item keeps the terms it was last shown with, checkout copies them to the order line
+ * A cart item keeps its plan's terms, checkout copies them to the order line
  * ({@see self::to_array()}), and {@see ContractTerms} copies them to the contract as an engine
  * snapshot. A later plan change never reaches the order or the contract.
  *
@@ -38,9 +38,9 @@ final class PlanSnapshot {
 	public const ORDER_ITEM_META_KEY = '_wcsl_plan_snapshot';
 
 	/**
-	 * Cart item data key holding {@see self::to_array()}: the terms the shopper was last shown.
+	 * Cart item data key holding {@see self::to_array()}: the terms the cart item is sold on.
 	 */
-	public const CART_ITEM_KEY = '_wcsl_plan_snapshot';
+	public const CART_ITEM_DATA_KEY = '_wcsl_plan_snapshot';
 
 	/**
 	 * Version the terms were saved in.
@@ -127,7 +127,7 @@ final class PlanSnapshot {
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 */
 	public static function from_cart_item( array $cart_item ): ?self {
-		return self::from_array( $cart_item[ self::CART_ITEM_KEY ] ?? null );
+		return self::from_array( $cart_item[ self::CART_ITEM_DATA_KEY ] ?? null );
 	}
 
 	/**

@@ -75,10 +75,12 @@ final class Bootstrap {
 		ProductPage\ProductPagePrice::register();
 		Compatibility\ContainerProducts::register();
 
-		// Cart: carry the chosen plan through cart item data, price the line at
-		// the recurring amount, and write the plan onto the order line item.
-		Cart\CartPlanHooks::register();
-		// Cart: update lines whose plan changed, and refuse an order on outdated terms.
+		// Cart: add products on the chosen plan, price and show them on its terms, refuse a
+		// line without a valid plan, and update lines whose plan changed.
+		Cart\AddToCart::register();
+		Cart\CartItemPlanPrice::register();
+		Cart\CartItemDisplay::register();
+		Cart\CartItemValidation::register();
 		Cart\OutdatedPlanTerms::register();
 
 		// Pricing: validate Lite's pricing terms on plan writes through
@@ -96,6 +98,11 @@ final class Bootstrap {
 		// Guarded so Lite still loads on WooCommerce builds without Blocks.
 		Cart\Blocks\StoreApiExtension::register();
 		Cart\Blocks\Integration::register();
+
+		// Checkout: refuse an order on terms that changed since the page showed them, and save
+		// the terms on the order line.
+		Checkout\PlanTermsCheck::register();
+		Checkout\OrderItemPlan::register();
 
 		// Checkout: on payment, turn the order into a subscription contract through
 		// the engine's contracts facade; require an account for subscription carts;

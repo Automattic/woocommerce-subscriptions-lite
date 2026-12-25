@@ -22,7 +22,8 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -463,11 +464,11 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	 */
 	private function check_out( WC_Order $order, PlanView $plan ): void {
 		$cart_item = [
-			CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id(),
-			PlanSnapshot::CART_ITEM_KEY        => PlanSnapshot::from_plan( $plan )->to_array(),
+			CartItemPlan::SELLING_PLAN_ID_KEY => $plan->get_id(),
+			PlanSnapshot::CART_ITEM_DATA_KEY  => PlanSnapshot::from_plan( $plan )->to_array(),
 		];
 		foreach ( $order->get_items() as $item ) {
-			( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', $cart_item );
+			( new OrderItemPlan() )->copy_to_line_item_meta( $item, 'cart-key', $cart_item );
 			$item->save();
 		}
 	}
