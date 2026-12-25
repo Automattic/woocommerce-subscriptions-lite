@@ -5,7 +5,8 @@
  * The engine stores plan policies as opaque extension payloads; Lite owns the shape of
  * `billing_policy`:
  *   { period: day|week|month|year, interval: int, max_cycles: ?int }
- * Counts are real integers, never numeric strings; a null or absent `max_cycles` means no limit.
+ * Counts are real integers, never numeric strings; a null or absent `max_cycles` means no limit,
+ * and a limit is at least 2, as the initial purchase is the first payment.
  * Lite has no free trial and no minimum payment count: `trial_duration` and `min_cycles` are
  * keys the shape does not define.
  *
@@ -73,6 +74,11 @@ final class BillingTerms {
 	 * four-digit years and integer month arithmetic.
 	 */
 	private const MAX_COUNT = 1000;
+
+	/**
+	 * Smallest limit on the payments: with 1, the initial purchase, nothing would renew.
+	 */
+	private const MIN_MAX_CYCLES = 2;
 
 	/**
 	 * Billing period.
@@ -257,7 +263,8 @@ final class BillingTerms {
 	}
 
 	/**
-	 * Add the `max_cycles` error: null or absent (no limit), else a real integer from 1.
+	 * Add the `max_cycles` error: null or absent (no limit), else a real integer from
+	 * {@see self::MIN_MAX_CYCLES}.
 	 *
 	 * @param WP_Error             $errors Error collector.
 	 * @param array<string, mixed> $policy Billing payload.
@@ -271,13 +278,17 @@ final class BillingTerms {
 
 		if ( ! is_int( $max ) ) {
 			ValidationErrors::add_not_integer( $errors, $field );
-		} elseif ( $max < 1 ) {
+		} elseif ( $max < self::MIN_MAX_CYCLES ) {
 			ValidationErrors::add(
 				$errors,
 				ValidationErrorCode::OUT_OF_BOUNDS,
 				$field,
-				__( 'Must be a positive integer, or empty for no limit.', 'woocommerce-subscriptions-lite' ),
-				[ 'min' => 1 ]
+				sprintf(
+					/* translators: %d: smallest number of payments allowed. */
+					__( 'Must be %d or more, or empty for no limit.', 'woocommerce-subscriptions-lite' ),
+					self::MIN_MAX_CYCLES
+				),
+				[ 'min' => self::MIN_MAX_CYCLES ]
 			);
 		}
 	}

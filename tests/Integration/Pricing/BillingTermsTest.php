@@ -94,7 +94,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A cycle limit that is not a real integer from 1 is not billable, so the plan reads as no terms.
+	 * A cycle limit that is not a real integer from 2 is not billable, so the plan reads as no terms.
 	 *
 	 * @dataProvider provide_unbillable_cycle_limits
 	 *
@@ -112,6 +112,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	public function provide_unbillable_cycle_limits(): array {
 		return [
 			'zero'         => [ 0 ],
+			'one payment'  => [ 1 ],
 			'negative'     => [ -1 ],
 			'digits'       => [ '6' ],
 			'plus sign'    => [ '+6' ],
@@ -205,7 +206,11 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					'interval'   => 1,
 					'max_cycles' => 0,
 				],
-				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
+				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ] ],
+			],
+			'one payment never renews'       => [
+				self::month_with( [ 'max_cycles' => 1 ] ),
+				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ] ],
 			],
 			'zero interval and max'          => [
 				[
@@ -215,7 +220,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				],
 				[
 					[ 'out_of_bounds', 'billing_policy.interval', [ 'min' => 1 ] ],
-					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ],
+					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ],
 				],
 			],
 			'negative max cycles'            => [
@@ -224,7 +229,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 					'interval'   => 1,
 					'max_cycles' => -1,
 				],
-				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
+				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ] ],
 			],
 			'leading-zero max cycles'        => [
 				[
@@ -255,7 +260,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 				[
 					[ 'not_in_enum', 'billing_policy.period', $units ],
 					[ 'invalid_type', 'billing_policy.interval', [ 'type' => 'integer' ] ],
-					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ],
+					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ],
 				],
 			],
 			'missing interval'               => [
@@ -496,7 +501,7 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 
 	public function test_validate_translates_its_own_messages(): void {
 		$translate = static function ( string $translation, string $text, string $domain ): string {
-			return 'woocommerce-subscriptions-lite' === $domain && 'Must be a positive integer, or empty for no limit.' === $text ? 'Translated cycle limit' : $translation;
+			return 'woocommerce-subscriptions-lite' === $domain && 'Must be %d or more, or empty for no limit.' === $text ? 'Translated cycle limit' : $translation;
 		};
 		add_filter( 'gettext', $translate, 10, 3 );
 

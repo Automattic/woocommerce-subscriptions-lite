@@ -39,6 +39,21 @@ describe( 'registry transforms', () => {
 		expect( defaults ).not.toHaveProperty( 'description' );
 	} );
 
+	it( 'refuses a limit of one payment, which would never renew', () => {
+		const registry = buildFieldRegistry();
+		const withPayments = ( maxCycles ) => ( {
+			...makeDefaultFormData( registry ),
+			expires: true,
+			maxCycles,
+		} );
+		expect( formErrors( registry, withPayments( '1' ) ).maxCycles ).toBe(
+			'Total payments must be at least 2.'
+		);
+		expect(
+			formErrors( registry, withPayments( '2' ) )
+		).not.toHaveProperty( 'maxCycles' );
+	} );
+
 	it( 'maps a plan to form data', () => {
 		const registry = buildFieldRegistry();
 		const formData = planToFormData( registry, samplePlan );
