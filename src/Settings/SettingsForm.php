@@ -45,7 +45,9 @@ final class SettingsForm {
 
 	private const LINK_PLACEHOLDERS = '[my_account], [store_email], [terms], [privacy_policy]';
 
-	private const CHECKOUT_PLACEHOLDERS = '[order_button], [cancellation_instructions], ' . self::LINK_PLACEHOLDERS;
+	private const PRODUCT_PAGE_PLACEHOLDERS = '[cancellation_instructions], ' . self::LINK_PLACEHOLDERS;
+
+	private const CHECKOUT_PLACEHOLDERS = '[order_button], ' . self::PRODUCT_PAGE_PLACEHOLDERS;
 
 	/**
 	 * Register WordPress hooks. Called from the bootstrap on every request: WordPress also
@@ -142,6 +144,16 @@ final class SettingsForm {
 						/* translators: %s: list of placeholders. */
 						__( 'Says that shoppers agree to the charges when they place the order. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
 						self::CHECKOUT_PLACEHOLDERS
+					),
+				],
+				[
+					'id'          => TermsAgreementTexts::RENEWAL_LINE,
+					'type'        => 'text',
+					'label'       => __( 'Product page renewal line', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: %s: list of placeholders. */
+						__( 'Shown under the plan options on the product page. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
+						self::PRODUCT_PAGE_PLACEHOLDERS
 					),
 				],
 			],

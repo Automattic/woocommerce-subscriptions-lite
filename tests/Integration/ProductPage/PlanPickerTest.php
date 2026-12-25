@@ -18,7 +18,10 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use DOMDocument;
+use DOMXPath;
 use WC_Product;
 use WC_Product_External;
 use WC_Product_Simple;
@@ -110,7 +113,7 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 			$html,
 			'The subscribe radio is server-painted disabled: the no-JS fallback stays on one-time; the view module enables it on hydration.'
 		);
-		$this->assertMatchesRegularExpression( '/^\s*hidden\s*$/m', $html, 'The plans block starts server-painted hidden.' );
+		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html, 'The plans block starts server-painted hidden.' );
 	}
 
 	/**
@@ -299,7 +302,7 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'wc-subscriptions-lite-plan-picker__modes', $html, 'No mode radios without a one-time option.' );
 		$this->assertStringNotContainsString( "disabled='disabled'", $html, 'The plan select starts enabled.' );
 		$this->assertStringNotContainsString( 'disabled="disabled"', $html );
-		$this->assertDoesNotMatchRegularExpression( '/^\s*hidden\s*$/m', $html, 'The plans block starts visible.' );
+		$this->assertDoesNotMatchRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html, 'The plans block starts visible.' );
 	}
 
 	public function test_render_marks_variable_products(): void {
@@ -521,5 +524,83 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 
 		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__body"[^>]*\shidden/s', $html );
 		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe</span>#', $html );
+	}
+
+	public function test_the_renewal_line_shows_the_merchant_s_text_with_its_placeholders_filled_in(): void {
+		$this->make_plan();
+		$product = $this->subscribable_product();
+		$this->assertStringContainsString( 'Renews automatically. Cancel anytime.', ( new PlanPicker() )->render( $product ) );
+
+		TermsAgreementTexts::set( TermsAgreementTexts::RENEWAL_LINE, 'It renews. <a href="https://example.com/policy">Policy</a>. [cancellation_instructions]' );
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertStringContainsString( 'It renews. <a href="https://example.com/policy">Policy</a>. You can cancel any time from ', $html );
+		$this->assertStringNotContainsString( 'Renews automatically.', $html );
+	}
+
+	/**
+	 * The plans block is hidden on the one-time option, so the line inside it is hidden too.
+	 *
+	 * @testWith [true]
+	 *           [false]
+	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
+	 */
+	public function test_the_renewal_line_sits_inside_the_plans_block( bool $allow_one_time ): void {
+		$this->make_plan();
+
+		$document = new DOMDocument();
+		$document->loadHTML( ( new PlanPicker() )->render( $this->subscribable_product( WC_Product_Simple::class, $allow_one_time ) ) );
+		$lines = ( new DOMXPath( $document ) )->query( '//div[@class="wc-subscriptions-lite-plan-picker__plans"]//div[@class="wc-subscriptions-lite-plan-picker__renewal-line"]' );
+
+		$this->assertCount( 1, $lines );
+	}
+
+	/**
+	 * @dataProvider provide_first_plan_lengths
+	 *
+	 * @param int|null $first_length  Number of payments of the first plan.
+	 * @param int|null $second_length Number of payments of the second plan.
+	 */
+	public function test_the_fixed_length_sentence_follows_the_first_plan( ?int $first_length, ?int $second_length ): void {
+		$first   = $this->make_plan( 'month', 1, $first_length );
+		$second  = $this->make_plan( 'week', 1, $second_length );
+		$product = $this->subscribable_product();
+
+		$html       = ( new PlanPicker() )->render( $product );
+		$fixed_plan = null !== $first_length ? $first : $second;
+
+		$this->assertSame( [ (string) $fixed_plan->get_id() ], self::context_of( $html )['fixedLengthPlanIds'] );
+		// Block themes process the directives on the server; the painted state is the same.
+		foreach ( [ $html, wp_interactivity_process_directives( $html ) ] as $page ) {
+			$this->assertSame( null !== $first_length, $this->is_fixed_length_sentence_shown( $page ) );
+		}
+	}
+
+	/**
+	 * @return array<string, array{0: int|null, 1: int|null}>
+	 */
+	public function provide_first_plan_lengths(): array {
+		return [
+			'fixed length first' => [ 12, null ],
+			'open-ended first'   => [ null, 12 ],
+		];
+	}
+
+	/**
+	 * Whether the element with the fixed-length sentence has no `hidden` attribute of its own.
+	 *
+	 * @param string $html Picker HTML.
+	 */
+	private function is_fixed_length_sentence_shown( string $html ): bool {
+		$this->assertStringContainsString( 'The subscription ends after the last payment.', $html );
+		$tags = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( 'span' ) ) {
+			if ( '!state.isFixedLength' === $tags->get_attribute( 'data-wp-bind--hidden' ) ) {
+				return null === $tags->get_attribute( 'hidden' );
+			}
+		}
+
+		$this->fail( 'The sentence has no binding.' );
 	}
 }

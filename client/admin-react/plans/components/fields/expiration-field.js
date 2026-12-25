@@ -11,6 +11,13 @@ import { NumberControl } from '../controls/number-control';
 import { FormErrorMessage } from '../controls/form-error-message';
 
 /**
+ * Smallest limit on the payments: with 1, the initial purchase, nothing would
+ * renew. The server keeps the same number (`BillingTerms::MIN_MAX_CYCLES` in
+ * `src/Pricing/BillingTerms.php`): change both together.
+ */
+export const MIN_LIMITED_PAYMENTS = 2;
+
+/**
  * Expiration editor (expires toggle + total payments).
  *
  * @param {Object}   props          Component props.
@@ -36,7 +43,9 @@ export function ExpirationEdit( { data, onChange, onBlur, errors } ) {
 					onChange( {
 						expires: checked,
 						maxCycles:
-							checked && ! data.maxCycles ? 1 : data.maxCycles,
+							checked && ! data.maxCycles
+								? MIN_LIMITED_PAYMENTS
+								: data.maxCycles,
 					} )
 				}
 			/>
@@ -54,7 +63,7 @@ export function ExpirationEdit( { data, onChange, onBlur, errors } ) {
 							} )
 						}
 						onBlur={ onBlur }
-						min={ 1 }
+						min={ MIN_LIMITED_PAYMENTS }
 						step={ 1 }
 						help={ __(
 							'The number of payments, including the initial purchase, before the subscription automatically expires.',

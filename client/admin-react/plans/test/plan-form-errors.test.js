@@ -99,13 +99,14 @@ describe( 'PlanForm validation errors', () => {
 			checkbox.click();
 		} );
 
-		// Total payments defaults to 1 when the toggle is enabled.
+		// Total payments defaults to 2 when the toggle is enabled.
 		const paymentsInput = container.querySelector(
 			'.wc-subscriptions-lite-plans__total-payments input[type="number"]'
 		);
 		expect( paymentsInput ).not.toBeNull();
+		expect( paymentsInput.value ).toBe( '2' );
 
-		change( paymentsInput, '0' );
+		change( paymentsInput, '1' );
 		submit();
 
 		const error = container.querySelector(
@@ -113,7 +114,7 @@ describe( 'PlanForm validation errors', () => {
 		);
 		expect( error ).not.toBeNull();
 		expect( error.textContent ).toBe(
-			'Total payments must be at least 1.'
+			'Total payments must be at least 2.'
 		);
 
 		const input = container.querySelector(

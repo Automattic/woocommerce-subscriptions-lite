@@ -49,6 +49,10 @@
 		width: 100%;
 	}
 
+	&__renewal-line {
+		margin: variables.$grid-unit-10 0 0;
+	}
+
 	&__noscript {
 		margin: 0 0 variables.$grid-unit-10;
 	}

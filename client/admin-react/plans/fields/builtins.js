@@ -33,9 +33,12 @@
  * field from other code cannot keep its own data in either payload.
  */
 
-import { __ } from '@wordpress/i18n';
+import { __, sprintf } from '@wordpress/i18n';
 import { FrequencyEdit } from '../components/fields/frequency-field';
-import { ExpirationEdit } from '../components/fields/expiration-field';
+import {
+	ExpirationEdit,
+	MIN_LIMITED_PAYMENTS,
+} from '../components/fields/expiration-field';
 import { DiscountEdit } from '../components/fields/discount-field';
 import { formatFrequency, formatDiscount, formatExpiration } from '../format';
 
@@ -191,11 +194,16 @@ export function builtInFields() {
 				},
 			} ),
 			validate: ( formData ) =>
-				formData.expires && Number( formData.maxCycles ) < 1
+				formData.expires &&
+				Number( formData.maxCycles ) < MIN_LIMITED_PAYMENTS
 					? {
-							maxCycles: __(
-								'Total payments must be at least 1.',
-								'woocommerce-subscriptions-lite'
+							maxCycles: sprintf(
+								/* translators: %d: smallest number of payments allowed. */
+								__(
+									'Total payments must be at least %d.',
+									'woocommerce-subscriptions-lite'
+								),
+								MIN_LIMITED_PAYMENTS
 							),
 					  }
 					: null,

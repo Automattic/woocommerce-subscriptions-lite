@@ -16,4 +16,5 @@ export const fieldParts = {
 	cancellation_instructions: { Edit: TextWithReset },
 	disclosure: { Edit: TextWithReset },
 	agreement_sentence: { Edit: TextWithReset },
+	renewal_line: { Edit: TextWithReset },
 };

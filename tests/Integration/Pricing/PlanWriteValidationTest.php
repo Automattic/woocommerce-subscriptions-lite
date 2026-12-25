@@ -333,7 +333,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 					'interval'   => 1,
 					'max_cycles' => 0,
 				],
-				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ] ],
+				[ [ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ] ],
 			],
 			'string max cycles' => [
 				[
@@ -359,7 +359,7 @@ final class PlanWriteValidationTest extends LiteIntegrationTestCase {
 				],
 				[
 					[ 'out_of_bounds', 'billing_policy.interval', [ 'min' => 1 ] ],
-					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 1 ] ],
+					[ 'out_of_bounds', 'billing_policy.max_cycles', [ 'min' => 2 ] ],
 				],
 			],
 		];
