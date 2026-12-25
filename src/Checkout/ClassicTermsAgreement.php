@@ -25,37 +25,22 @@ final class ClassicTermsAgreement {
 
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-classic-checkout';
 
+	private const TEMPLATE = 'checkout/terms-agreement.php';
+
 	/**
 	 * Register the hooks.
 	 */
 	public static function register(): void {
-		$instance = new self();
-
-		add_action( 'woocommerce_before_checkout_form', [ $instance, 'enqueue_script' ] );
-		add_action( 'woocommerce_review_order_before_submit', [ $instance, 'print_terms_agreement' ] );
-	}
-
-	/**
-	 * Load the script that keeps the button's label in the sentence up to date. It loads for a
-	 * cart without a subscription too: the cart can change without a page load.
-	 */
-	public function enqueue_script(): void {
-		$asset_path = Package::get_path() . '/build/scripts/classic-checkout.asset.php';
-		$asset      = is_readable( $asset_path ) ? (array) require $asset_path : [];
-
-		wp_enqueue_script(
-			self::SCRIPT_HANDLE,
-			Package::get_url() . '/build/scripts/classic-checkout.js',
-			array_merge( $asset['dependencies'] ?? [], [ 'jquery' ] ),
-			$asset['version'] ?? Package::get_version(),
-			true
-		);
+		add_action( 'woocommerce_review_order_before_submit', [ new self(), 'print_terms_agreement' ] );
 	}
 
 	/**
 	 * Print the texts when the cart contains a subscription.
 	 */
 	public function print_terms_agreement(): void {
+		// For a cart without a subscription too: the cart can change without a page load.
+		self::enqueue_script();
+
 		$cart = WC()->cart;
 		if ( ! $cart instanceof WC_Cart || ! CartSubscriptions::has_subscriptions( $cart ) ) {
 			return;
@@ -64,13 +49,42 @@ final class ClassicTermsAgreement {
 		// The label WooCommerce gives the button, in woocommerce_checkout_payment().
 		// phpcs:ignore WordPress.WP.I18n.TextDomainMismatch, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's string and filter.
 		$order_button_label = (string) apply_filters( 'woocommerce_order_button_text', __( 'Place order', 'woocommerce' ) );
-		$order_button_html  = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( $order_button_label ) . '</span>';
 
-		echo '<div class="wc-subscriptions-lite-terms-agreement">';
-		foreach ( [ TermsAgreementTexts::DISCLOSURE, TermsAgreementTexts::AGREEMENT_SENTENCE ] as $text_id ) {
-			$html = str_replace( '[order_button]', $order_button_html, TermsAgreementTextRenderer::get_html( $text_id ) );
-			echo '<p>' . wp_kses_post( $html ) . '</p>';
-		}
-		echo '</div>';
+		wc_get_template(
+			self::TEMPLATE,
+			[
+				'disclosure'         => self::get_html( TermsAgreementTexts::DISCLOSURE, $order_button_label ),
+				'agreement_sentence' => self::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE, $order_button_label ),
+			],
+			'',
+			Package::get_path() . '/templates/'
+		);
+	}
+
+	/**
+	 * Get a text with the button's label in an element that the script updates.
+	 *
+	 * @param string $text_id            One of the {@see TermsAgreementTexts} constants.
+	 * @param string $order_button_label Label of the order button.
+	 */
+	private static function get_html( string $text_id, string $order_button_label ): string {
+		$order_button_html = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( $order_button_label ) . '</span>';
+
+		return str_replace( '[order_button]', $order_button_html, TermsAgreementTextRenderer::get_html( $text_id ) );
+	}
+
+	/**
+	 * Load the script that keeps the button's label in the texts up to date.
+	 */
+	private static function enqueue_script(): void {
+		$asset = Package::get_build_asset( 'scripts/classic-checkout' );
+
+		wp_enqueue_script(
+			self::SCRIPT_HANDLE,
+			Package::get_url() . '/build/scripts/classic-checkout.js',
+			$asset['dependencies'],
+			$asset['version'],
+			true
+		);
 	}
 }

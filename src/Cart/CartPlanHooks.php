@@ -341,12 +341,8 @@ final class CartPlanHooks {
 	 * Save the plan's terms on the order line item, so a later plan change does not reach
 	 * the order; consumed by `ContractCreationHandler`.
 	 *
-	 * Gated on the same {@see CartSubscriptions::get_item_plan()} resolution the pricing and
-	 * display use: a line whose plan no longer resolves is priced as one-time,
-	 * so it must not carry plan meta either (else the order would look like a
-	 * subscription the shopper was not charged for). The three consumers of a
-	 * line - price, order meta, and the Blocks subscription flag - stay in
-	 * agreement.
+	 * A line whose plan no longer exists is priced as one-time, so it gets no terms: the order
+	 * would look like a subscription the shopper was not charged for.
 	 *
 	 * @param \WC_Order_Item_Product $order_item    Order line item being created.
 	 * @param string                 $cart_item_key Cart item key, for the log.

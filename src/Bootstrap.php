@@ -92,7 +92,6 @@ final class Bootstrap {
 		// Cart/Checkout Blocks: expose per-item plan data on core's Store API and
 		// enqueue the checkout filters (frequency suffix + "Total due today"), and add the
 		// subscription terms to the Checkout block.
-		// Guarded so Lite still loads on WooCommerce builds without Blocks.
 		Cart\Blocks\StoreApiExtension::register();
 		Cart\Blocks\Integration::register();
 		Checkout\Blocks\TermsAgreementBlock::register();

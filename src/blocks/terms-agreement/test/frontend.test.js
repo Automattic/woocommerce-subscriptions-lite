@@ -24,7 +24,8 @@ jest.mock(
 		getSetting: ( name ) =>
 			( {
 				'woocommerce-subscriptions-lite-terms-agreement_data': {
-					disclosure: 'Renews. <a href="/account">Cancel</a>.',
+					disclosure:
+						'[order_button] renews. <a href="/account">Cancel</a>.',
 					agreement_sentence:
 						'By selecting [order_button], you agree. [order_button]!',
 				},
@@ -63,13 +64,16 @@ describe( 'terms agreement block', () => {
 		] );
 	} );
 
-	it( 'shows the disclosure, then the sentence with the plain label', () => {
+	it( 'shows the disclosure, then the sentence, both with the plain label', () => {
 		render( {
 			'woocommerce-subscriptions-lite': { has_subscriptions: true },
 		} );
 
 		const [ disclosure, sentence ] =
 			container.querySelectorAll( '.theme p' );
+		expect( disclosure.textContent ).toBe(
+			'<b>Pay</b> $& go renews. Cancel.'
+		);
 		expect( disclosure.querySelector( 'a' ).textContent ).toBe( 'Cancel' );
 		expect( sentence.textContent ).toBe(
 			'By selecting <b>Pay</b> $& go, you agree. <b>Pay</b> $& go!'

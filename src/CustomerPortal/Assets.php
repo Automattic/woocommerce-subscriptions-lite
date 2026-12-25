@@ -54,14 +54,12 @@ final class Assets {
 			return;
 		}
 
-		$build_url  = Package::get_url() . '/build/modules';
-		$build_path = Package::get_path() . '/build/modules';
-		$version    = Package::get_version();
+		$build_url = Package::get_url() . '/build/modules';
 
 		// The iAPI store is a script module; `@wordpress/interactivity` is its
 		// dependency, externalised by the build. Register + enqueue as a module
 		// so the Interactivity API runtime resolves it.
-		$asset = $this->read_asset_meta( $build_path . '/customer-portal.asset.php', $version );
+		$asset = Package::get_build_asset( 'modules/customer-portal' );
 		wp_register_script_module(
 			self::SCRIPT_MODULE_ID,
 			$build_url . '/customer-portal.js',
@@ -108,21 +106,5 @@ final class Assets {
 		}
 		return isset( $wp_query->query_vars[ Endpoints::LIST_ENDPOINT ] )
 			|| isset( $wp_query->query_vars[ Endpoints::DETAIL_ENDPOINT ] );
-	}
-
-	/**
-	 * Read the build's asset-meta file (dependencies + version), with a safe
-	 * fallback when the file is absent (e.g. before a build).
-	 *
-	 * @param string $asset_file Absolute path to the `*.asset.php` file.
-	 * @param string $fallback   Fallback version when the file is missing.
-	 * @return array{dependencies: array<int, string>, version: string}
-	 */
-	private function read_asset_meta( string $asset_file, string $fallback ): array {
-		$meta = is_readable( $asset_file ) ? require $asset_file : [];
-		return [
-			'dependencies' => isset( $meta['dependencies'] ) && is_array( $meta['dependencies'] ) ? $meta['dependencies'] : [],
-			'version'      => isset( $meta['version'] ) && is_string( $meta['version'] ) ? $meta['version'] : $fallback,
-		];
 	}
 }

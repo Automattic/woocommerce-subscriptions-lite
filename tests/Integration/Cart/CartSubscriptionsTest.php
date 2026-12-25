@@ -11,8 +11,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartSubscriptions;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 
 /**
@@ -20,35 +18,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class CartSubscriptionsTest extends LiteIntegrationTestCase {
 
-	/**
-	 * Start each test from an initialized, empty cart.
-	 */
-	public function set_up(): void {
-		parent::set_up();
-		wc_load_cart();
-		WC()->cart->empty_cart();
-	}
-
-	/**
-	 * Empty the cart between tests.
-	 */
-	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		unset( $_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
-		parent::tear_down();
-	}
-
-	/**
-	 * Add a new product to the cart.
-	 *
-	 * @param int|null $plan_id Plan, or null for a one-time purchase.
-	 */
-	private function add_to_cart( ?int $plan_id ): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = null === $plan_id ? '' : (string) $plan_id;
-		WC()->cart->add_to_cart( $product_id );
-	}
+	use FillsCart;
 
 	public function test_a_one_time_cart_has_no_subscriptions(): void {
 		$this->assertFalse( CartSubscriptions::has_subscriptions( WC()->cart ), 'Empty cart.' );
@@ -69,15 +39,30 @@ final class CartSubscriptionsTest extends LiteIntegrationTestCase {
 		$this->assertTrue( CartSubscriptions::has_subscriptions( WC()->cart ) );
 	}
 
-	public function test_an_unreadable_plan_does_not_hide_the_next_subscription(): void {
-		$plan_id = (int) $this->make_plan()->get_id();
-		$this->add_to_cart( $plan_id );
-		$this->add_to_cart( $plan_id );
+	public function test_an_item_priced_as_one_time_is_no_subscription(): void {
+		$deleted_plan_id = (int) $this->make_plan()->get_id();
+		$this->add_to_cart( $deleted_plan_id );
+		$unusable_plan_id = (int) $this->make_plan()->get_id();
+		$this->add_to_cart( $unusable_plan_id );
+		$this->assertTrue( CartSubscriptions::has_subscriptions( WC()->cart ) );
+
+		$this->delete_plan( $deleted_plan_id );
+		$billing_policy = [
+			'period'   => 'month',
+			'interval' => '1',
+		];
+		$this->update_plan_unvalidated( $unusable_plan_id, [ 'billing_policy' => $billing_policy ] );
+
+		$this->assertFalse( CartSubscriptions::has_subscriptions( WC()->cart ) );
+	}
+
+	public function test_an_item_whose_plan_cannot_be_read_counts(): void {
+		$this->add_to_cart( (int) $this->make_plan()->get_id() );
 		$this->capture_log();
 
 		$this->fail_next_query( self::plan_read() );
 
-		$this->assertTrue( CartSubscriptions::has_subscriptions( WC()->cart ) );
+		$this->assertTrue( CartSubscriptions::has_subscriptions( WC()->cart ), 'The shopper must see the subscription terms.' );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The failed read is logged.' );
 	}
 

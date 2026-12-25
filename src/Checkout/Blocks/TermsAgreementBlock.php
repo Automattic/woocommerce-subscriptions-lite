@@ -30,13 +30,9 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	private const EDITOR_SCRIPT_HANDLE = 'wc-subscriptions-lite-terms-agreement-block-editor';
 
 	/**
-	 * Register the integration with the Checkout block, if WooCommerce Blocks is present.
+	 * Register the integration with the Checkout block.
 	 */
 	public static function register(): void {
-		if ( ! interface_exists( IntegrationInterface::class ) ) {
-			return;
-		}
-
 		$instance = new self();
 
 		add_action(
@@ -56,18 +52,18 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Register the block with its scripts and style.
+	 * Register the block with its script and style. The editor's script is registered only on the
+	 * screens with a block editor.
 	 */
 	public function initialize(): void {
 		self::register_script( self::SCRIPT_HANDLE, 'terms-agreement-block' );
-		self::register_script( self::EDITOR_SCRIPT_HANDLE, 'terms-agreement-block-editor' );
+		add_action( 'enqueue_block_editor_assets', [ $this, 'register_editor_script' ] );
 
-		$style = self::get_asset( 'terms-agreement-block' );
 		wp_register_style(
 			self::SCRIPT_HANDLE,
 			Package::get_url() . '/build/scripts/style-terms-agreement-block.css',
 			[],
-			$style['version']
+			Package::get_build_asset( 'scripts/terms-agreement-block' )['version']
 		);
 		wp_style_add_data( self::SCRIPT_HANDLE, 'rtl', 'replace' );
 
@@ -81,8 +77,9 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Lock the block that WordPress adds, so it is not deleted by accident. The merchant can unlock
-	 * it. The block type has no lock of its own: WooCommerce puts a block of a locked type back.
+	 * Lock the block that WordPress adds, so it cannot be deleted. The merchant can move or hide it;
+	 * block.json turns "Unlock" off. The lock is not the block type's default: WooCommerce adds a
+	 * block of a locked type itself, after the order button.
 	 *
 	 * The argument is untyped and checked here, because a filter guarantees no types.
 	 *
@@ -140,30 +137,21 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Register a script from the build output.
-	 *
-	 * @param string $handle Script handle.
-	 * @param string $entry  Name of the build entry.
+	 * Register the editor's script.
 	 */
-	private static function register_script( string $handle, string $entry ): void {
-		$asset = self::get_asset( $entry );
-
-		wp_register_script( $handle, Package::get_url() . "/build/scripts/{$entry}.js", $asset['dependencies'], $asset['version'], true );
+	public function register_editor_script(): void {
+		self::register_script( self::EDITOR_SCRIPT_HANDLE, 'terms-agreement-block-editor' );
 	}
 
 	/**
-	 * Get the dependencies and the version of a build entry.
+	 * Register a script from the build output.
 	 *
-	 * @param string $entry Name of the build entry.
-	 * @return array{dependencies: string[], version: string}
+	 * @param string $handle Script handle.
+	 * @param string $name   Name of the script in the build.
 	 */
-	private static function get_asset( string $entry ): array {
-		$asset_path = Package::get_path() . "/build/scripts/{$entry}.asset.php";
-		$asset      = is_readable( $asset_path ) ? (array) require $asset_path : [];
+	private static function register_script( string $handle, string $name ): void {
+		$asset = Package::get_build_asset( 'scripts/' . $name );
 
-		return [
-			'dependencies' => $asset['dependencies'] ?? [],
-			'version'      => (string) ( $asset['version'] ?? Package::get_version() ),
-		];
+		wp_register_script( $handle, Package::get_url() . "/build/scripts/{$name}.js", $asset['dependencies'], $asset['version'], true );
 	}
 }

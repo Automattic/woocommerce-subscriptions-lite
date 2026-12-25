@@ -237,22 +237,20 @@ final class PlanPicker {
 	 * or style enqueued while the page body renders prints in the footer.
 	 */
 	private static function enqueue(): void {
-		$asset_path = Package::get_path() . '/build/modules/plan-picker-view.asset.php';
-		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
-		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
+		$asset = Package::get_build_asset( 'modules/plan-picker-view' );
 
 		wp_enqueue_script_module(
 			self::MODULE_ID,
 			Package::get_url() . '/build/modules/plan-picker-view.js',
-			isset( $asset['dependencies'] ) ? (array) $asset['dependencies'] : [],
-			$version
+			$asset['dependencies'],
+			$asset['version']
 		);
 
 		wp_enqueue_style(
 			self::STYLE_HANDLE,
 			Package::get_url() . '/build/modules/style-plan-picker-view.css',
 			[],
-			$version
+			$asset['version']
 		);
 		wp_style_add_data( self::STYLE_HANDLE, 'rtl', 'replace' );
 	}

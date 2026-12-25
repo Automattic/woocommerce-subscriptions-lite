@@ -37,20 +37,19 @@ final class CartSubscriptions {
 	}
 
 	/**
-	 * Whether the cart contains a subscription. An item whose plan cannot be read does not count:
-	 * checkout is refused for it ({@see CartPlanHooks::check_cart_items()}).
+	 * Whether the cart contains a subscription. An item whose plan cannot be read counts: the
+	 * shopper must see the subscription terms before an order that may contain one.
 	 *
 	 * @param WC_Cart $cart Cart.
 	 */
 	public static function has_subscriptions( WC_Cart $cart ): bool {
 		foreach ( $cart->get_cart() as $cart_item_key => $cart_item ) {
 			try {
-				$plan = self::get_item_plan( $cart_item );
+				if ( null !== self::get_item_plan( $cart_item ) ) {
+					return true;
+				}
 			} catch ( RuntimeException $e ) {
 				PlanReadFailureLog::log( (string) $cart_item_key, sprintf( 'CartSubscriptions: failed to read the plan of cart item %s', $cart_item_key ), $e );
-				continue;
-			}
-			if ( $plan instanceof PlanView ) {
 				return true;
 			}
 		}
