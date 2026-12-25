@@ -10,7 +10,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout\Blocks;
 
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks\TermsAgreementBlock;
-use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WP_Block_Type_Registry;
 use WP_REST_Request;
