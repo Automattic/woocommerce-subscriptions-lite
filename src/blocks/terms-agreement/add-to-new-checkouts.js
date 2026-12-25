@@ -12,6 +12,7 @@ export function addToNewCheckouts() {
 
 	subscribe( () => {
 		const {
+			canInsertBlockType,
 			getBlockAttributes,
 			getBlockIndex,
 			getBlockRootClientId,
@@ -22,9 +23,6 @@ export function addToNewCheckouts() {
 		getBlocksByName( 'woocommerce/checkout-actions-block' )
 			.filter( ( clientId ) => ! checkedClientIds.has( clientId ) )
 			.forEach( ( clientId ) => {
-				// Each one is checked once, so a block that the merchant deletes stays deleted.
-				checkedClientIds.add( clientId );
-
 				const parentClientId = getBlockRootClientId( clientId );
 				const hasBlock = getBlocks( parentClientId ).some(
 					( { name } ) => name === metadata.name
@@ -32,7 +30,18 @@ export function addToNewCheckouts() {
 				const isRecorded = getBlockAttributes(
 					clientId
 				).metadata?.ignoredHookedBlocks?.includes( metadata.name );
-				if ( hasBlock || isRecorded ) {
+				const isNeeded = ! hasBlock && ! isRecorded;
+				if (
+					isNeeded &&
+					! canInsertBlockType( metadata.name, parentClientId )
+				) {
+					// A pasted checkout takes new blocks only after it is on the screen: check it again then.
+					return;
+				}
+
+				// Each one is checked once, so a block that the merchant deletes stays deleted.
+				checkedClientIds.add( clientId );
+				if ( ! isNeeded ) {
 					return;
 				}
 

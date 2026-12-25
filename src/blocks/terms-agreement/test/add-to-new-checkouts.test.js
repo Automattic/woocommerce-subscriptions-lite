@@ -4,7 +4,12 @@
 
 import { addToNewCheckouts } from '../add-to-new-checkouts';
 
-const mockEditor = { blocks: {}, listeners: [], inserted: [] };
+const mockEditor = {
+	blocks: [],
+	listeners: [],
+	inserted: [],
+	isReady: true,
+};
 
 jest.mock( '@wordpress/block-editor', () => ( { store: 'editor' } ), {
 	virtual: true,
@@ -17,6 +22,7 @@ jest.mock(
 jest.mock( '@wordpress/data', () => ( {
 	subscribe: ( listener ) => mockEditor.listeners.push( listener ),
 	select: () => ( {
+		canInsertBlockType: () => mockEditor.isReady,
 		getBlocksByName: ( name ) =>
 			mockEditor.blocks
 				.filter( ( b ) => b.name === name )
@@ -30,7 +36,11 @@ jest.mock( '@wordpress/data', () => ( {
 		getBlockRootClientId: () => 'fields',
 	} ),
 	dispatch: () => ( {
+		// As the real store: a block that cannot be inserted is dropped silently.
 		insertBlock: ( block, index, parentClientId ) => {
+			if ( ! mockEditor.isReady ) {
+				return;
+			}
 			mockEditor.inserted.push( { block, index, parentClientId } );
 			mockEditor.blocks.splice( index, 0, {
 				clientId: 'terms',
@@ -71,6 +81,7 @@ describe( 'addToNewCheckouts', () => {
 		mockEditor.blocks = [];
 		mockEditor.listeners = [];
 		mockEditor.inserted = [];
+		mockEditor.isReady = true;
 		addToNewCheckouts();
 	} );
 
@@ -87,6 +98,18 @@ describe( 'addToNewCheckouts', () => {
 				parentClientId: 'fields',
 			},
 		] );
+	} );
+
+	it( 'adds the block to a pasted checkout once it takes new blocks', () => {
+		mockEditor.isReady = false;
+		setBlocks( [ payment, actions ] );
+		expect( mockEditor.inserted ).toEqual( [] );
+
+		mockEditor.isReady = true;
+		mockEditor.notify();
+		mockEditor.notify();
+
+		expect( mockEditor.inserted ).toHaveLength( 1 );
 	} );
 
 	it( 'does not bring back a block that the merchant deletes', () => {
