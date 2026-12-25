@@ -1,24 +1,23 @@
 <?php
 /**
- * RowActionController - the admin-post handlers behind the Renew now and Cancel
- * actions on the subscriptions list and detail page.
+ * RowActionController - the admin-post handlers behind the Renew now, Suspend and
+ * Cancel actions on the subscriptions list and detail page.
  *
  * Each action POSTs to `admin-post.php`; the request entry point authenticates
  * the request (capability and a POST nonce verified with `check_admin_referer()`),
- * runs Lite's renewal ({@see RenewalProcessor::renew_now()}) or cancel
- * ({@see Cancellation}), queues a flash notice, and redirects back to the page the
- * action was triggered from (the detail page or the list), not a fixed destination. An
- * action refused because another operation holds the subscription's lock gets an
- * "operation in progress" notice.
+ * runs Lite's renewal ({@see RenewalProcessor::renew_now()}), suspension
+ * ({@see Suspension}) or cancel ({@see Cancellation}), queues a flash notice, and
+ * redirects back to the page the action was triggered from (the detail page or the
+ * list), not a fixed destination. An action refused because another operation holds the
+ * subscription's lock gets an "operation in progress" notice.
  *
- * The decision logic ({@see self::handle_renew_now()}, {@see self::handle_cancel()})
- * is separated from the request plumbing ({@see self::renew_now_request()},
- * {@see self::cancel_request()}) so its branches are testable without a request:
- * the `handle_*` methods take a plain params array and return a
- * {@see RowActionResult}; the `*_request` methods read `$_POST`,
- * verify the nonce, run the decision, flash, and redirect. The nonce is enforced at
- * the request boundary (a hard `check_admin_referer()` gate) rather than in the
- * decision method, so it never rides in a URL.
+ * The decision logic (the `handle_*` methods) is separated from the request plumbing
+ * (the `*_request` methods) so its branches are testable without a request: the
+ * `handle_*` methods take a plain params array and return a {@see RowActionResult}; the
+ * `*_request` methods read `$_POST`, verify the nonce, run the decision, flash, and
+ * redirect. The nonce is enforced at the request boundary (a hard
+ * `check_admin_referer()` gate) rather than in the decision method, so it never rides
+ * in a URL.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Admin
  */
@@ -37,6 +36,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 
@@ -54,6 +55,7 @@ final class RowActionController {
 	public static function register(): void {
 		$instance = new self();
 		add_action( 'admin_post_' . PageController::ACTION_RENEW_NOW, [ $instance, 'renew_now_request' ] );
+		add_action( 'admin_post_' . PageController::ACTION_SUSPEND, [ $instance, 'suspend_request' ] );
 		add_action( 'admin_post_' . PageController::ACTION_CANCEL, [ $instance, 'cancel_request' ] );
 	}
 
@@ -72,6 +74,22 @@ final class RowActionController {
 		check_admin_referer( PageController::get_renewal_nonce_action( $params ) );
 
 		$result = $this->handle_renew_now( $params );
+
+		$this->guard_or_flash( $result );
+
+		wp_safe_redirect( $this->redirect_target( wp_get_referer() ) );
+		exit;
+	}
+
+	/**
+	 * Request entry point for "Suspend": read POST, verify the nonce, run, flash,
+	 * redirect.
+	 */
+	public function suspend_request(): void {
+		$contract_id = $this->get_posted_id( 'contract_id' );
+		check_admin_referer( PageController::ACTION_SUSPEND . '_' . $contract_id );
+
+		$result = $this->handle_suspend( [ 'contract_id' => $contract_id ] );
 
 		$this->guard_or_flash( $result );
 
@@ -238,6 +256,55 @@ final class RowActionController {
 	}
 
 	/**
+	 * Decide and perform an immediate "Suspend".
+	 *
+	 * Guard order: capability, then a valid contract id, then the suspension. A status
+	 * it does not allow (the subscription changed since the page was loaded) is a notice,
+	 * not a logged failure. Any other throwable is logged in full and surfaced as a
+	 * generic error outcome.
+	 *
+	 * @param array<string, mixed> $params Request params: `contract_id`.
+	 * @return RowActionResult The outcome.
+	 */
+	public function handle_suspend( array $params ): RowActionResult {
+		$contract_id = is_int( $params['contract_id'] ?? null ) ? $params['contract_id'] : 0;
+
+		$denied = $this->authorize( $contract_id );
+		if ( null !== $denied ) {
+			return $denied;
+		}
+
+		try {
+			$suspended = ( new Suspension() )->suspend( $contract_id );
+		} catch ( LifecycleNotAllowedException $e ) {
+			return RowActionResult::failed( __( 'Only an active subscription can be suspended.', 'woocommerce-subscriptions-lite' ) );
+		} catch ( ContractLockedException $e ) {
+			$suspended = HeldLocks::get_refused_conflict( $e );
+		} catch ( Throwable $e ) {
+			$this->log_failure( 'suspend', $contract_id, $e );
+			return RowActionResult::failed(
+				__( 'The subscription could not be suspended. Check the WooCommerce logs for details.', 'woocommerce-subscriptions-lite' )
+			);
+		}
+
+		if ( $suspended instanceof WP_Error ) {
+			return self::get_lock_conflict_result( $suspended );
+		}
+
+		if ( null === $suspended ) {
+			return RowActionResult::failed( __( 'Subscription not found.', 'woocommerce-subscriptions-lite' ) );
+		}
+
+		return RowActionResult::success(
+			sprintf(
+				/* translators: %d: subscription number. */
+				__( 'Subscription #%d suspended.', 'woocommerce-subscriptions-lite' ),
+				$contract_id
+			)
+		);
+	}
+
+	/**
 	 * Decide and perform an immediate "Cancel".
 	 *
 	 * Guard order: capability, then a valid contract id, then the cancel. A null
@@ -317,7 +384,7 @@ final class RowActionController {
 	/**
 	 * Log a failed action with its full exception for the merchant to inspect.
 	 *
-	 * @param string    $action      `renew` or `cancel`.
+	 * @param string    $action      `renew`, `suspend` or `cancel`.
 	 * @param int       $contract_id Target contract id.
 	 * @param Throwable $e           The caught exception.
 	 */
@@ -349,7 +416,7 @@ final class RowActionController {
 
 	/**
 	 * Where to send the merchant back after an action: the page the action was
-	 * triggered from - the detail page or the list - so a Renew now / Cancel on the
+	 * triggered from - the detail page or the list - so an action on the
 	 * detail page returns there instead of bouncing to the list. The origin is the
 	 * `_wp_http_referer` the action form carries (added by `wp_nonce_field()`), read
 	 * via `wp_get_referer()`; it falls back to the list when no local referer is

@@ -109,6 +109,11 @@ final class Settlement {
 	private const PAYABLE_CYCLE_STATUSES = [ CycleStatus::PENDING, CycleStatus::PROCESSING, CycleStatus::FAILED ];
 
 	/**
+	 * Contract statuses whose schedule a paid renewal re-arms; in any other one only the payment is recorded.
+	 */
+	private const RENEWING_CONTRACT_STATUSES = [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ];
+
+	/**
 	 * Bind the order status listeners.
 	 */
 	public static function register(): void {
@@ -608,7 +613,8 @@ final class Settlement {
 			}
 
 			// A replay can finish an interrupted contract update only for the newest cycle.
-			if ( ! self::is_head( $cycle ) || ! Cycles::needs_payment_recovery( $contract, $cycle ) ) {
+			$needs_recovery = Cycles::needs_payment_recovery( $contract, $cycle ) || self::is_payment_unrecorded( $order, $contract );
+			if ( ! self::is_head( $cycle ) || ! $needs_recovery ) {
 				self::record_paid_entry( $cycle );
 				return;
 			}
@@ -681,7 +687,7 @@ final class Settlement {
 		$contract_id  = $contract->get_id();
 		$status       = $contract->get_status();
 
-		if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
+		if ( ! in_array( $status, self::RENEWING_CONTRACT_STATUSES, true ) ) {
 			Contracts::update(
 				$contract_id,
 				[
@@ -723,6 +729,25 @@ final class Settlement {
 		}
 
 		return null !== $active_contract && ContractStatus::PAST_DUE === $status;
+	}
+
+	/**
+	 * Whether a contract that no longer renews is missing the payment of its newest cycle's
+	 * order. Its schedule cannot tell, so the order's paid date is compared with the last payment;
+	 * an order without a paid date never counts, because there is nothing to compare.
+	 *
+	 * @param WC_Order     $order    The paid order.
+	 * @param ContractView $contract The contract.
+	 */
+	private static function is_payment_unrecorded( WC_Order $order, ContractView $contract ): bool {
+		$date_paid = $order->get_date_paid();
+		if ( null === $date_paid || in_array( $contract->get_status(), self::RENEWING_CONTRACT_STATUSES, true ) ) {
+			return false;
+		}
+
+		$last_payment = $contract->get_last_payment_gmt();
+
+		return null === $last_payment || $last_payment < gmdate( 'Y-m-d H:i:s', $date_paid->getTimestamp() );
 	}
 
 	/**

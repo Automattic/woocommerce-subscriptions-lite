@@ -2,15 +2,13 @@
 /**
  * PageController - the WooCommerce > Subscriptions admin page.
  *
- * Registers the submenu under WooCommerce, enqueues the page's one stylesheet,
- * and dispatches between the list view and the contract detail view. It also
- * owns the per-user flash-notice plumbing the row-action handlers post their
- * outcomes through, and the URL/action-name constants those handlers and the
- * list table share so the page chrome and the handlers stay aligned.
+ * Registers the submenu under WooCommerce, enqueues the page's script and
+ * stylesheet, and dispatches between the list view and the contract detail view.
+ * It also owns the per-user flash-notice plumbing the row-action handlers post
+ * their outcomes through, the action forms both views offer, and the
+ * URL/action-name constants shared with those handlers.
  *
- * Reads go through the engine's public API and the cancel write through Lite's
- * {@see \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation}; this class
- * touches no engine internals.
+ * Reads go through the engine's public API; this class touches no engine internals.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Admin
  */
@@ -22,8 +20,11 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
 
@@ -56,6 +57,11 @@ final class PageController {
 	const ACTION_RENEW_NOW = 'woocommerce_subscriptions_lite_renew_now';
 
 	/**
+	 * `admin-post.php` action for the "Suspend" row action.
+	 */
+	const ACTION_SUSPEND = 'woocommerce_subscriptions_lite_suspend_admin';
+
+	/**
 	 * `admin-post.php` action for the "Cancel" row action.
 	 */
 	const ACTION_CANCEL = 'woocommerce_subscriptions_lite_cancel_admin';
@@ -83,7 +89,7 @@ final class PageController {
 	 *
 	 * Hooked on `admin_menu` so it runs after WooCommerce has set up its menu
 	 * root. Enqueues assets via the page-specific `admin_print_styles-<hook>`
-	 * so the stylesheet loads only on this screen.
+	 * so the script and stylesheet load only on this screen.
 	 */
 	public static function register_menu(): void {
 		$hook = add_submenu_page(
@@ -123,10 +129,12 @@ final class PageController {
 	}
 
 	/**
-	 * Enqueue the admin stylesheet. Fires only on this page's screen.
+	 * Enqueue the admin script and stylesheet. Runs only on this page's screen and, through
+	 * {@see ProductPlansPanel::enqueue_assets()}, on the product edit screens.
 	 *
-	 * Loads the compiled stylesheet from `build/` (authored as SCSS, built by
-	 * wp-scripts) and versions it from the generated asset manifest. The
+	 * Loads the compiled assets from `build/` (built by wp-scripts) and versions
+	 * them from the generated asset manifest. The script drives the confirmation
+	 * dialog ({@see self::render_confirm_dialog()}). The stylesheet's
 	 * `woocommerce_admin_styles` dependency pulls in WooCommerce's order-status
 	 * badge chrome - WooCommerce registers that handle on every admin page but
 	 * only enqueues it on its own screens, so naming it here loads it on this
@@ -136,6 +144,14 @@ final class PageController {
 		$asset_path = Package::get_path() . '/build/scripts/admin-php.asset.php';
 		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
 		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
+
+		wp_enqueue_script(
+			'wc-subscriptions-lite-admin-php',
+			Package::get_url() . '/build/scripts/admin-php.js',
+			isset( $asset['dependencies'] ) ? (array) $asset['dependencies'] : [],
+			$version,
+			true
+		);
 
 		// @wordpress/scripts extracts the SCSS imported from the admin entry to
 		// `style-admin-php.css` (the `style-` prefix is its convention for an entry's
@@ -177,7 +193,7 @@ final class PageController {
 				return '';
 			}
 
-			return self::action_form( self::ACTION_RENEW_NOW, $contract, __( 'Renew now', 'woocommerce-subscriptions-lite' ), 'button-link', '', $head );
+			return self::action_form( self::ACTION_RENEW_NOW, $contract, __( 'Renew now', 'woocommerce-subscriptions-lite' ), 'button-link', '', '', $head );
 		} catch ( Throwable $e ) {
 			wc_get_logger()->error(
 				'Admin renewal form could not be loaded for #' . $contract->get_id() . ': ' . $e->getMessage(),
@@ -188,6 +204,50 @@ final class PageController {
 			);
 			return '';
 		}
+	}
+
+	/**
+	 * Offer an immediate suspension of an active subscription.
+	 *
+	 * @param ContractView $contract Subscription on the list or detail screen.
+	 */
+	public static function get_suspend_form( ContractView $contract ): string {
+		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug() || ! Suspension::can_suspend( $contract->get_status() ) ) {
+			return '';
+		}
+
+		return self::action_form(
+			self::ACTION_SUSPEND,
+			$contract,
+			__( 'Suspend', 'woocommerce-subscriptions-lite' ),
+			'button-link',
+			__( 'This suspends the subscription immediately. It will not renew while it is suspended.', 'woocommerce-subscriptions-lite' ),
+			__( 'Suspend subscription', 'woocommerce-subscriptions-lite' )
+		);
+	}
+
+	/**
+	 * Offer an immediate cancellation where the status allows. A subscription whose
+	 * status is hidden from the screens (a draft) gets no form.
+	 *
+	 * @param ContractView $contract Subscription on the list or detail screen.
+	 */
+	public static function get_cancel_form( ContractView $contract ): string {
+		$status = $contract->get_status();
+		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug()
+			|| ! isset( SubscriptionStatuses::get_labels()[ $status ] )
+			|| ! Cancellation::can_cancel( $status ) ) {
+			return '';
+		}
+
+		return self::action_form(
+			self::ACTION_CANCEL,
+			$contract,
+			__( 'Cancel', 'woocommerce-subscriptions-lite' ),
+			'button-link wc-subs-lite-cancel-link',
+			__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' ),
+			__( 'Cancel subscription', 'woocommerce-subscriptions-lite' )
+		);
 	}
 
 	/**
@@ -210,14 +270,15 @@ final class PageController {
 	/**
 	 * Self-contained POST form for a state change on the list or detail screen.
 	 *
-	 * @param string         $action        One of the ACTION_* constants.
-	 * @param ContractView   $contract      Target subscription.
-	 * @param string         $label         Translated button label.
-	 * @param string         $button_class  CSS classes for the button.
-	 * @param string         $confirm       Optional confirmation prompt.
-	 * @param CycleView|null $renewal_cycle Displayed billing cycle for Renew now.
+	 * @param string         $action         One of the ACTION_* constants.
+	 * @param ContractView   $contract       Target subscription.
+	 * @param string         $label          Translated button label.
+	 * @param string         $button_class   CSS classes for the button.
+	 * @param string         $confirm        Optional confirmation prompt.
+	 * @param string         $confirm_button Label of the prompt's confirm button; required with a prompt.
+	 * @param CycleView|null $renewal_cycle  Displayed billing cycle for Renew now.
 	 */
-	public static function action_form( string $action, ContractView $contract, string $label, string $button_class = 'button-link', string $confirm = '', ?CycleView $renewal_cycle = null ): string {
+	private static function action_form( string $action, ContractView $contract, string $label, string $button_class = 'button-link', string $confirm = '', string $confirm_button = '', ?CycleView $renewal_cycle = null ): string {
 		$fields       = [ 'contract_id' => $contract->get_id() ];
 		$nonce_action = $action . '_' . $contract->get_id();
 		if ( self::ACTION_RENEW_NOW === $action ) {
@@ -240,7 +301,7 @@ final class PageController {
 		return sprintf(
 			'<form class="wc-subs-lite-action-form" method="post" action="%1$s"%2$s>%3$s<button type="submit" class="%4$s">%5$s</button></form>',
 			esc_url( admin_url( 'admin-post.php' ) ),
-			'' !== $confirm ? sprintf( ' data-confirm="%s"', esc_attr( $confirm ) ) : '',
+			'' !== $confirm ? sprintf( ' data-wcsl-confirm="%1$s" data-wcsl-confirm-button="%2$s"', esc_attr( $confirm ), esc_attr( $confirm_button ) ) : '',
 			$inputs,
 			esc_attr( $button_class ),
 			esc_html( $label )
@@ -271,8 +332,8 @@ final class PageController {
 			self::render_list_view();
 		}
 
-		// The inline confirm script drives the Cancel links on both views.
-		self::render_confirm_script();
+		// One dialog serves the Suspend and Cancel links on both views.
+		self::render_confirm_dialog();
 	}
 
 	/**
@@ -302,7 +363,7 @@ final class PageController {
 			<?php
 			// The search box is its own GET form ABOVE the table, carrying the page
 			// slug and the active status view. The table is left unwrapped so the
-			// per-row Renew now / Cancel POST forms are never nested inside a GET form
+			// per-row action POST forms are never nested inside a GET form
 			// (invalid HTML). Sort, pagination and view links are query-arg links, so
 			// they carry the search/status state without a wrapping form.
 			//
@@ -399,27 +460,22 @@ final class PageController {
 	}
 
 	/**
-	 * Inline confirm for destructive action forms.
+	 * The confirmation dialog of the action forms that carry a prompt.
 	 *
-	 * Cancel is immediate, so its POST form gets a `window.confirm()` gate
-	 * carrying the form's own copy (via `data-confirm`) on submit. Kept inline
-	 * and dependency-free: a single short script for one page, no enqueue chain.
-	 * Forms without the attribute (Renew now) and the plain View link submit or
-	 * navigate normally.
+	 * `client/admin-php/confirm-dialog.js` fills it from the submitted form's
+	 * `data-wcsl-confirm` and `data-wcsl-confirm-button`, and submits the form once
+	 * the merchant confirms. "Go back" comes first, so the dialog opens with the
+	 * safe choice focused. Without JavaScript the forms submit directly.
 	 */
-	private static function render_confirm_script(): void {
+	private static function render_confirm_dialog(): void {
 		?>
-		<script>
-		( function () {
-			document.querySelectorAll( 'form[data-confirm]' ).forEach( function ( form ) {
-				form.addEventListener( 'submit', function ( event ) {
-					if ( ! window.confirm( form.getAttribute( 'data-confirm' ) ) ) {
-						event.preventDefault();
-					}
-				} );
-			} );
-		} )();
-		</script>
+		<dialog class="wc-subs-lite-confirm-dialog" aria-labelledby="woocommerce_subscriptions_lite_confirm_message">
+			<p id="woocommerce_subscriptions_lite_confirm_message" data-wcsl-confirm-message></p>
+			<div class="wc-subs-lite-confirm-dialog-actions">
+				<button type="button" class="button" data-wcsl-confirm-back><?php esc_html_e( 'Go back', 'woocommerce-subscriptions-lite' ); ?></button>
+				<button type="button" class="button button-primary" data-wcsl-confirm-submit></button>
+			</div>
+		</dialog>
 		<?php
 	}
 }

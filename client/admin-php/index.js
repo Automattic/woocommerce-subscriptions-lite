@@ -7,4 +7,5 @@
  * not render its markup do no work.
  */
 import './style.scss';
+import './confirm-dialog';
 import './product-plans-panel';

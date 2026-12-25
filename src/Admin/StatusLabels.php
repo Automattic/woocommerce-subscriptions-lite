@@ -19,6 +19,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Eraser;
 
 defined( 'ABSPATH' ) || exit;
@@ -61,6 +62,8 @@ final class StatusLabels {
 				return __( 'Subscription became past due', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_REACTIVATED:
 				return __( 'Subscription reactivated', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_SUSPENDED:
+				return __( 'Subscription suspended', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_CANCELLED:
 				return __( 'Subscription cancelled', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_CANCELLATION_SCHEDULED:
@@ -95,6 +98,8 @@ final class StatusLabels {
 				return __( 'checkout', 'woocommerce-subscriptions-lite' );
 			case Cancellation::OPERATION:
 				return __( 'cancellation', 'woocommerce-subscriptions-lite' );
+			case Suspension::OPERATION:
+				return __( 'suspension', 'woocommerce-subscriptions-lite' );
 			case Eraser::OPERATION:
 				return __( 'personal data erasure', 'woocommerce-subscriptions-lite' );
 			default:

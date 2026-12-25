@@ -20,6 +20,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -1269,6 +1270,118 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
 		$this->assertGreaterThanOrEqual( (string) $this->head( $contract_id )->get_ends_at_gmt(), (string) $contract->get_next_payment_gmt() );
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired );
+	}
+
+	/**
+	 * Pay a renewal order whose contract write fails after its cycle was billed: a retry is
+	 * pending and the contract still shows the earlier payment.
+	 *
+	 * @return array{0: int, 1: WC_Order}
+	 */
+	private function seed_half_recorded_payment(): array {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->pay( $order );
+		$this->fail_next_query( '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`/' );
+
+		( new Settlement() )->handle_order( $order->get_id() );
+
+		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
+		$this->assertNotSame( '2026-02-16 10:00:00', $this->get_contract( $contract_id )->get_last_payment_gmt() );
+		$this->assertCount( 1, $this->pending_retries( $order->get_id() ) );
+		$this->assertSame( [], $this->fired );
+
+		return [ $contract_id, $order ];
+	}
+
+	/**
+	 * Retry the order's settlement and check that it records the payment once and changes nothing
+	 * else, then that another replay leaves the contract alone.
+	 *
+	 * @param int      $contract_id The stopped contract.
+	 * @param WC_Order $order       Its paid renewal order.
+	 */
+	private function assert_retry_records_the_payment_once( int $contract_id, WC_Order $order ): void {
+		$this->support_engine_charges( 'cod' );
+		$before = $this->get_contract( $contract_id );
+
+		( new Settlement() )->retry( $order->get_id(), true );
+		$recorded = $this->get_contract( $contract_id );
+		( new Settlement() )->retry( $order->get_id(), true );
+		$replayed = $this->get_contract( $contract_id );
+
+		$this->assertSame( '2026-02-16 10:00:00', $recorded->get_last_payment_gmt() );
+		$this->assertSame( $before->get_status(), $recorded->get_status() );
+		$this->assertSame( $before->get_next_payment_gmt(), $recorded->get_next_payment_gmt() );
+		$this->assertEquals( $recorded, $replayed, 'Another replay writes nothing.' );
+		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID ) );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_REACTIVATED ) );
+		$this->assertSame( 0, $this->charge_count() );
+	}
+
+	public function test_a_half_recorded_payment_is_completed_after_the_merchant_suspends(): void {
+		[ $contract_id, $order ] = $this->seed_half_recorded_payment();
+		Contracts::update(
+			$contract_id,
+			[
+				'extension_slug'   => Package::EXTENSION_SLUG,
+				'last_payment_gmt' => '2026-01-15 00:00:00', // The previous period's payment.
+			]
+		);
+		( new Suspension() )->suspend( $contract_id );
+
+		$this->assert_retry_records_the_payment_once( $contract_id, $order );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+	}
+
+	/**
+	 * @testWith ["pending-cancellation"]
+	 *           ["cancelled"]
+	 *           ["expired"]
+	 *
+	 * @param string $status Status of a contract that no longer renews.
+	 */
+	public function test_a_half_recorded_payment_is_completed_on_a_contract_that_stopped_renewing( string $status ): void {
+		[ $contract_id, $order ] = $this->seed_half_recorded_payment();
+		$this->force_contract_status( $contract_id, $status );
+
+		$this->assert_retry_records_the_payment_once( $contract_id, $order );
+	}
+
+	public function test_a_half_recorded_payment_without_a_paid_date_is_not_replayed_on_a_stopped_contract(): void {
+		[ $contract_id, $order ] = $this->seed_half_recorded_payment();
+		$order->set_date_paid( null );
+		$order->save();
+		( new Suspension() )->suspend( $contract_id );
+		$before = $this->get_contract( $contract_id );
+
+		( new Settlement() )->retry( $order->get_id(), true );
+
+		$this->assertNull( wc_get_order( $order->get_id() )->get_date_paid() );
+		$this->assertSame( $before->get_last_payment_gmt(), $this->get_contract( $contract_id )->get_last_payment_gmt() );
+		$this->assertSame( [], $this->fired );
+	}
+
+	public function test_an_older_half_recorded_payment_is_not_replayed_on_a_stopped_contract(): void {
+		[ $contract_id, $order ] = $this->seed_half_recorded_payment();
+		$this->create_renewal_order(
+			$contract_id,
+			$order->get_customer_id(),
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+		( new Suspension() )->suspend( $contract_id );
+		$before = $this->get_contract( $contract_id );
+
+		( new Settlement() )->retry( $order->get_id(), true );
+
+		$this->assertSame( $before->get_last_payment_gmt(), $this->get_contract( $contract_id )->get_last_payment_gmt() );
+		$this->assertSame( [], $this->fired );
 	}
 
 	public function test_a_failed_charge_backstop_run_counts_and_reschedules(): void {

@@ -209,7 +209,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$customer = $this->create_customer();
 		$this->create_contract( $customer ); // Active renders the Cancel POST form.
 
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 
 		$this->assertStringContainsString( 'wc-subs-lite-search-form', $html );
 		$search_open  = strpos( $html, 'wc-subs-lite-search-form' );
@@ -229,7 +229,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$this->create_contract( $customer ); // Active only.
 
 		$this->set_request( [ 'status' => 'expired' ] ); // Zero expired rows, no search term.
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 
 		// No empty search form on a view that has nothing to search and no active term.
 		$this->assertStringNotContainsString( 'wc-subs-lite-search-form', $html );
@@ -256,7 +256,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$customer = $this->create_customer();
 		$this->create_contract( $customer ); // Active renewal is only available on details.
 
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 
 		$this->assertStringContainsString( 'row-actions', $html );
 		$this->assertStringNotContainsString( 'Renew now', $html );
@@ -264,6 +264,61 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'column-items', $html );
 		// The dedicated Actions column is gone (actions are hover row-actions now).
 		$this->assertStringNotContainsString( 'column-actions', $html );
+	}
+
+	public function test_only_lite_s_active_rows_offer_suspend(): void {
+		$active = $this->seed_contract();
+		$this->seed_foreign_contract( $this->create_customer() );
+		foreach ( [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION, ContractStatus::CANCELLED, ContractStatus::EXPIRED ] as $status ) {
+			$this->seed_contract( [ 'status' => $status ] );
+		}
+
+		$html = $this->render_page();
+
+		$this->assertSame( 1, substr_count( $html, 'value="' . PageController::ACTION_SUSPEND . '"' ) );
+		$this->assertStringContainsString( PageController::ACTION_SUSPEND . '" /><input type="hidden" name="contract_id" value="' . $active . '"', $html );
+		$this->assertSame( 4, substr_count( $html, 'value="' . PageController::ACTION_CANCEL . '"' ), 'Active, Suspended, Past due and Cancels soon offer Cancel.' );
+	}
+
+	/**
+	 * The markers are the ones `client/admin-php/confirm-dialog.js` looks up.
+	 *
+	 * @testWith [false]
+	 *           [true]
+	 *
+	 * @param bool $is_detail Whether to render the details page instead of the list.
+	 */
+	public function test_both_views_print_the_one_dialog_the_script_needs( bool $is_detail ): void {
+		$this->seed_contract();
+		$contract_id = $this->seed_contract();
+		if ( $is_detail ) {
+			$this->set_request(
+				[
+					'action' => 'view',
+					'id'     => (string) $contract_id,
+				]
+			);
+			PageController::on_load();
+		}
+
+		$html = $this->render_page();
+
+		$this->assertStringContainsString( ' data-wcsl-confirm="', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-button="Suspend subscription"', $html );
+		$this->assertSame( 1, substr_count( $html, '<dialog' ) );
+		$this->assertStringContainsString( '<dialog class="wc-subs-lite-confirm-dialog"', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-message></p>', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-back>Go back</button>', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-submit></button>', $html );
+		$this->assertStringNotContainsString( 'window.confirm', $html );
+	}
+
+	public function test_the_page_enqueues_the_script_that_opens_the_dialog(): void {
+		PageController::enqueue_assets();
+
+		$this->assertTrue( wp_script_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) );
+		$this->assertStringEndsWith( '/build/scripts/admin-php.js', wp_scripts()->registered['wc-subscriptions-lite-admin-php']->src );
+		$this->assertTrue( wp_style_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) );
 	}
 
 	public function test_only_an_eligible_past_due_row_offers_renew_now(): void {
@@ -290,7 +345,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 		$head = Cycles::get_latest( $id );
 		$this->assertSame( 1, substr_count( $html, PageController::ACTION_RENEW_NOW ) );
 		$this->assertStringContainsString( 'name="expected_status" value="past-due"', $html );
@@ -337,7 +392,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 	/**
 	 * Render the full list page through the page controller.
 	 */
-	private function render_list_page(): string {
+	private function render_page(): string {
 		ob_start();
 		PageController::render_page();
 		return (string) ob_get_clean();

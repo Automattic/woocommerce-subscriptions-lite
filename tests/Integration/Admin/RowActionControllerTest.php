@@ -2,9 +2,9 @@
 /**
  * Integration tests for the admin row-action handlers.
  *
- * The handlers back the Renew now / Cancel actions on the admin subscriptions
- * screens: the decision method verifies the capability, then runs the renewal or
- * cancel, returning a {@see RowActionResult}. Every branch runs the real path: the
+ * The handlers back the Renew now / Suspend / Cancel actions on the admin subscriptions
+ * screens: the decision method verifies the capability, then runs the renewal, suspension
+ * or cancel, returning a {@see RowActionResult}. Every branch runs the real path: the
  * current user's capability, Lite's renewal and cancel over real contracts, and the
  * WooCommerce logger (captured through its message filter). Failures are reproduced
  * through WordPress hooks. The hook registration is asserted against the real hook
@@ -20,6 +20,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
@@ -349,6 +350,141 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		}
 	}
 
+	public function test_suspend_suspends_an_active_contract_and_records_the_merchant(): void {
+		$contract_id = $this->seed_contract();
+
+		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$this->assertTrue( $result->is_success() );
+		$this->assertSame( sprintf( 'Subscription #%d suspended.', $contract_id ), $result->message() );
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
+		$entries = $this->get_history( $contract_id );
+		$this->assertCount( 1, $entries );
+		$this->assertSame( History::TYPE_SUSPENDED, $entries[0]->get_type() );
+		$this->assertSame(
+			[
+				'role'    => History::ROLE_MERCHANT,
+				'user_id' => get_current_user_id(),
+			],
+			$entries[0]->get_payload()['actor']
+		);
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_a_repeated_suspend_succeeds_and_records_nothing_more(): void {
+		$contract_id = $this->seed_contract();
+		( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$this->assertTrue( $result->is_success() );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_SUSPENDED ) );
+	}
+
+	public function test_suspend_reports_a_status_that_is_not_active_without_logging_a_failure(): void {
+		$contract_id = $this->seed_contract( [ 'status' => ContractStatus::PAST_DUE ] );
+
+		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$this->assertSame( RowActionResult::ERROR, $result->type() );
+		$this->assertSame( 'Only an active subscription can be suspended.', $result->message() );
+		$this->assertSame( [], $this->get_failure_logs() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
+	}
+
+	public function test_suspend_reports_a_missing_foreign_or_unnamed_contract_as_not_found(): void {
+		$foreign_id = $this->seed_foreign_contract( $this->create_customer() );
+
+		foreach ( [ [ 'contract_id' => 4242424 ], [ 'contract_id' => $foreign_id ], [] ] as $params ) {
+			$result = ( new RowActionController() )->handle_suspend( $params );
+
+			$this->assertSame( RowActionResult::ERROR, $result->type() );
+			$this->assertSame( 'Subscription not found.', $result->message() );
+		}
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $foreign_id )->get_status() );
+		$this->assertSame( [], $this->get_failure_logs() );
+	}
+
+	public function test_suspend_is_forbidden_without_the_capability(): void {
+		$contract_id = $this->seed_contract();
+		wp_set_current_user( $this->create_customer() );
+
+		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$this->assertTrue( $result->is_forbidden() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+	}
+
+	public function test_suspend_under_another_operations_lock_reports_the_operation_in_progress(): void {
+		$contract_id = $this->seed_contract();
+		$this->hold_lock( $contract_id, 'renewal' );
+
+		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$this->assertSame( RowActionResult::INFO, $result->type() );
+		$this->assertSame( sprintf( 'Another change to subscription #%d is in progress (renewal). Try again shortly.', $contract_id ), $result->message() );
+		$this->assertSame( [], $this->get_failure_logs() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+	}
+
+	public function test_suspend_logs_a_storage_failure_and_surfaces_a_generic_message(): void {
+		$contract_id = $this->seed_contract();
+		$this->fail_next_query( '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`/' );
+
+		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
+
+		$this->assertSame( RowActionResult::ERROR, $result->type() );
+		$this->assertSame( 'The subscription could not be suspended. Check the WooCommerce logs for details.', $result->message() );
+		$logs = $this->get_failure_logs();
+		$this->assertCount( 1, $logs );
+		$this->assertStringContainsString( sprintf( 'Admin subscription suspend failed for #%d', $contract_id ), $logs[0] );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_the_suspend_form_submits_and_its_nonce_is_bound_to_the_contract(): void {
+		$contract_id = $this->seed_contract();
+		$other_id    = $this->seed_contract();
+		$form        = new WP_HTML_Tag_Processor( PageController::get_suspend_form( $this->get_contract( $contract_id ) ) );
+		$fields      = [];
+		while ( $form->next_tag( 'input' ) ) {
+			$fields[ $form->get_attribute( 'name' ) ] = $form->get_attribute( 'value' );
+		}
+		$this->assertSame( PageController::ACTION_SUSPEND, $fields['action'] );
+		// Catch the admin-post redirect before exit.
+		add_filter(
+			'wp_redirect',
+			static function () {
+				throw new RuntimeException( 'redirect' );
+			}
+		);
+		$controller = new RowActionController();
+		try {
+			$_REQUEST['_wpnonce'] = $fields['_wpnonce'];
+			$_POST                = [ 'contract_id' => (string) $other_id ] + $fields;
+			try {
+				$controller->suspend_request();
+				$this->fail( 'Another contract must invalidate the nonce.' );
+			} catch ( WPDieException $e ) {
+				$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $other_id )->get_status() );
+			}
+
+			$_POST = $fields;
+			try {
+				$controller->suspend_request();
+				$this->fail( 'The request must redirect.' );
+			} catch ( RuntimeException $e ) {
+				$this->assertSame( 'redirect', $e->getMessage() );
+			}
+			$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		} finally {
+			$_POST = [];
+			unset( $_REQUEST['_wpnonce'] );
+		}
+	}
+
 	public function test_cancel_runs_lite_s_cancel_flow_for_an_authorised_request(): void {
 		$contract_id = $this->seed_contract();
 		$this->count_cancelled_actions();
@@ -470,6 +606,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		RowActionController::register();
 
 		$this->assertNotFalse( has_action( 'admin_post_woocommerce_subscriptions_lite_renew_now' ) );
+		$this->assertNotFalse( has_action( 'admin_post_woocommerce_subscriptions_lite_suspend_admin' ) );
 		$this->assertNotFalse( has_action( 'admin_post_woocommerce_subscriptions_lite_cancel_admin' ) );
 	}
 
