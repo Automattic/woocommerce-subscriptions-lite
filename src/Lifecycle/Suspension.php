@@ -2,8 +2,10 @@
 /**
  * Suspension - stop an active subscription's renewals until it is resumed or cancelled.
  *
- * Suspending takes effect at once and clears the next payment. It leaves orders, cycles, the end
- * date and the billing day alone. The history keeps the date it cleared.
+ * Suspending takes effect at once and clears the next payment. An unpaid renewal is cancelled with
+ * its order, so it cannot be paid while the subscription is suspended. Paid cycles, a payment that
+ * awaits confirmation, the end date and the billing day stay as they are. The history keeps the
+ * date it cleared.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle
  */
@@ -69,6 +71,12 @@ final class Suspension {
 			}
 			if ( ! self::can_suspend( $status ) ) {
 				throw new LifecycleNotAllowedException( 'Only an active subscription can be suspended.' );
+			}
+
+			// Before the contract: if this throws, the subscription can still be suspended again.
+			$latest_cycle = Cycles::get_latest( $contract_id );
+			if ( null !== $latest_cycle ) {
+				Cancellation::cancel_unpaid_cycle( $latest_cycle, ContractStatus::SUSPENDED, $lock );
 			}
 
 			$suspended_contract = Contracts::update(

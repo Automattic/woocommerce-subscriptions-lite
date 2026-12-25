@@ -573,12 +573,14 @@ final class Settlement {
 				$this->settle_paid( $renewal_order, $contract, $cycle, $utc_now, $lock );
 			} elseif ( $renewal_order->has_status( OrderStatus::FAILED ) ) {
 				$this->settle_failed( $renewal_order, $contract, $cycle, $utc_now, $lock );
-				if ( ContractStatus::CANCELLED === $contract->get_status() ) {
-					// Refused after the subscription was cancelled: a failed order could be paid again.
+				$is_cancelled_by_suspension = ContractStatus::SUSPENDED === $contract->get_status() && CycleStatus::CANCELLED === $cycle->get_status();
+				if ( ContractStatus::CANCELLED === $contract->get_status() || $is_cancelled_by_suspension ) {
+					// Refused after the subscription was cancelled, or after a suspension cancelled the
+					// order: a failed order could be paid again.
 					// The cycle is read again, because settle_failed() may have changed its status.
 					$failed_cycle = self::find_order_cycle( $order_id, $contract_id );
 					if ( null !== $failed_cycle ) {
-						Cancellation::cancel_unpaid_cycle( $failed_cycle, $lock );
+						Cancellation::cancel_unpaid_cycle( $failed_cycle, $contract->get_status(), $lock );
 					}
 				}
 			} elseif ( $renewal_order->has_status( OrderStatus::ON_HOLD ) ) {
