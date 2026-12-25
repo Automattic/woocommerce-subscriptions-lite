@@ -5,6 +5,8 @@
  * announces it only through jQuery events.
  */
 
+import jQuery from 'jquery';
+
 const updateLabels = () => {
 	const label = document.getElementById( 'place_order' )?.textContent.trim();
 	if ( ! label ) {
@@ -18,6 +20,7 @@ const updateLabels = () => {
 		} );
 };
 
-window
-	.jQuery( document.body )
-	.on( 'payment_method_selected updated_checkout', updateLabels );
+jQuery( document.body ).on(
+	'payment_method_selected updated_checkout',
+	updateLabels
+);

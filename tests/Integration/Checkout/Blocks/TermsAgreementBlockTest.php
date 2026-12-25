@@ -25,12 +25,16 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 
 	private const ACTIONS = '<!-- wp:woocommerce/checkout-actions-block';
 
+	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-terms-agreement-block';
+
 	/**
-	 * Create a page with a Checkout block.
+	 * Create a page with a Checkout block, as an administrator: only they can load it in the editor.
 	 *
 	 * @param string $fields Markup of the blocks in the main column.
 	 */
 	private function create_checkout_page( string $fields ): int {
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
+
 		return self::factory()->post->create(
 			[
 				'post_type'    => 'page',
@@ -77,7 +81,6 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_page_saved_without_the_block_gets_it_locked_before_actions(): void {
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		$page_id = $this->create_checkout_page( self::get_actions_block() );
 
 		$this->assertStringContainsString(
@@ -87,7 +90,6 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_block_stays_where_the_merchant_moved_it(): void {
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		$page_id = $this->create_checkout_page( self::get_actions_block() . self::TERMS . ' /-->' );
 
 		$content = $this->get_editor_content( $page_id );
@@ -97,7 +99,6 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_deleted_block_does_not_come_back(): void {
-		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		$page_id = $this->create_checkout_page( self::get_actions_block() );
 		$content = $this->get_editor_content( $page_id );
 
@@ -119,12 +120,12 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 		$this->assertNull( ( new TermsAgreementBlock() )->add_lock( null ) );
 	}
 
-	public function test_the_block_type_has_no_lock_of_its_own(): void {
+	public function test_the_merchant_cannot_unlock_the_block(): void {
 		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( 'woocommerce-subscriptions-lite/terms-agreement' );
 
-		// WooCommerce puts a deleted block of a locked type back, after the order button.
+		$this->assertFalse( $block_type->supports['lock'] );
+		// WooCommerce adds a block of a locked type itself, after the order button.
 		$this->assertArrayNotHasKey( 'default', $block_type->attributes['lock'] ?? [] );
-		$this->assertSame( [ 'wc-subscriptions-lite-terms-agreement-block' ], $block_type->style_handles );
 	}
 
 	public function test_the_scripts_get_both_texts_as_safe_html(): void {
@@ -138,8 +139,33 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 			],
 			$block->get_script_data()
 		);
-		foreach ( array_merge( $block->get_script_handles(), $block->get_editor_script_handles() ) as $handle ) {
-			$this->assertTrue( wp_script_is( $handle, 'registered' ), $handle );
-		}
+	}
+
+	public function test_the_checkout_gets_the_script_and_the_style(): void {
+		$block      = new TermsAgreementBlock();
+		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( 'woocommerce-subscriptions-lite/terms-agreement' );
+
+		// The script reads its data from the setting "<name>_data".
+		$this->assertSame( 'woocommerce-subscriptions-lite-terms-agreement', $block->get_name() );
+		$this->assertSame( [ self::SCRIPT_HANDLE ], $block->get_script_handles() );
+		$this->assertSame( [ self::SCRIPT_HANDLE ], $block_type->style_handles );
+		$this->assertTrue( wp_style_is( self::SCRIPT_HANDLE, 'registered' ) );
+		$this->assertTrue( wp_script_is( self::SCRIPT_HANDLE, 'registered' ) );
+		$dependencies = wp_scripts()->registered[ self::SCRIPT_HANDLE ]->deps;
+		$this->assertContains( 'wc-blocks-checkout', $dependencies );
+		$this->assertContains( 'wc-settings', $dependencies );
+	}
+
+	public function test_only_the_editor_registers_its_script(): void {
+		$block  = new TermsAgreementBlock();
+		$handle = self::SCRIPT_HANDLE . '-editor';
+		$this->assertSame( [ $handle ], $block->get_editor_script_handles() );
+		$this->assertFalse( wp_script_is( $handle, 'registered' ) );
+		$this->assertNotNull( $this->get_hook_priority( 'enqueue_block_editor_assets', TermsAgreementBlock::class ) );
+
+		$block->register_editor_script();
+
+		$this->assertTrue( wp_script_is( $handle, 'registered' ) );
+		wp_deregister_script( $handle );
 	}
 }

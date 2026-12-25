@@ -19,29 +19,43 @@ jest.mock(
 	() => ( { createBlock: ( name, attributes ) => ( { name, attributes } ) } ),
 	{ virtual: true }
 );
+// As the real store: a checkout's blocks are found only under its main column.
 jest.mock( '@wordpress/data', () => ( {
 	subscribe: ( listener ) => mockEditor.listeners.push( listener ),
 	select: () => ( {
-		canInsertBlockType: () => mockEditor.isReady,
+		canInsertBlockType: ( name, parentClientId ) =>
+			parentClientId === 'fields' && mockEditor.isReady,
 		getBlocksByName: ( name ) =>
 			mockEditor.blocks
 				.filter( ( b ) => b.name === name )
 				.map( ( b ) => b.clientId ),
-		getBlocks: () => mockEditor.blocks,
+		getBlocks: ( parentClientId ) =>
+			parentClientId === 'fields' ? mockEditor.blocks : [],
 		getBlockAttributes: ( clientId ) =>
 			mockEditor.blocks.find( ( b ) => b.clientId === clientId )
 				.attributes,
 		getBlockIndex: ( clientId ) =>
 			mockEditor.blocks.findIndex( ( b ) => b.clientId === clientId ),
-		getBlockRootClientId: () => 'fields',
+		getBlockRootClientId: ( clientId ) =>
+			mockEditor.blocks.some( ( b ) => b.clientId === clientId )
+				? 'fields'
+				: null,
 	} ),
 	dispatch: () => ( {
+		__unstableMarkNextChangeAsNotPersistent: () => {
+			mockEditor.hasOwnUndoStep = false;
+		},
 		// As the real store: a block that cannot be inserted is dropped silently.
-		insertBlock: ( block, index, parentClientId ) => {
-			if ( ! mockEditor.isReady ) {
+		insertBlock: ( block, index, parentClientId, updateSelection ) => {
+			if ( parentClientId !== 'fields' || ! mockEditor.isReady ) {
 				return;
 			}
-			mockEditor.inserted.push( { block, index, parentClientId } );
+			mockEditor.inserted.push( {
+				block,
+				index,
+				updateSelection,
+				hasOwnUndoStep: mockEditor.hasOwnUndoStep,
+			} );
 			mockEditor.blocks.splice( index, 0, {
 				clientId: 'terms',
 				...block,
@@ -82,6 +96,7 @@ describe( 'addToNewCheckouts', () => {
 		mockEditor.listeners = [];
 		mockEditor.inserted = [];
 		mockEditor.isReady = true;
+		mockEditor.hasOwnUndoStep = true;
 		addToNewCheckouts();
 	} );
 
@@ -95,7 +110,10 @@ describe( 'addToNewCheckouts', () => {
 					attributes: { lock: { remove: true, move: false } },
 				},
 				index: 1,
-				parentClientId: 'fields',
+				// The merchant's selection stays where it is.
+				updateSelection: false,
+				// One undo removes the checkout with the block.
+				hasOwnUndoStep: false,
 			},
 		] );
 	} );
@@ -112,7 +130,7 @@ describe( 'addToNewCheckouts', () => {
 		expect( mockEditor.inserted ).toHaveLength( 1 );
 	} );
 
-	it( 'does not bring back a block that the merchant deletes', () => {
+	it( 'checks each checkout once', () => {
 		setBlocks( [ payment, actions ] );
 		setBlocks( [ payment, actions ] );
 

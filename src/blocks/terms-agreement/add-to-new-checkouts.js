@@ -39,21 +39,25 @@ export function addToNewCheckouts() {
 					return;
 				}
 
-				// Each one is checked once, so a block that the merchant deletes stays deleted.
+				// Each one is checked once. Set before the insertion, which runs this again.
 				checkedClientIds.add( clientId );
-				if ( ! isNeeded ) {
-					return;
+				if ( isNeeded ) {
+					const {
+						__unstableMarkNextChangeAsNotPersistent,
+						insertBlock,
+					} = dispatch( blockEditorStore );
+					// One undo removes the checkout with the block, never the block alone.
+					__unstableMarkNextChangeAsNotPersistent();
+					insertBlock(
+						// The lock that the server sets on the block it adds.
+						createBlock( metadata.name, {
+							lock: { remove: true, move: false },
+						} ),
+						getBlockIndex( clientId ),
+						parentClientId,
+						false
+					);
 				}
-
-				dispatch( blockEditorStore ).insertBlock(
-					// The lock that the server sets on the block it adds.
-					createBlock( metadata.name, {
-						lock: { remove: true, move: false },
-					} ),
-					getBlockIndex( clientId ),
-					parentClientId,
-					false
-				);
 			} );
 	}, blockEditorStore );
 }

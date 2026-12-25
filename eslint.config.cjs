@@ -21,6 +21,7 @@ module.exports = [
 				'@wordpress/block-editor',
 				'@wordpress/blocks',
 				'@wordpress/interactivity',
+				'jquery',
 			],
 		},
 	},
