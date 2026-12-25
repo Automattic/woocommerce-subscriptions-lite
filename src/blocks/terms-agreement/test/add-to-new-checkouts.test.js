@@ -1,0 +1,136 @@
+/**
+ * Editor insertion tests: which Checkout blocks get the block, driven through a stubbed editor.
+ */
+
+import { addToNewCheckouts } from '../add-to-new-checkouts';
+
+const mockEditor = { blocks: {}, listeners: [], inserted: [] };
+
+jest.mock( '@wordpress/block-editor', () => ( { store: 'editor' } ), {
+	virtual: true,
+} );
+jest.mock(
+	'@wordpress/blocks',
+	() => ( { createBlock: ( name, attributes ) => ( { name, attributes } ) } ),
+	{ virtual: true }
+);
+jest.mock( '@wordpress/data', () => ( {
+	subscribe: ( listener ) => mockEditor.listeners.push( listener ),
+	select: () => ( {
+		getBlocksByName: ( name ) =>
+			mockEditor.blocks
+				.filter( ( b ) => b.name === name )
+				.map( ( b ) => b.clientId ),
+		getBlocks: () => mockEditor.blocks,
+		getBlockAttributes: ( clientId ) =>
+			mockEditor.blocks.find( ( b ) => b.clientId === clientId )
+				.attributes,
+		getBlockIndex: ( clientId ) =>
+			mockEditor.blocks.findIndex( ( b ) => b.clientId === clientId ),
+		getBlockRootClientId: () => 'fields',
+	} ),
+	dispatch: () => ( {
+		insertBlock: ( block, index, parentClientId ) => {
+			mockEditor.inserted.push( { block, index, parentClientId } );
+			mockEditor.blocks.splice( index, 0, {
+				clientId: 'terms',
+				...block,
+			} );
+			mockEditor.notify();
+		},
+	} ),
+} ) );
+
+const TERMS = 'woocommerce-subscriptions-lite/terms-agreement';
+const payment = {
+	clientId: 'payment',
+	name: 'woocommerce/checkout-payment-block',
+	attributes: {},
+};
+const actions = {
+	clientId: 'actions',
+	name: 'woocommerce/checkout-actions-block',
+	attributes: {},
+};
+
+mockEditor.notify = () =>
+	mockEditor.listeners.forEach( ( listener ) => listener() );
+
+/**
+ * Change the blocks in the editor.
+ *
+ * @param {Object[]} blocks Blocks of the main column.
+ */
+function setBlocks( blocks ) {
+	mockEditor.blocks = [ ...blocks ];
+	mockEditor.notify();
+}
+
+describe( 'addToNewCheckouts', () => {
+	beforeEach( () => {
+		mockEditor.blocks = [];
+		mockEditor.listeners = [];
+		mockEditor.inserted = [];
+		addToNewCheckouts();
+	} );
+
+	it( 'adds the locked block just before "Actions" of a new checkout', () => {
+		setBlocks( [ payment, actions ] );
+
+		expect( mockEditor.inserted ).toEqual( [
+			{
+				block: {
+					name: TERMS,
+					attributes: { lock: { remove: true, move: false } },
+				},
+				index: 1,
+				parentClientId: 'fields',
+			},
+		] );
+	} );
+
+	it( 'does not bring back a block that the merchant deletes', () => {
+		setBlocks( [ payment, actions ] );
+		setBlocks( [ payment, actions ] );
+
+		expect( mockEditor.inserted ).toHaveLength( 1 );
+	} );
+
+	it( 'leaves an existing page that has the block alone, wherever the block is', () => {
+		setBlocks( [ { clientId: 'terms', name: TERMS }, payment, actions ] );
+		setBlocks( [ payment, actions ] );
+
+		expect( mockEditor.inserted ).toEqual( [] );
+	} );
+
+	it( 'leaves a page alone when WordPress recorded that the block was deleted', () => {
+		setBlocks( [
+			payment,
+			{
+				...actions,
+				attributes: { metadata: { ignoredHookedBlocks: [ TERMS ] } },
+			},
+		] );
+
+		expect( mockEditor.inserted ).toEqual( [] );
+	} );
+
+	it( 'adds the block when WordPress recorded only other blocks', () => {
+		setBlocks( [
+			{
+				...actions,
+				attributes: {
+					metadata: { ignoredHookedBlocks: [ 'other/block' ] },
+				},
+			},
+		] );
+
+		expect( mockEditor.inserted ).toHaveLength( 1 );
+	} );
+
+	it( 'waits for a checkout', () => {
+		setBlocks( [ payment ] );
+
+		expect( mockEditor.inserted ).toEqual( [] );
+	} );
+} );

@@ -96,10 +96,12 @@ final class Bootstrap {
 		Plans\OffSaleProductsController::register();
 
 		// Cart/Checkout Blocks: expose per-item plan data on core's Store API and
-		// enqueue the checkout filters (frequency suffix + "Total due today").
+		// enqueue the checkout filters (frequency suffix + "Total due today"), and add the
+		// subscription terms to the Checkout block.
 		// Guarded so Lite still loads on WooCommerce builds without Blocks.
 		Cart\Blocks\StoreApiExtension::register();
 		Cart\Blocks\Integration::register();
+		Checkout\Blocks\TermsAgreementBlock::register();
 
 		// Checkout: refuse an order on terms that changed since the page showed them, and save
 		// the terms on the order line.
@@ -111,12 +113,14 @@ final class Bootstrap {
 
 		// Checkout: on payment, turn the order into a subscription contract through
 		// the engine's contracts facade; require an account for subscription carts;
-		// tell gateways when a checkout must leave a reusable payment method; and show
-		// the new subscription on the order-received page.
+		// tell gateways when a checkout must leave a reusable payment method; show
+		// the new subscription on the order-received page; and show the subscription terms above
+		// the order button of the classic checkout.
 		Checkout\ContractCreationHandler::register();
 		Checkout\AccountRequirement::register();
 		Checkout\PaymentRequirement::register();
 		Checkout\OrderReceived::register();
+		Checkout\ClassicTermsAgreement::register();
 
 		// Renewal: settle Lite renewal orders from their status. Gateways report charge
 		// outcomes from any request (Action Scheduler, webhooks), so this registers on

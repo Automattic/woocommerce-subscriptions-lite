@@ -39,13 +39,12 @@ final class TermsAgreementTextRendererTest extends LiteIntegrationTestCase {
 	/**
 	 * Save a disclosure and get it ready to print.
 	 *
-	 * @param string $text               Disclosure.
-	 * @param string $order_button_label Label of the order button.
+	 * @param string $text Disclosure.
 	 */
-	private function render_disclosure( string $text, string $order_button_label = '' ): string {
+	private function render_disclosure( string $text ): string {
 		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, $text );
 
-		return TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE, $order_button_label );
+		return TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE );
 	}
 
 	public function test_the_default_texts_are_ready_to_print(): void {
@@ -58,8 +57,8 @@ final class TermsAgreementTextRendererTest extends LiteIntegrationTestCase {
 		$this->assertSame( $instructions, TermsAgreementTextRenderer::get_html( TermsAgreementTexts::CANCELLATION_INSTRUCTIONS ) );
 		$this->assertStringEndsWith( 'or you cancel. ' . $instructions, TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ) );
 		$this->assertSame(
-			'By selecting Place order, you expressly agree to these charges.',
-			TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE, 'Place order' )
+			'By selecting [order_button], you expressly agree to these charges.',
+			TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE )
 		);
 	}
 
@@ -94,11 +93,26 @@ final class TermsAgreementTextRendererTest extends LiteIntegrationTestCase {
 		$this->assertSame( '[gallery] [Terms] [order_button]', $this->render_disclosure( '[gallery] [Terms] [order_button]' ) );
 	}
 
-	public function test_a_button_label_is_plain_text_and_not_searched_for_placeholders(): void {
-		$this->assertSame(
-			'Select &lt;b&gt;Pay&lt;/b&gt; [terms].',
-			$this->render_disclosure( 'Select [order_button].', '<b>Pay</b> [terms]' )
+	public function test_the_link_words_are_in_the_language_of_the_store(): void {
+		wp_set_current_user(
+			self::factory()->user->create(
+				[
+					'role'   => 'administrator',
+					'locale' => 'de_DE',
+				]
+			)
 		);
+		set_current_screen( 'dashboard' );
+		add_filter(
+			'gettext_woocommerce-subscriptions-lite',
+			static function ( string $translation ): string {
+				return determine_locale() . ' ' . $translation;
+			}
+		);
+		$this->assertSame( 'de_DE', determine_locale(), 'The admin uses another language.' );
+
+		$this->assertStringContainsString( 'en_US your account', $this->render_disclosure( '[my_account]' ) );
+		$this->assertSame( 'de_DE', determine_locale(), 'The language of the admin is restored.' );
 	}
 
 	public function test_unsafe_html_in_a_stored_text_is_not_printed(): void {
