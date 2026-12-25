@@ -20,6 +20,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use DOMDocument;
+use DOMXPath;
 use WC_Product;
 use WC_Product_External;
 use WC_Product_Simple;
@@ -534,6 +536,24 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 
 		$this->assertStringContainsString( 'It renews. <a href="https://example.com/policy">Policy</a>. You can cancel any time from ', $html );
 		$this->assertStringNotContainsString( 'Renews automatically.', $html );
+	}
+
+	/**
+	 * The plans block is hidden on the one-time option, so the line inside it is hidden too.
+	 *
+	 * @testWith [true]
+	 *           [false]
+	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
+	 */
+	public function test_the_renewal_line_sits_inside_the_plans_block( bool $allow_one_time ): void {
+		$this->make_plan();
+
+		$document = new DOMDocument();
+		$document->loadHTML( ( new PlanPicker() )->render( $this->subscribable_product( WC_Product_Simple::class, $allow_one_time ) ) );
+		$lines = ( new DOMXPath( $document ) )->query( '//div[@class="wc-subscriptions-lite-plan-picker__plans"]//div[@class="wc-subscriptions-lite-plan-picker__renewal-line"]' );
+
+		$this->assertCount( 1, $lines );
 	}
 
 	/**

@@ -122,6 +122,15 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 		];
 	}
 
+	public function test_two_payments_is_the_smallest_billable_cycle_limit(): void {
+		$policy = self::month_with( [ 'max_cycles' => 2 ] );
+		$terms  = BillingTerms::from_plan( $this->foreign_plan( $policy ) );
+
+		$this->assertFalse( BillingTerms::validate( $policy )->has_errors() );
+		$this->assertNotNull( $terms );
+		$this->assertSame( 2, $terms->get_max_cycles() );
+	}
+
 	public function test_a_live_plan_is_read_strictly(): void {
 		// A digit-string interval is not billable on a plan.
 		$plan = $this->make_unvalidated_plan(
