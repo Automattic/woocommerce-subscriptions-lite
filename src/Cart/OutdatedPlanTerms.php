@@ -26,7 +26,7 @@ final class OutdatedPlanTerms {
 	/**
 	 * Notice data that marks the notices added here.
 	 */
-	private const NOTICE_DATA = [ 'plan-terms' => 'changed' ];
+	private const NOTICE_DATA = [ 'wcsl-plan-terms' => 'changed' ];
 
 	/**
 	 * Wire the hooks. Called once from the Lite bootstrap.
