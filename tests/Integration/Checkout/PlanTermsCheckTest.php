@@ -154,13 +154,15 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 		$other_product->set_name( 'Tea "Box"' );
 		$other_product->save();
 		$this->make_virtual( $other_product_id );
-		WC()->cart->add_to_cart( $other_product_id );
+		$other_key = (string) WC()->cart->add_to_cart( $other_product_id );
 		$this->change_plan( $this->plan_id, 'edited' );
 		$this->change_plan( $other_plan_id, 'edited' );
 
 		$first  = $this->place_store_api_order( 'cod' )->get_data();
 		$second = $this->place_store_api_order( 'cod' )->get_data();
-		$third  = $this->place_store_api_order( 'cod' );
+		// Two subscription products cannot be checked out together, so the shopper removes one.
+		WC()->cart->remove_cart_item( $other_key );
+		$third = $this->place_store_api_order( 'cod' );
 
 		$this->assertStringContainsString( 'terms for "Coffee Box" have changed', $first['message'] );
 		$this->assertStringContainsString( 'terms for "Tea "Box"" have changed', $second['message'] );

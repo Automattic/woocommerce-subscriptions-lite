@@ -154,15 +154,17 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 	public function test_the_cart_check_passes_lines_that_need_no_plan_or_have_one(): void {
 		[ $subscription_only, $plan_id ] = $this->make_product_on_plan( false );
 		[ $sold_both_ways ]              = $this->make_product_on_plan();
-		$this->add_to_cart( $subscription_only, $plan_id );
-		$this->add_to_cart( $sold_both_ways, null );
-		$this->add_to_cart( $this->make_priced_product( '20.00' )->get_id(), null );
-		wc_clear_notices();
+		$one_time                        = $this->make_priced_product( '20.00' )->get_id();
+		foreach ( [ [ $subscription_only, $plan_id ], [ $sold_both_ways, null ], [ $one_time, null ] ] as [ $product_id, $selected_plan_id ] ) {
+			WC()->cart->empty_cart();
+			$this->add_to_cart( $product_id, $selected_plan_id );
+			wc_clear_notices();
 
-		do_action( 'woocommerce_check_cart_items' );
+			do_action( 'woocommerce_check_cart_items' );
 
-		$this->assertCount( 3, WC()->cart->get_cart() );
-		$this->assertSame( '', self::error_notices() );
+			$this->assertCount( 1, WC()->cart->get_cart() );
+			$this->assertSame( '', self::error_notices() );
+		}
 	}
 
 	/**

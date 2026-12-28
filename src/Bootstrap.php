@@ -76,11 +76,13 @@ final class Bootstrap {
 		Compatibility\ContainerProducts::register();
 
 		// Cart: add products on the chosen plan, price and show them on its terms, refuse a
-		// line without a valid plan, and update lines whose plan changed.
+		// line without a valid plan and a subscription next to anything else, and update lines
+		// whose plan changed.
 		Cart\AddToCart::register();
 		Cart\CartItemPlanPrice::register();
 		Cart\CartItemDisplay::register();
 		Cart\CartItemValidation::register();
+		Cart\SubscriptionAloneValidation::register();
 		Cart\OutdatedPlanTerms::register();
 
 		// Pricing: validate Lite's pricing terms on plan writes through
@@ -103,6 +105,9 @@ final class Bootstrap {
 		// the terms on the order line.
 		Checkout\PlanTermsCheck::register();
 		Checkout\OrderItemPlan::register();
+
+		// Checkout: say on the classic page why a cart with a subscription cannot be checked out.
+		Checkout\CartErrorNotices::register();
 
 		// Checkout: on payment, turn the order into a subscription contract through
 		// the engine's contracts facade; require an account for subscription carts;
