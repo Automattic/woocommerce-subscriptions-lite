@@ -25,25 +25,7 @@ use WC_Product_Simple;
  */
 final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 
-	/**
-	 * Start each test from an initialized, empty cart.
-	 */
-	public function set_up(): void {
-		parent::set_up();
-		if ( did_action( 'wp_loaded' ) && function_exists( 'wc_load_cart' ) ) {
-			wc_load_cart();
-		}
-		WC()->cart->empty_cart();
-	}
-
-	/**
-	 * Empty the cart between tests.
-	 */
-	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		parent::tear_down();
-	}
+	use FillsCart;
 
 	public function test_per_item_payload_exposes_structured_fields(): void {
 		$plan = $this->make_plan(
@@ -61,10 +43,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
-		$key                                        = (string) WC()->cart->add_to_cart( $product_id );
+		$key = $this->add_new_product_to_cart( (int) $plan->get_id() );
 
 		$data = ( new StoreApiExtension() )->get_item_data( WC()->cart->get_cart()[ $key ] );
 
@@ -81,9 +60,8 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$plan       = $this->make_policy_plan( 'percentage', 10 );
 		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan->get_id();
-		$key                                        = (string) WC()->cart->add_to_cart( $product_id );
-		$extension                                  = new StoreApiExtension();
+		$key       = $this->add_to_cart( $product_id, (int) $plan->get_id() );
+		$extension = new StoreApiExtension();
 
 		$before = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
 		WC()->cart->calculate_totals();
@@ -99,31 +77,17 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], $data );
 	}
 
-
-
 	public function test_cart_flag_is_true_when_a_subscription_is_present(): void {
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
-		$product_id = (int) $product->save();
-		$plan_id    = (int) $this->make_plan()->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		WC()->cart->add_to_cart( $product_id );
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
 
 		$this->assertTrue( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
 	}
 
 	public function test_cart_flag_is_false_for_a_one_time_cart(): void {
-		$product = new WC_Product_Simple();
-		$product->set_regular_price( '20.00' );
-		$product_id = (int) $product->save();
-
-		WC()->cart->add_to_cart( $product_id );
+		$this->add_new_product_to_cart( null );
 
 		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
 	}
-
 
 	public function test_a_line_without_saved_terms_has_no_payload(): void {
 		$data = ( new StoreApiExtension() )->get_item_data(

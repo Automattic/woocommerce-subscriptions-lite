@@ -13,6 +13,7 @@ use Automattic\WooCommerce\Blocks\Integrations\IntegrationInterface;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
+use WP_Block_Type_Registry;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -24,16 +25,6 @@ defined( 'ABSPATH' ) || exit;
 final class TermsAgreementBlock implements IntegrationInterface {
 
 	private const BLOCK_NAME = 'woocommerce-subscriptions-lite/terms-agreement';
-
-	/**
-	 * WordPress's handle for `viewScript` in block.json.
-	 */
-	private const SCRIPT_HANDLE = 'woocommerce-subscriptions-lite-terms-agreement-view-script';
-
-	/**
-	 * WordPress's handle for `editorScript` in block.json.
-	 */
-	private const EDITOR_SCRIPT_HANDLE = 'woocommerce-subscriptions-lite-terms-agreement-editor-script';
 
 	/**
 	 * Register the integration with the Checkout block.
@@ -64,14 +55,16 @@ final class TermsAgreementBlock implements IntegrationInterface {
 		register_block_type( Package::get_path() . '/build/blocks/terms-agreement', [ 'render_callback' => [ $this, 'render' ] ] );
 
 		// Load both in the footer, as WooCommerce requires of scripts that use its packages. WordPress has no setting for it in block.json.
-		wp_script_add_data( self::SCRIPT_HANDLE, 'group', 1 );
-		wp_script_add_data( self::EDITOR_SCRIPT_HANDLE, 'group', 1 );
+		foreach ( array_merge( $this->get_script_handles(), $this->get_editor_script_handles() ) as $handle ) {
+			wp_script_add_data( $handle, 'group', 1 );
+		}
 	}
 
 	/**
-	 * Lock the block that WordPress adds, so it cannot be deleted. The merchant can move or hide it;
-	 * block.json turns "Unlock" off. The lock is not the block type's default: WooCommerce adds a
-	 * block of a locked type itself, after the order button.
+	 * Lock the block that WordPress adds, so the editor does not offer to delete it. The merchant can
+	 * move or hide it; block.json turns "Unlock" off. The lock is no full protection: another block
+	 * pasted over this one still replaces it. It is not the block type's default, because WooCommerce
+	 * adds a block of a locked type itself, after the order button.
 	 *
 	 * The argument is untyped and checked here, because a filter guarantees no types.
 	 *
@@ -99,21 +92,26 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Script handles of the storefront.
+	 * Script handles of the storefront; none when the block is not built. WooCommerce makes them
+	 * dependencies of its checkout script, and an unknown one would keep the checkout from loading.
 	 *
 	 * @return string[]
 	 */
 	public function get_script_handles(): array {
-		return [ self::SCRIPT_HANDLE ];
+		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( self::BLOCK_NAME );
+
+		return null === $block_type ? [] : $block_type->view_script_handles;
 	}
 
 	/**
-	 * Script handles of the editor.
+	 * Script handles of the editor; none when the block is not built.
 	 *
 	 * @return string[]
 	 */
 	public function get_editor_script_handles(): array {
-		return [ self::EDITOR_SCRIPT_HANDLE ];
+		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( self::BLOCK_NAME );
+
+		return null === $block_type ? [] : $block_type->editor_script_handles;
 	}
 
 	/**

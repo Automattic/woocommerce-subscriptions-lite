@@ -168,7 +168,7 @@ final class StoreApiExtension {
 	public function get_cart_schema(): array {
 		return [
 			'has_subscriptions' => [
-				'description' => __( 'Whether the cart contains at least one subscription line.', 'woocommerce-subscriptions-lite' ),
+				'description' => __( 'Whether the cart contains at least one item on a subscription plan.', 'woocommerce-subscriptions-lite' ),
 				'type'        => 'boolean',
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,

@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\ClassicTermsAgreement;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart\FillsCart;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -23,17 +24,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-classic-checkout';
 
-	use FillsCart {
-		tear_down as private clear_cart;
-	}
-
-	/**
-	 * Clear the cart and the script queue between tests.
-	 */
-	public function tear_down(): void {
-		wp_dequeue_script( self::SCRIPT_HANDLE );
-		$this->clear_cart();
-	}
+	use FillsCart;
 
 	/**
 	 * Render the payment methods and the order button.
@@ -46,7 +37,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_texts_are_right_above_the_order_button(): void {
-		$this->add_to_cart( $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
 		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, 'It <strong>renews</strong>.' );
 
 		$this->assertMatchesRegularExpression(
@@ -58,14 +49,14 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_free_first_order_has_the_texts(): void {
-		$this->add_to_cart( $this->make_plan()->get_id(), '0' );
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id(), '0' );
 
 		$this->assertFalse( WC()->cart->needs_payment() );
 		$this->assertStringContainsString( 'wc-subscriptions-lite-terms-agreement', $this->render_payment() );
 	}
 
 	public function test_an_item_whose_plan_cannot_be_read_has_the_texts(): void {
-		$this->add_to_cart( $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
 		$this->capture_log();
 		$this->fail_every_query( self::plan_read() );
 
@@ -74,7 +65,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 
 	public function test_a_one_time_cart_has_no_texts(): void {
 		$this->make_plan();
-		$this->add_to_cart( null );
+		$this->add_new_product_to_cart( null );
 
 		$html = $this->render_payment();
 
@@ -83,7 +74,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_label_is_the_filtered_one_as_plain_text(): void {
-		$this->add_to_cart( $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
 		add_filter(
 			'woocommerce_order_button_text',
 			static function (): string {
@@ -98,7 +89,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_disclosure_names_the_button_too(): void {
-		$this->add_to_cart( $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
 		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, '[order_button] starts a subscription.' );
 
 		$this->assertStringContainsString(
@@ -107,8 +98,29 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 		);
 	}
 
+	public function test_a_theme_can_override_the_template(): void {
+		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$override = get_temp_dir() . 'wcsl-terms-agreement-override.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test file in the temp dir.
+		file_put_contents( $override, '<p>OVERRIDDEN <?php echo $disclosure . "|" . $agreement_sentence; ?></p>' );
+		add_filter(
+			'wc_get_template',
+			static function ( string $located, string $template_name ) use ( $override ): string {
+				return ClassicTermsAgreement::TEMPLATE === $template_name ? $override : $located;
+			},
+			10,
+			2
+		);
+
+		$html = $this->render_payment();
+		wp_delete_file( $override );
+
+		$this->assertMatchesRegularExpression( '~<p>OVERRIDDEN [^|]+\|By selecting <span class="wc-subscriptions-lite-order-button-label">Place order</span>, you expressly agree~', $html );
+		$this->assertStringNotContainsString( 'class="wc-subscriptions-lite-terms-agreement"', $html );
+	}
+
 	public function test_the_script_loads_with_the_order_button_whatever_the_cart_holds(): void {
-		$this->assertFalse( wp_script_is( self::SCRIPT_HANDLE ) );
+		wp_dequeue_script( self::SCRIPT_HANDLE );
 
 		$this->render_payment();
 

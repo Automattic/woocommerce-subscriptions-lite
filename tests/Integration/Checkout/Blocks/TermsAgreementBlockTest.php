@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout\Blocks;
 
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks\TermsAgreementBlock;
+use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WP_Block_Type_Registry;
 use WP_REST_Request;
@@ -147,12 +148,32 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 
 		// The scripts read their data from the setting "<name>_data".
 		$this->assertSame( 'woocommerce-subscriptions-lite-terms-agreement', $block->get_name() );
-		$this->assertNotEmpty( $block_type->view_script_handles );
-		$this->assertSame( $block_type->view_script_handles, $block->get_script_handles() );
-		$this->assertNotEmpty( $block_type->editor_script_handles );
-		$this->assertSame( $block_type->editor_script_handles, $block->get_editor_script_handles() );
+		$this->assertCount( 1, $block->get_script_handles() );
+		$this->assertStringEndsWith( '/terms-agreement/frontend.js', wp_scripts()->registered[ $block->get_script_handles()[0] ]->src );
+		$this->assertCount( 1, $block->get_editor_script_handles() );
+		$this->assertStringEndsWith( '/terms-agreement/index.js', wp_scripts()->registered[ $block->get_editor_script_handles()[0] ]->src );
 		$this->assertCount( 1, $block_type->style_handles );
 		$this->assertTrue( wp_style_is( $block_type->style_handles[0], 'registered' ) );
+	}
+
+	public function test_a_missing_build_gives_the_checkout_no_unknown_script(): void {
+		$registry   = WP_Block_Type_Registry::get_instance();
+		$block_type = $registry->unregister( self::BLOCK_NAME );
+		$block      = new TermsAgreementBlock();
+
+		$handles = array_merge( $block->get_script_handles(), $block->get_editor_script_handles() );
+		$registry->register( $block_type );
+
+		$this->assertSame( [], $handles );
+	}
+
+	public function test_an_update_changes_the_url_of_the_style(): void {
+		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( self::BLOCK_NAME );
+
+		$metadata = wp_json_file_decode( Package::get_path() . '/build/blocks/terms-agreement/block.json', [ 'associative' => true ] );
+
+		$this->assertSame( Package::get_version(), $metadata['version'] ?? null, 'Raise the version in block.json with the plugin.' );
+		$this->assertNotEmpty( wp_styles()->registered[ $block_type->style_handles[0] ]->ver );
 	}
 
 	public function test_the_scripts_load_after_the_scripts_and_data_of_woocommerce(): void {

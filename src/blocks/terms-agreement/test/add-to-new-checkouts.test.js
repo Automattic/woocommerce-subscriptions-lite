@@ -122,6 +122,7 @@ describe( 'addToNewCheckouts', () => {
 		mockEditor.isReady = false;
 		setBlocks( [ payment, actions ] );
 		expect( mockEditor.inserted ).toEqual( [] );
+		expect( mockEditor.hasOwnUndoStep ).toBe( true );
 
 		mockEditor.isReady = true;
 		mockEditor.notify();
@@ -142,6 +143,8 @@ describe( 'addToNewCheckouts', () => {
 		setBlocks( [ payment, actions ] );
 
 		expect( mockEditor.inserted ).toEqual( [] );
+		// The merchant's next edit keeps its own undo step.
+		expect( mockEditor.hasOwnUndoStep ).toBe( true );
 	} );
 
 	it( 'leaves a page alone when WordPress recorded that the block was deleted', () => {
@@ -154,6 +157,8 @@ describe( 'addToNewCheckouts', () => {
 		] );
 
 		expect( mockEditor.inserted ).toEqual( [] );
+		// The merchant's next edit keeps its own undo step.
+		expect( mockEditor.hasOwnUndoStep ).toBe( true );
 	} );
 
 	it( 'adds the block when WordPress recorded only other blocks', () => {

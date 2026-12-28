@@ -25,7 +25,7 @@ final class ClassicTermsAgreement {
 
 	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-classic-checkout';
 
-	private const TEMPLATE = 'checkout/terms-agreement.php';
+	public const TEMPLATE = 'checkout/terms-agreement.php';
 
 	/**
 	 * Register the hooks.
@@ -49,28 +49,19 @@ final class ClassicTermsAgreement {
 		// The label WooCommerce gives the button, in woocommerce_checkout_payment().
 		// phpcs:ignore WordPress.WP.I18n.TextDomainMismatch, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's string and filter.
 		$order_button_label = (string) apply_filters( 'woocommerce_order_button_text', __( 'Place order', 'woocommerce' ) );
+		// The script updates the label in this element.
+		$order_button_html = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( $order_button_label ) . '</span>';
+		$texts             = [
+			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
+			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+		];
 
 		wc_get_template(
 			self::TEMPLATE,
-			[
-				'disclosure'         => self::get_html( TermsAgreementTexts::DISCLOSURE, $order_button_label ),
-				'agreement_sentence' => self::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE, $order_button_label ),
-			],
+			str_replace( '[order_button]', $order_button_html, $texts ),
 			'',
 			Package::get_path() . '/templates/'
 		);
-	}
-
-	/**
-	 * Get a text with the button's label in an element that the script updates.
-	 *
-	 * @param string $text_id            One of the {@see TermsAgreementTexts} constants.
-	 * @param string $order_button_label Label of the order button.
-	 */
-	private static function get_html( string $text_id, string $order_button_label ): string {
-		$order_button_html = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( $order_button_label ) . '</span>';
-
-		return str_replace( '[order_button]', $order_button_html, TermsAgreementTextRenderer::get_html( $text_id ) );
 	}
 
 	/**

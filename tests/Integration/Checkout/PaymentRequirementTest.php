@@ -10,11 +10,11 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Payments;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
+use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart\FillsCart;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use ReflectionMethod;
 use WC_Order;
@@ -27,20 +27,7 @@ use WP_Error;
  */
 final class PaymentRequirementTest extends LiteIntegrationTestCase {
 
-	public function set_up(): void {
-		parent::set_up();
-		if ( did_action( 'wp_loaded' ) && function_exists( 'wc_load_cart' ) ) {
-			wc_load_cart();
-		}
-		WC()->cart->empty_cart();
-	}
-
-	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		unset( $GLOBALS['wp']->query_vars['order-pay'] );
-		parent::tear_down();
-	}
+	use FillsCart;
 
 	/**
 	 * Enable only cash on delivery, which can charge renewals, and bank transfer, which cannot.
@@ -86,7 +73,7 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		$product->set_name( 'Coffee club' );
 		$product->set_regular_price( '20.00' );
 		$product->set_virtual( true );
-		$this->add_to_cart( (int) $product->save(), $on_plan );
+		$this->fill_cart( (int) $product->save(), $on_plan );
 	}
 
 	/**
@@ -108,14 +95,9 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 	 * @param int  $product_id Product.
 	 * @param bool $on_plan    Whether to pick a monthly plan.
 	 */
-	private function add_to_cart( int $product_id, bool $on_plan ): void {
-		if ( $on_plan ) {
-			( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-			$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $this->make_plan()->get_id();
-		} else {
-			unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		}
-		WC()->cart->add_to_cart( $product_id );
+	private function fill_cart( int $product_id, bool $on_plan ): void {
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$this->add_to_cart( $product_id, $on_plan ? (int) $this->make_plan()->get_id() : null );
 		WC()->cart->calculate_totals();
 	}
 
@@ -139,13 +121,13 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_plan_cart_requires_a_reusable_method(): void {
-		$this->add_to_cart( $this->make_product(), true );
+		$this->fill_cart( $this->make_product(), true );
 
 		$this->assertTrue( Payments::requires_reusable_payment_method() );
 	}
 
 	public function test_a_plain_cart_does_not(): void {
-		$this->add_to_cart( $this->make_product(), false );
+		$this->fill_cart( $this->make_product(), false );
 
 		$this->assertFalse( Payments::requires_reusable_payment_method() );
 	}
@@ -215,18 +197,18 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 				$cart->add_fee( 'Store credit', -20 );
 			}
 		);
-		$this->add_to_cart( $this->make_product(), true );
+		$this->fill_cart( $this->make_product(), true );
 
 		$this->assertSame( 0.0, (float) WC()->cart->get_total( 'edit' ) );
 		$this->assertTrue( WC()->cart->needs_payment() );
 	}
 
 	public function test_free_plan_and_plain_carts_do_not_need_payment(): void {
-		$this->add_to_cart( $this->make_product( '0' ), true );
+		$this->fill_cart( $this->make_product( '0' ), true );
 		$this->assertFalse( WC()->cart->needs_payment(), 'A subscription that renews for free collects no method.' );
 
 		WC()->cart->empty_cart();
-		$this->add_to_cart( $this->make_product( '0' ), false );
+		$this->fill_cart( $this->make_product( '0' ), false );
 		$this->assertFalse( WC()->cart->needs_payment() );
 	}
 
