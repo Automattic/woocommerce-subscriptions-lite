@@ -40,7 +40,7 @@ final class AccountRequirement {
 	 * @return bool
 	 */
 	public function require_account_for_subscriptions( $required ): bool {
-		if ( ! is_user_logged_in() && WC()->cart instanceof WC_Cart && CartItemPlan::cart_has_plan( WC()->cart ) ) {
+		if ( ! is_user_logged_in() && WC()->cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( WC()->cart ) ) {
 			return true;
 		}
 

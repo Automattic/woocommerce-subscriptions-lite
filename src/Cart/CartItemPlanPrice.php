@@ -8,8 +8,9 @@
  * after the totals, gives the same price, and a price another plugin sets is the new base.
  *
  * The filter gets only the product, and a cart item keeps its plan's terms beside its product,
- * not on it. So this class maps each cart item's product object to a calculator. Premium stores the plan on the product object instead; Lite keeps
- * it off the object, which needs no dynamic property and no meta that a save could write.
+ * not on it. So this class maps each cart item's product object to a calculator. Premium stores
+ * the plan on the product object instead; Lite keeps it off the object, which needs no dynamic
+ * property and no meta that a save could write.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Cart
  */
@@ -54,47 +55,52 @@ final class CartItemPlanPrice {
 	 */
 	public static function register(): void {
 		$instance = new self();
-		add_action( 'woocommerce_add_to_cart', [ $instance, 'set_added_cart_item_terms' ], 19 );
-		add_action( 'woocommerce_cart_loaded_from_session', [ $instance, 'set_cart_terms' ], 5 );
-		add_action( 'woocommerce_before_calculate_totals', [ $instance, 'set_cart_terms' ] );
+		add_action( 'woocommerce_add_to_cart', [ $instance, 'update_added_cart_item_plan' ], 19 );
+		add_action( 'woocommerce_cart_loaded_from_session', [ $instance, 'update_cart_plans' ], 5 );
+		add_action( 'woocommerce_before_calculate_totals', [ $instance, 'update_cart_plans' ] );
 		add_filter( 'woocommerce_product_get_price', [ $instance, 'get_price' ], 99, 2 );
 		add_filter( 'woocommerce_product_variation_get_price', [ $instance, 'get_price' ], 99, 2 );
 	}
 
 	/**
-	 * Price a cart item just added on its terms.
+	 * Put a cart item just added on its plan.
 	 *
 	 * The argument is untyped and checked here, because an action guarantees no types.
 	 *
 	 * @param mixed $cart_item_key Cart item key.
 	 */
-	public function set_added_cart_item_terms( $cart_item_key ): void {
+	public function update_added_cart_item_plan( $cart_item_key ): void {
 		$cart = WC()->cart;
 		if ( $cart instanceof WC_Cart && is_string( $cart_item_key ) ) {
-			$this->set_terms( $cart->cart_contents[ $cart_item_key ] ?? [] );
+			$this->update_plan_on_cart_item( $cart->cart_contents[ $cart_item_key ] ?? [] );
 		}
 	}
 
 	/**
-	 * Price every cart item on its terms: when the cart is loaded from the session, which does not
+	 * Put every cart item on its plan: when the cart is loaded from the session, which does not
 	 * recalculate the totals, and before the totals, which covers updated terms and a cart item
 	 * restored after its removal, which has a new product object.
 	 *
-	 * @param WC_Cart $cart Cart.
+	 * The argument is untyped and checked here, because an action guarantees no types.
+	 *
+	 * @param mixed $cart Cart.
 	 */
-	public function set_cart_terms( WC_Cart $cart ): void {
+	public function update_cart_plans( $cart ): void {
+		if ( ! $cart instanceof WC_Cart ) {
+			return;
+		}
 		foreach ( $cart->get_cart_contents() as $cart_item ) {
-			$this->set_terms( $cart_item );
+			$this->update_plan_on_cart_item( $cart_item );
 		}
 	}
 
 	/**
-	 * Price a cart item's product on the terms saved on the cart item. Without saved terms the
-	 * product keeps its own price.
+	 * Remember the saved terms of a cart item for its product, for {@see self::get_price()} to apply.
+	 * Without saved terms the product keeps its own price.
 	 *
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 */
-	private function set_terms( array $cart_item ): void {
+	private function update_plan_on_cart_item( array $cart_item ): void {
 		$product = $cart_item['data'] ?? null;
 		$terms   = PlanSnapshot::from_cart_item( $cart_item );
 		if ( $product instanceof WC_Product && null !== $terms ) {

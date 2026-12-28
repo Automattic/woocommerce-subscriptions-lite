@@ -44,7 +44,7 @@ final class CartItemPlan {
 	 *
 	 * @param WC_Cart $cart Cart.
 	 */
-	public static function cart_has_plan( WC_Cart $cart ): bool {
+	public static function has_item_with_plan( WC_Cart $cart ): bool {
 		foreach ( $cart->get_cart() as $cart_item ) {
 			if ( self::get_plan_id( $cart_item ) > 0 ) {
 				return true;

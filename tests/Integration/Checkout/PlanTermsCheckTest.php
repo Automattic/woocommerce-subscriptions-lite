@@ -33,13 +33,6 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 	private $plan_id;
 
 	/**
-	 * The product in the cart.
-	 *
-	 * @var int
-	 */
-	private $product_id;
-
-	/**
 	 * Key of the only cart item.
 	 *
 	 * @var string
@@ -62,9 +55,13 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 		$this->support_engine_charges( 'cod' );
 		wp_set_current_user( $this->create_customer() );
 
-		[ $this->product_id, $this->plan_id ] = $this->make_product_on_plan();
-		$this->make_virtual( $this->product_id );
-		$this->key = $this->add_product();
+		// WooCommerce keeps the fields an earlier test built, with that test's required state.
+		WC()->checkout()->checkout_fields = null;
+
+		[ $product_id, $this->plan_id ] = $this->make_product_on_plan();
+		$this->make_virtual( $product_id );
+		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $this->plan_id;
+		$this->key                                  = (string) WC()->cart->add_to_cart( $product_id );
 		wc_clear_notices();
 	}
 
@@ -306,13 +303,16 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 		$this->assertSame( 1, substr_count( (string) $response['messages'], 'Your subscription could not be processed right now.' ) );
 	}
 
-	/**
-	 * Add the product on its plan, as the product form does.
-	 */
-	private function add_product(): string {
-		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $this->plan_id;
+	public function test_block_checkout_is_refused_while_a_plan_cannot_be_read(): void {
+		$this->fail_next_query( self::plan_read() );
 
-		return (string) WC()->cart->add_to_cart( $this->product_id );
+		$response = $this->place_store_api_order( 'cod' );
+		$body     = (string) wp_json_encode( $response->get_data() );
+
+		$this->assertSame( 409, $response->get_status(), $body );
+		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', $body );
+		$this->assertStringContainsString( 'Your subscription could not be processed right now.', $body );
+		$this->assertStringNotContainsString( 'table_that_does_not_exist', $body, 'The database error is not shown.' );
 	}
 
 	/**

@@ -36,13 +36,11 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Empty the cart, forget the session and clear POST/notice state between tests.
+	 * Empty the cart and clear POST/notice state between tests.
 	 */
 	public function tear_down(): void {
 		WC()->cart->empty_cart();
 		wc_clear_notices();
-		// A checkout saves the session, which the test's rollback undoes: start the next test afresh.
-		WC()->session->forget_session();
 		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		parent::tear_down();
 	}

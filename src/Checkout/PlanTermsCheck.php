@@ -21,6 +21,7 @@ use WC_Cart;
 use WP_Error;
 use WP_REST_Request;
 use Automattic\WooCommerce\StoreApi\Exceptions\InvalidCartException;
+use Automattic\WooCommerce\StoreApi\Schemas\V1\CheckoutSchema;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartMessages;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -46,6 +47,17 @@ final class PlanTermsCheck {
 		add_action( 'woocommerce_review_order_before_submit', [ $instance, 'render_hash_fields' ] );
 		add_action( 'woocommerce_after_checkout_validation', [ $instance, 'refuse_classic_checkout' ], 10, 2 );
 		add_action( 'woocommerce_store_api_checkout_update_customer_from_request', [ $instance, 'refuse_store_api_checkout' ], 10, 2 );
+
+		if ( function_exists( 'woocommerce_store_api_register_endpoint_data' ) ) {
+			woocommerce_store_api_register_endpoint_data(
+				[
+					'endpoint'        => CheckoutSchema::IDENTIFIER,
+					'namespace'       => Package::EXTENSION_SLUG,
+					'schema_callback' => [ $instance, 'get_checkout_schema' ],
+					'schema_type'     => ARRAY_A,
+				]
+			);
+		}
 	}
 
 	/**
@@ -68,6 +80,23 @@ final class PlanTermsCheck {
 				);
 			}
 		}
+	}
+
+	/**
+	 * Describe what the checkout request can carry: the `terms_hash` of each cart item the page
+	 * showed, by cart item key. Optional, because not every client sends it.
+	 *
+	 * @return array<string, mixed>
+	 */
+	public function get_checkout_schema(): array {
+		return [
+			'plan_terms_hashes' => [
+				'description'          => __( 'Hash of the subscription terms shown for each cart line, by cart item key.', 'woocommerce-subscriptions-lite' ),
+				'type'                 => [ 'object', 'null' ],
+				'context'              => [],
+				'additionalProperties' => [ 'type' => 'string' ],
+			],
+		];
 	}
 
 	/**

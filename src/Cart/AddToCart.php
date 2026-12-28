@@ -2,15 +2,9 @@
 /**
  * AddToCart - puts a product in the cart on the chosen plan.
  *
- * 1. `woocommerce_add_to_cart_validation` refuses an add with a plan that does not apply to the
- *    product, and a subscription-only product without a plan and without a default one
- *    ({@see ProductPlanResolver::get_default_plan()}). Lite decides which plans apply to a
- *    product, so the engine is not a second check.
- * 2. `woocommerce_add_cart_item_data` puts the plan id on the cart item, on every add path. It is
- *    part of the cart item key, so one product on two plans is two lines.
- * 3. `woocommerce_add_cart_item` saves the plan's terms on the cart item.
- *
- * An add whose plans cannot be read is refused, and the shopper never sees the database error.
+ * An add is checked first, then the plan id goes on the cart item, then the plan's terms. The plan
+ * id is part of the cart item key, so one product on two plans is two lines. An add whose plans
+ * cannot be read is refused, and the shopper never sees the database error.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Cart
  */
@@ -58,15 +52,11 @@ final class AddToCart {
 	}
 
 	/**
-	 * Block the add when the selected plan does not apply to this product, or when a
-	 * subscription-only product comes without a plan and has no default plan, which
-	 * {@see self::add_cart_item_data()} then gives it. Runs for the product form, AJAX,
-	 * the Store API and "order again"; a direct `WC_Cart::add_to_cart()` skips it, and
-	 * {@see CartItemValidation} checks its line at checkout.
+	 * Refuse an add on a plan that does not apply to the product, and an add without a plan of a
+	 * subscription-only product that has no default plan.
 	 *
-	 * The arguments are untyped and checked here, because a filter guarantees no
-	 * types: WooCommerce itself passes an empty string as the variation id when the
-	 * shopper has not chosen a variation.
+	 * The arguments are untyped and checked here, because a filter guarantees no types: WooCommerce
+	 * passes an empty string as the variation id when the shopper has not chosen a variation.
 	 *
 	 * @param mixed $passed         Whether prior validators passed.
 	 * @param mixed $product_id     Parent product id, or a variation id (AJAX).
@@ -113,25 +103,21 @@ final class AddToCart {
 	}
 
 	/**
-	 * Validate the selected plan and attach it to the cart item. This method -
-	 * not `validate_plan()` - is what makes the stored key trustworthy, so it
-	 * cannot assume the input is already clean.
+	 * Put the plan id on the cart item: the selected plan when it applies to the product, or the
+	 * product's default plan when none was selected. A plan id or terms already in the data are not
+	 * trusted: a direct `WC_Cart::add_to_cart()` never ran {@see self::validate_plan()}.
 	 *
-	 * `validate_plan()` only rejects (with a notice) on the customer-facing add
-	 * paths and never modifies this accumulator, and it does not fire at all on a
-	 * direct `WC()->cart->add_to_cart()`. So any `_wcsl_selling_plan_id` already in
-	 * this accumulator is dropped first and re-added only when it applies to the
-	 * product. A plan-less add gets the product's default plan, if it has one. Saved terms
-	 * are dropped too: they come only from the plan, and must not reach the cart item key.
+	 * The arguments are untyped and checked here, because a filter guarantees no types.
 	 *
-	 * @param array<string, mixed> $cart_item_data Cart item data accumulator.
-	 * @param int                  $product_id     Parent product id (plans attach to the parent).
+	 * @param mixed $cart_item_data Cart item data.
+	 * @param mixed $product_id     Parent product id (plans attach to the parent).
 	 * @return array<string, mixed>
-	 * @throws Exception When the plans cannot be read: `WC_Cart::add_to_cart()` shows the message
-	 *                   and adds nothing, rather than adding the product as a one-time purchase.
+	 * @throws Exception When the plans cannot be read, so the product is not added as a one-time purchase.
 	 */
-	public function add_cart_item_data( array $cart_item_data, int $product_id ): array {
-		$plan_id = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
+	public function add_cart_item_data( $cart_item_data, $product_id = 0 ): array {
+		$cart_item_data = is_array( $cart_item_data ) ? $cart_item_data : [];
+		$product_id     = absint( $product_id );
+		$plan_id        = $this->get_candidate_plan_id_for_cart_item( $cart_item_data );
 		unset( $cart_item_data[ CartItemPlan::SELLING_PLAN_ID_KEY ], $cart_item_data[ PlanSnapshot::CART_ITEM_DATA_KEY ] );
 		try {
 			if ( null === $plan_id ) {
@@ -204,11 +190,8 @@ final class AddToCart {
 	}
 
 	/**
-	 * The selected plan id for this add-to-cart, from `$_POST` (classic + AJAX)
-	 * or, failing that, the cart item data an extension filled. Null when neither
-	 * carries a positive id. Whichever source it comes from, the value is only
-	 * ever trusted after `ProductPlanResolver::is_plan_applicable_to_product()` - this
-	 * method just reads and sanitizes the candidate.
+	 * The plan id selected for this add, from the posted form or else the cart item data. Null when
+	 * neither has a positive id. The caller checks that the plan applies to the product.
 	 *
 	 * @param array<string, mixed> $cart_item_data Cart item data.
 	 */
@@ -225,13 +208,8 @@ final class AddToCart {
 	}
 
 	/**
-	 * Read `_wcsl_selling_plan_id` from the add-to-cart POST. Null when absent (the
-	 * one-time radio leaves the `<select>` disabled, so the field is not sent)
-	 * or non-positive. The `is_string` guard rejects array-shaped tampers
-	 * (`_wcsl_selling_plan_id[]=99`), which `absint()` would otherwise coerce to 1.
-	 *
-	 * No nonce: WooCommerce's add-to-cart form carries none by design; the
-	 * validation hook defends tampered values.
+	 * The plan id in the add-to-cart form, or null when it is absent or not positive. An array is
+	 * ignored, because `absint()` would turn it into 1. WooCommerce's form carries no nonce.
 	 */
 	private static function get_posted_plan_id(): ?int {
 		// phpcs:disable WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- Woo add-to-cart carries no nonce by design; absint() sanitizes.

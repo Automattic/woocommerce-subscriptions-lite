@@ -13,6 +13,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
 use Exception;
+use WC_Order_Item_Product;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartMessages;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
@@ -35,14 +36,16 @@ final class OrderItemPlan {
 	 * Copy the cart item's terms to the order line item, so a later plan change does not reach
 	 * the order. The plan is not read here.
 	 *
-	 * @param \WC_Order_Item_Product $order_item    Order line item being created.
-	 * @param string                 $cart_item_key Cart item key (unused).
-	 * @param array<string, mixed>   $values        Cart item row.
+	 * The arguments are untyped and checked here, because an action guarantees no types.
+	 *
+	 * @param mixed $order_item    Order line item being created.
+	 * @param mixed $cart_item_key Cart item key (unused).
+	 * @param mixed $values        Cart item row.
 	 * @throws Exception When a cart item with a plan has no terms: classic and Store API checkout
 	 *                   stop and show the message, so nothing is charged for an order without its plan.
 	 */
-	public function copy_to_line_item_meta( $order_item, string $cart_item_key, array $values ): void {
-		if ( CartItemPlan::get_plan_id( $values ) <= 0 ) {
+	public function copy_to_line_item_meta( $order_item, $cart_item_key = '', $values = [] ): void {
+		if ( ! $order_item instanceof WC_Order_Item_Product || ! is_array( $values ) || CartItemPlan::get_plan_id( $values ) <= 0 ) {
 			return;
 		}
 		$terms = PlanSnapshot::from_cart_item( $values );

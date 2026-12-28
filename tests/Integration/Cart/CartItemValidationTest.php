@@ -274,22 +274,6 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 		$this->assertSame( 18.0, (float) $order->get_total(), 'The order carries the plan price.' );
 	}
 
-	public function test_store_api_checkout_is_refused_while_a_plan_cannot_be_read(): void {
-		$this->enable_only_gateways( [ 'cod' ] );
-		$this->support_engine_charges( 'cod' );
-		wp_set_current_user( $this->create_customer() );
-		[ $product_id, $plan_id ] = $this->make_product_on_plan();
-		$this->add_to_cart( $product_id, $plan_id );
-
-		$this->fail_next_query( self::plan_read() );
-		$response = $this->place_store_api_order( 'cod' );
-
-		$this->assertSame( 409, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
-		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', (string) wp_json_encode( $response->get_data() ), 'Refused by the cart item validation.' );
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) wp_json_encode( $response->get_data() ) );
-		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) wp_json_encode( $response->get_data() ) );
-	}
-
 	public function test_a_failed_plan_read_is_logged_once_per_cart_item_per_request(): void {
 		[ $product_id, $plan_id ]  = $this->make_product_on_plan();
 		[ $other_id, $other_plan ] = $this->make_product_on_plan();

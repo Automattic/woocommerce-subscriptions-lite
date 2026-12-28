@@ -38,12 +38,15 @@ final class CartItemDisplay {
 	 * it rides the price (see {@see self::cart_item_price()}). Relayed into the
 	 * Blocks cart by core's Store API. A cart item without saved terms adds no row.
 	 *
-	 * @param array<int, array{key:string,value:string,display?:string}> $item_data Existing rows.
-	 * @param array<string, mixed>                                       $cart_item Cart item row.
+	 * The arguments are untyped and checked here, because a filter guarantees no types.
+	 *
+	 * @param mixed $item_data Existing rows.
+	 * @param mixed $cart_item Cart item row.
 	 * @return array<int, array{key:string,value:string,display?:string}>
 	 */
-	public function get_item_data( array $item_data, array $cart_item ): array {
-		$terms = PlanSnapshot::from_cart_item( $cart_item );
+	public function get_item_data( $item_data, $cart_item = [] ): array {
+		$item_data = is_array( $item_data ) ? $item_data : [];
+		$terms     = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
 		if ( null === $terms ) {
 			return $item_data;
 		}
@@ -60,36 +63,37 @@ final class CartItemDisplay {
 	 * ("$21.60 every 1 month"). The price value is already the line's plan price
 	 * ({@see CartItemPlanPrice}).
 	 *
-	 * @param string               $price_html Formatted price HTML.
-	 * @param array<string, mixed> $cart_item  Cart item row.
-	 * @return string
+	 * @param mixed $price_html Formatted price HTML.
+	 * @param mixed $cart_item  Cart item row.
+	 * @return mixed
 	 */
-	public function cart_item_price( string $price_html, array $cart_item ): string {
+	public function cart_item_price( $price_html, $cart_item = [] ) {
 		return $this->append_cadence( $price_html, $cart_item );
 	}
 
 	/**
 	 * Append the cadence to the classic cart/checkout line subtotal.
 	 *
-	 * @param string               $subtotal_html Formatted subtotal HTML.
-	 * @param array<string, mixed> $cart_item     Cart item row.
-	 * @return string
+	 * @param mixed $subtotal_html Formatted subtotal HTML.
+	 * @param mixed $cart_item     Cart item row.
+	 * @return mixed
 	 */
-	public function cart_item_subtotal( string $subtotal_html, array $cart_item ): string {
+	public function cart_item_subtotal( $subtotal_html, $cart_item = [] ) {
 		return $this->append_cadence( $subtotal_html, $cart_item );
 	}
 
 	/**
 	 * Append " {cadence}" to a formatted price string for a plan line. A line without saved
-	 * terms appends nothing.
+	 * terms appends nothing. The arguments come from a filter, which guarantees no types: a price
+	 * that is not a string is returned as is.
 	 *
-	 * @param string               $html      Formatted price/subtotal HTML.
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @return string
+	 * @param mixed $html      Formatted price/subtotal HTML.
+	 * @param mixed $cart_item Cart item row.
+	 * @return mixed
 	 */
-	private function append_cadence( string $html, array $cart_item ): string {
-		$terms = PlanSnapshot::from_cart_item( $cart_item );
-		if ( null === $terms ) {
+	private function append_cadence( $html, $cart_item ) {
+		$terms = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
+		if ( null === $terms || ! is_string( $html ) ) {
 			return $html;
 		}
 		// Wrap the suffix so it is styleable and does not inherit stray styling

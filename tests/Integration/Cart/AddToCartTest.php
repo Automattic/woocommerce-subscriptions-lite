@@ -44,13 +44,11 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Empty the cart, forget the session and clear POST/notice state between tests.
+	 * Empty the cart and clear POST/notice state between tests.
 	 */
 	public function tear_down(): void {
 		WC()->cart->empty_cart();
 		wc_clear_notices();
-		// A checkout saves the session, which the test's rollback undoes: start the next test afresh.
-		WC()->session->forget_session();
 		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		parent::tear_down();
 	}
@@ -360,14 +358,7 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	public function test_the_store_api_refuses_a_plan_less_add_of_several_plans_or_a_variation(): void {
 		[ $product_id ]     = $this->make_product_on_plan( false, 2 );
 		[ , $variation_id ] = $this->make_subscription_only_variable_product();
-		$simple_response    = $this->dispatch_store_api(
-			'POST',
-			'/cart/add-item',
-			[
-				'id'       => $product_id,
-				'quantity' => 1,
-			]
-		);
+		$simple_response    = $this->add_through_the_store_api( $product_id );
 		$variation_response = $this->dispatch_store_api(
 			'POST',
 			'/cart/add-item',
@@ -395,14 +386,7 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	public function test_the_store_api_adds_a_product_sold_both_ways_without_a_plan(): void {
 		[ $product_id ] = $this->make_product_on_plan();
 
-		$response = $this->dispatch_store_api(
-			'POST',
-			'/cart/add-item',
-			[
-				'id'       => $product_id,
-				'quantity' => 1,
-			]
-		);
+		$response = $this->add_through_the_store_api( $product_id );
 
 		$this->assertSame( 201, $response->get_status(), (string) wp_json_encode( $response->get_data() ) );
 		$this->assertCount( 1, WC()->cart->get_cart() );
@@ -436,6 +420,15 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 		$this->assertSame( [], WC()->cart->get_cart() );
 		$this->assertStringContainsString( 'The subscription could not be added right now.', self::error_notices() );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices() );
+	}
+
+	public function test_an_add_keeps_its_plan_when_another_plugin_returns_no_cart_item_data(): void {
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		add_filter( 'woocommerce_add_cart_item_data', '__return_null', 5 );
+
+		$this->add_to_cart( $product_id, $plan_id );
+
+		$this->assertSame( $plan_id, self::plan_id_of_the_only_line() );
 	}
 
 	/**

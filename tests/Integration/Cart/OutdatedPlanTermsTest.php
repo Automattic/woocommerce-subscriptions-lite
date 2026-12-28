@@ -53,7 +53,7 @@ final class OutdatedPlanTermsTest extends LiteIntegrationTestCase {
 	private $request_uri;
 
 	/**
-	 * Put a product on a plan in the cart of a customer who can check out.
+	 * Put a product on a plan in the cart.
 	 */
 	public function set_up(): void {
 		parent::set_up();
@@ -62,16 +62,13 @@ final class OutdatedPlanTermsTest extends LiteIntegrationTestCase {
 			wc_load_cart();
 		}
 		WC()->cart->empty_cart();
+		$this->assertSame( 20, $this->get_hook_priority( 'template_redirect', OutdatedPlanTerms::class ), 'Registered by the plugin itself.' );
 		// WordPress redirects and starts output buffers on this hook, so only Lite's handler runs.
 		remove_all_actions( 'template_redirect' );
 		OutdatedPlanTerms::register();
-		$this->enable_only_gateways( [ 'cod' ] );
-		$this->support_engine_charges( 'cod' );
-		wp_set_current_user( $this->create_customer() );
 
 		[ $this->product_id, $this->plan_id ] = $this->make_product_on_plan();
-		$this->make_virtual( $this->product_id );
-		$this->key = $this->add_product();
+		$this->key                            = $this->add_product();
 		wc_clear_notices();
 	}
 

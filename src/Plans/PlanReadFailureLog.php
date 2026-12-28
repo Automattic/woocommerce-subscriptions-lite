@@ -3,8 +3,8 @@
  * PlanReadFailureLog - one log line per failed plan read, per request.
  *
  * A cart item's plan can be checked several times per request, and a product's price and button
- * are rendered by several hooks; each one reads plans. When such a read fails, the first failure for a key
- * (a cart item, a product) is logged and the rest of the request stays quiet.
+ * are rendered by several hooks; each one reads plans. When such a read fails, the first failure
+ * for a key (a cart item, a product) is logged and the rest of the request stays quiet.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Plans
  */

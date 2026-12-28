@@ -38,8 +38,7 @@ final class StoreApiExtension {
 	private const DATA_NAMESPACE = Package::EXTENSION_SLUG;
 
 	/**
-	 * Register the per-item and cart-level endpoint data and the checkout request field, if
-	 * core's Store API is present.
+	 * Register the per-item and cart-level endpoint data, if core's Store API is present.
 	 */
 	public static function register(): void {
 		if ( ! function_exists( 'woocommerce_store_api_register_endpoint_data' ) ) {
@@ -64,15 +63,6 @@ final class StoreApiExtension {
 				'namespace'       => self::DATA_NAMESPACE,
 				'data_callback'   => [ $instance, 'get_cart_data' ],
 				'schema_callback' => [ $instance, 'get_cart_schema' ],
-				'schema_type'     => ARRAY_A,
-			]
-		);
-
-		woocommerce_store_api_register_endpoint_data(
-			[
-				'endpoint'        => \Automattic\WooCommerce\StoreApi\Schemas\V1\CheckoutSchema::IDENTIFIER,
-				'namespace'       => self::DATA_NAMESPACE,
-				'schema_callback' => [ $instance, 'get_checkout_schema' ],
 				'schema_type'     => ARRAY_A,
 			]
 		);
@@ -167,7 +157,7 @@ final class StoreApiExtension {
 	public function get_cart_data(): array {
 		$cart = WC()->cart;
 
-		return [ 'has_subscriptions' => $cart instanceof WC_Cart && CartItemPlan::cart_has_plan( $cart ) ];
+		return [ 'has_subscriptions' => $cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( $cart ) ];
 	}
 
 	/**
@@ -182,23 +172,6 @@ final class StoreApiExtension {
 				'type'        => 'boolean',
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,
-			],
-		];
-	}
-
-	/**
-	 * Describe what the checkout request can carry: the `terms_hash` of each line the page showed,
-	 * by cart item key (`Checkout\PlanTermsCheck`). Optional, because not every client sends it.
-	 *
-	 * @return array<string, mixed>
-	 */
-	public function get_checkout_schema(): array {
-		return [
-			'plan_terms_hashes' => [
-				'description'          => __( 'Hash of the subscription terms shown for each cart line, by cart item key.', 'woocommerce-subscriptions-lite' ),
-				'type'                 => [ 'object', 'null' ],
-				'context'              => [],
-				'additionalProperties' => [ 'type' => 'string' ],
 			],
 		];
 	}

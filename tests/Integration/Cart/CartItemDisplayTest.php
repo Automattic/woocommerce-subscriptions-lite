@@ -44,4 +44,16 @@ final class CartItemDisplayTest extends LiteIntegrationTestCase {
 
 		$this->assertStringContainsString( '<span class="wc-subscriptions-lite-cadence">/ month</span>', $html, 'The cadence is wrapped so it can be styled.' );
 	}
+
+	/**
+	 * @testWith ["woocommerce_cart_item_price"]
+	 *           ["woocommerce_cart_item_subtotal"]
+	 *
+	 * @param string $hook Price filter.
+	 */
+	public function test_a_price_another_plugin_removed_is_returned_as_is( string $hook ): void {
+		$cart_item = [ PlanSnapshot::CART_ITEM_DATA_KEY => PlanSnapshot::from_plan( $this->make_plan() )->to_array() ];
+
+		$this->assertNull( apply_filters( $hook, null, $cart_item, 'key' ) );
+	}
 }

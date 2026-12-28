@@ -28,10 +28,8 @@ final class OrderItemPlanTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_copy_to_line_item_meta_saves_the_plan_terms(): void {
-		$plan  = $this->make_plan();
-		$order = wc_create_order();
-		$item  = new WC_Order_Item_Product();
-		$item->set_order_id( $order->get_id() );
+		$plan = $this->make_plan();
+		$item = new WC_Order_Item_Product();
 
 		( new OrderItemPlan() )->copy_to_line_item_meta(
 			$item,

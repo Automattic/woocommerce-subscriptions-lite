@@ -282,6 +282,6 @@ final class PaymentRequirement {
 	 */
 	private static function is_plan_in_current_cart(): bool {
 		// Before wp_loaded the session is not loaded, and reading the cart is a doing-it-wrong.
-		return did_action( 'wp_loaded' ) > 0 && function_exists( 'WC' ) && WC()->cart instanceof WC_Cart && CartItemPlan::cart_has_plan( WC()->cart );
+		return did_action( 'wp_loaded' ) > 0 && function_exists( 'WC' ) && WC()->cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( WC()->cart );
 	}
 }
