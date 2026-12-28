@@ -3,9 +3,10 @@
  * Suspension - stop an active subscription's renewals until it is resumed or cancelled.
  *
  * Suspending takes effect at once and clears the next payment. An unpaid renewal is cancelled with
- * its order, so it cannot be paid while the subscription is suspended. Paid cycles, a payment that
- * awaits confirmation, the end date and the billing day stay as they are. The history keeps the
- * date it cleared.
+ * its order, so it cannot be paid while the subscription is suspended. Paid cycles, the end date
+ * and the billing day stay as they are. So does a payment that awaits confirmation (its order is
+ * On hold): if it is refused later, its order can still be paid. The history keeps the date it
+ * cleared.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle
  */

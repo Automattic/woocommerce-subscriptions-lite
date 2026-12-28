@@ -23,7 +23,7 @@ Lite renews its own subscriptions; the engine only tells it when one is due.
 
 ## Suspension
 
-A store manager can suspend an Active subscription from the subscriptions list or its details page (`src/Lifecycle/Suspension.php`). It takes effect immediately and clears the next payment, so nothing renews. An unpaid renewal is cancelled with its order, so it cannot be paid while the subscription is suspended. Paid periods, a payment awaiting confirmation, the end date and the billing day stay as they are.
+A store manager can suspend an Active subscription from the subscriptions list or its details page (`src/Lifecycle/Suspension.php`). It takes effect immediately and clears the next payment, so nothing renews. An unpaid renewal is cancelled with its order, so it cannot be paid while the subscription is suspended. Paid periods, the end date and the billing day stay as they are. So does a payment that awaits confirmation (its order is On hold, for example a bank debit): if it is refused later, its order can still be paid.
 
 ## Cancellation
 

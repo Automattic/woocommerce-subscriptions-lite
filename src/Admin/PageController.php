@@ -88,8 +88,9 @@ final class PageController {
 	 * Register the submenu under the WooCommerce top-level menu.
 	 *
 	 * Hooked on `admin_menu` so it runs after WooCommerce has set up its menu
-	 * root. Enqueues assets via the page-specific `admin_print_styles-<hook>`
-	 * so the script and stylesheet load only on this screen.
+	 * root. Enqueues assets via the page-specific `admin_print_styles-<hook>`,
+	 * so other admin screens do not load them; the product edit screens
+	 * enqueue them on their own.
 	 */
 	public static function register_menu(): void {
 		$hook = add_submenu_page(
