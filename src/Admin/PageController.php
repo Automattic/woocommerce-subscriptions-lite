@@ -274,18 +274,14 @@ final class PageController {
 	 * @param ContractView   $contract       Target subscription.
 	 * @param string         $label          Translated button label.
 	 * @param string         $button_class   CSS classes for the button.
-	 * @param string         $confirm        Optional confirmation prompt.
+	 * @param string         $confirm        Confirmation prompt, or '' for none.
 	 * @param string         $confirm_button Label of the prompt's confirm button; required with a prompt.
-	 * @param CycleView|null $renewal_cycle  Displayed billing cycle for Renew now.
+	 * @param CycleView|null $renewal_cycle  Displayed billing cycle, for Renew now only.
 	 */
-	private static function action_form( string $action, ContractView $contract, string $label, string $button_class = 'button-link', string $confirm = '', string $confirm_button = '', ?CycleView $renewal_cycle = null ): string {
+	private static function action_form( string $action, ContractView $contract, string $label, string $button_class, string $confirm, string $confirm_button, ?CycleView $renewal_cycle = null ): string {
 		$fields       = [ 'contract_id' => $contract->get_id() ];
 		$nonce_action = $action . '_' . $contract->get_id();
-		if ( self::ACTION_RENEW_NOW === $action ) {
-			if ( null === $renewal_cycle ) {
-				return '';
-			}
-
+		if ( null !== $renewal_cycle ) {
 			$fields['expected_status']       = $contract->get_status();
 			$fields['expected_cycle_id']     = $renewal_cycle->get_id();
 			$fields['expected_cycle_status'] = $renewal_cycle->get_status();

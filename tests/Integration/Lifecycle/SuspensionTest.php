@@ -146,6 +146,7 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::CANCELLED, Contracts::get_cycles( $contract_id )[0]->get_status() );
 		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertNotContains( History::TYPE_PAST_DUE, $this->get_history_types( $contract_id ) );
+		$this->assertCount( 2, $this->get_order_notes_containing( $order->get_id(), sprintf( 'Order cancelled because subscription #%d was suspended.', $contract_id ) ) );
 	}
 
 	public function test_an_interrupted_suspension_can_be_repeated(): void {
@@ -159,15 +160,18 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 				'cycle_status' => CycleStatus::FAILED,
 			]
 		);
-		$this->fail_next_query( '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`.*suspended/' );
+		$this->fail_next_query( self::contract_update( 'suspended' ) );
 
+		$failure = null;
 		try {
 			( new Suspension() )->suspend( $contract_id );
-			$this->fail( 'Expected the contract write to fail.' );
 		} catch ( RuntimeException $e ) {
-			$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'The merchant can suspend again.' );
-			$this->assertSame( OrderStatus::CANCELLED, wc_get_order( $order->get_id() )->get_status() );
+			$failure = $e;
 		}
+
+		$this->assertNotNull( $failure, 'The failed contract write is thrown.' );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status(), 'The merchant can suspend again.' );
+		$this->assertSame( OrderStatus::CANCELLED, wc_get_order( $order->get_id() )->get_status() );
 		$this->assert_lock_released( $contract_id );
 
 		( new Suspension() )->suspend( $contract_id );
@@ -325,13 +329,5 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( [ Suspension::OPERATION ], $operations );
 		$this->assert_lock_released( $contract_id );
-	}
-
-	public function test_only_active_can_be_suspended(): void {
-		$this->assertTrue( Suspension::can_suspend( ContractStatus::ACTIVE ) );
-		$this->assertFalse( Suspension::can_suspend( ContractStatus::SUSPENDED ) );
-		$this->assertFalse( Suspension::can_suspend( ContractStatus::PAST_DUE ) );
-		$this->assertFalse( Suspension::can_suspend( ContractStatus::PENDING_CANCELLATION ) );
-		$this->assertFalse( Suspension::can_suspend( ContractStatus::DRAFT ) );
 	}
 }

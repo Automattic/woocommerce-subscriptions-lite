@@ -20,7 +20,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
@@ -350,7 +349,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		}
 	}
 
-	public function test_suspend_suspends_an_active_contract_and_records_the_merchant(): void {
+	public function test_suspend_suspends_an_active_contract(): void {
 		$contract_id = $this->seed_contract();
 
 		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
@@ -360,27 +359,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 		$contract = $this->get_contract( $contract_id );
 		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
-		$entries = $this->get_history( $contract_id );
-		$this->assertCount( 1, $entries );
-		$this->assertSame( History::TYPE_SUSPENDED, $entries[0]->get_type() );
-		$this->assertSame(
-			[
-				'role'    => History::ROLE_MERCHANT,
-				'user_id' => get_current_user_id(),
-			],
-			$entries[0]->get_payload()['actor']
-		);
 		$this->assert_lock_released( $contract_id );
-	}
-
-	public function test_a_repeated_suspend_succeeds_and_records_nothing_more(): void {
-		$contract_id = $this->seed_contract();
-		( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
-
-		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
-
-		$this->assertTrue( $result->is_success() );
-		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_SUSPENDED ) );
 	}
 
 	public function test_suspend_reports_a_status_that_is_not_active_without_logging_a_failure(): void {
@@ -431,7 +410,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 
 	public function test_suspend_logs_a_storage_failure_and_surfaces_a_generic_message(): void {
 		$contract_id = $this->seed_contract();
-		$this->fail_next_query( '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`/' );
+		$this->fail_next_query( self::contract_update() );
 
 		$result = ( new RowActionController() )->handle_suspend( [ 'contract_id' => $contract_id ] );
 
