@@ -34,6 +34,6 @@ final class CartMessages {
 	 * The error for a checkout refused because a line's plan could not be read.
 	 */
 	public static function get_checkout_failed_message(): string {
-		return __( 'Your subscription could not be processed right now. Please try again.', 'woocommerce-subscriptions-lite' );
+		return __( 'There was an internal error while loading your cart. Please try again later.', 'woocommerce-subscriptions-lite' );
 	}
 }

@@ -64,6 +64,14 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'wc-subscriptions-lite-terms-agreement', $this->render_payment() );
 	}
 
+	public function test_an_item_whose_plan_cannot_be_read_has_the_texts(): void {
+		$this->add_to_cart( $this->make_plan()->get_id() );
+		$this->capture_log();
+		$this->fail_every_query( self::plan_read() );
+
+		$this->assertStringContainsString( 'wc-subscriptions-lite-terms-agreement', $this->render_payment() );
+	}
+
 	public function test_a_one_time_cart_has_no_texts(): void {
 		$this->make_plan();
 		$this->add_to_cart( null );

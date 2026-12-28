@@ -146,7 +146,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 			$this->assertSame( 409, $e->getCode() );
 		}
 
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', self::error_notices() );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', self::error_notices() );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices() );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
@@ -240,7 +240,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 
 		do_action( 'woocommerce_check_cart_items' );
 
-		$this->assertStringContainsString( 'could not be processed', self::error_notices() );
+		$this->assertStringContainsString( 'internal error while loading your cart', self::error_notices() );
 	}
 
 	public function test_classic_checkout_is_refused_while_a_plan_cannot_be_read_and_goes_through_once_it_can(): void {
@@ -263,7 +263,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 		$refused = $this->submit_classic_checkout();
 
 		$this->assertSame( 'failure', $refused['result'] ?? null, (string) wp_json_encode( $refused ) );
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) ( $refused['messages'] ?? '' ) );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', (string) ( $refused['messages'] ?? '' ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) ( $refused['messages'] ?? '' ) );
 		$this->assertSame( [], $created, 'No order is created, so nothing is charged.' );
 
@@ -337,7 +337,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 
 		$classic = $this->submit_classic_checkout();
 		$this->assertSame( 'failure', $classic['result'] ?? null, (string) wp_json_encode( $classic ) );
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) ( $classic['messages'] ?? '' ) );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', (string) ( $classic['messages'] ?? '' ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) ( $classic['messages'] ?? '' ) );
 
 		$block = $this->place_store_api_order( 'cod' );
