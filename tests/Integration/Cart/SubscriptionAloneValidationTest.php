@@ -25,13 +25,6 @@ final class SubscriptionAloneValidationTest extends LiteIntegrationTestCase {
 	private const MESSAGE = '"Coffee Box" is in your cart as a subscription and must be bought on its own. To continue, remove products until your cart has one subscription product, or none.';
 
 	/**
-	 * Ids of the orders created during a test.
-	 *
-	 * @var int[]
-	 */
-	private $created_orders = [];
-
-	/**
 	 * Start each test from an empty cart, as a customer who can check out on a plan.
 	 */
 	public function set_up(): void {
@@ -44,15 +37,6 @@ final class SubscriptionAloneValidationTest extends LiteIntegrationTestCase {
 		$this->enable_only_gateways( [ 'cod' ] );
 		$this->support_engine_charges( 'cod' );
 		wp_set_current_user( $this->create_customer() );
-		$this->created_orders = [];
-		foreach ( [ 'woocommerce_checkout_order_created', 'woocommerce_store_api_checkout_order_processed' ] as $hook ) {
-			add_action(
-				$hook,
-				function ( $order ): void {
-					$this->created_orders[] = $order->get_id();
-				}
-			);
-		}
 	}
 
 	/**
@@ -103,7 +87,7 @@ final class SubscriptionAloneValidationTest extends LiteIntegrationTestCase {
 		$this->assertSame( 409, $response->get_status() );
 		$this->assertSame( [ self::MESSAGE ], self::get_cart_errors( (array) $response->get_data()['data']['cart'] ) );
 
-		$this->assertSame( [], $this->created_orders, 'No order is created, so nothing is charged.' );
+		$this->assertSame( [], wc_get_orders( [ 'customer_id' => get_current_user_id() ] ), 'No order exists, not even a draft.' );
 		$this->assertSame( $keys, array_keys( WC()->cart->get_cart() ) );
 	}
 

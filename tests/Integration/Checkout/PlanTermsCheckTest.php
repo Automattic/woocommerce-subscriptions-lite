@@ -160,6 +160,12 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 
 		$first  = $this->place_store_api_order( 'cod' )->get_data();
 		$second = $this->place_store_api_order( 'cod' )->get_data();
+		$tea    = WC()->cart->get_cart_item( $other_key );
+		$this->assertSame(
+			CartItemPlan::get_current_terms( $tea )->get_terms_hash(),
+			PlanSnapshot::from_cart_item( $tea )->get_terms_hash(),
+			'The second refusal updates the line it names.'
+		);
 		// Two subscription products cannot be checked out together, so the shopper removes one.
 		WC()->cart->remove_cart_item( $other_key );
 		$third = $this->place_store_api_order( 'cod' );

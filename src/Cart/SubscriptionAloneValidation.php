@@ -28,14 +28,14 @@ final class SubscriptionAloneValidation {
 	 */
 	public static function register(): void {
 		$instance = new self();
-		add_action( 'woocommerce_check_cart_items', [ $instance, 'check_cart' ] );
-		add_action( 'woocommerce_store_api_cart_errors', [ $instance, 'validate_cart' ], 10, 2 );
+		add_action( 'woocommerce_check_cart_items', [ $instance, 'refuse_classic_checkout' ] );
+		add_action( 'woocommerce_store_api_cart_errors', [ $instance, 'refuse_store_api_checkout' ], 10, 2 );
 	}
 
 	/**
 	 * Refuse classic checkout.
 	 */
-	public function check_cart(): void {
+	public function refuse_classic_checkout(): void {
 		$cart  = WC()->cart;
 		$error = $cart instanceof WC_Cart ? $this->get_cart_error( $cart ) : null;
 		if ( null !== $error && ! wc_has_notice( $error->get_error_message(), 'error' ) ) {
@@ -45,14 +45,14 @@ final class SubscriptionAloneValidation {
 
 	/**
 	 * Refuse Store API (block) checkout. The Store API stops here on an error, so it never reaches
-	 * {@see self::check_cart()} with the same one.
+	 * {@see self::refuse_classic_checkout()} with the same one.
 	 *
 	 * The arguments are untyped and checked here, because an action guarantees no types.
 	 *
 	 * @param mixed $errors Errors to add to.
 	 * @param mixed $cart   Cart.
 	 */
-	public function validate_cart( $errors, $cart = null ): void {
+	public function refuse_store_api_checkout( $errors, $cart = null ): void {
 		if ( ! $errors instanceof WP_Error || ! $cart instanceof WC_Cart ) {
 			return;
 		}
