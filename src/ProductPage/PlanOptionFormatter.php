@@ -137,7 +137,7 @@ final class PlanOptionFormatter {
 	 */
 	private static function price_with_cadence( float $price, PlanView $plan ): string {
 		$formatted = wc_price( $price );
-		$cadence   = self::cadence_suffix( $plan );
+		$cadence   = self::cadence_suffix( BillingTerms::from_plan( $plan ) );
 
 		return '' === $cadence ? $formatted : sprintf( '%s %s', $formatted, $cadence );
 	}
@@ -147,11 +147,9 @@ final class PlanOptionFormatter {
 	 * `every 2 weeks` above interval 1). Plain text; escape with esc_html().
 	 * Matches the customer portal's recurring-summary phrasing.
 	 *
-	 * @param PlanView $plan Plan being formatted.
+	 * @param BillingTerms|null $terms Billing terms; null gives ''.
 	 */
-	public static function cadence_suffix( PlanView $plan ): string {
-		$terms = BillingTerms::from_plan( $plan );
-
+	public static function cadence_suffix( ?BillingTerms $terms ): string {
 		return null === $terms ? '' : Formatter::price_cadence( $terms->get_period(), $terms->get_interval() );
 	}
 
@@ -161,11 +159,9 @@ final class PlanOptionFormatter {
 	 * interval 1). Post the name/description drop, a plan's identity is its
 	 * cadence. Plain text.
 	 *
-	 * @param PlanView $plan Plan being formatted.
+	 * @param BillingTerms|null $terms Billing terms; null gives ''.
 	 */
-	public static function plan_label( PlanView $plan ): string {
-		$terms = BillingTerms::from_plan( $plan );
-
+	public static function plan_label( ?BillingTerms $terms ): string {
 		return null === $terms ? '' : self::frequency_label( $terms->get_period(), $terms->get_interval() );
 	}
 

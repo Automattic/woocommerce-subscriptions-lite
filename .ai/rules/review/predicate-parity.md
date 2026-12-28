@@ -64,10 +64,16 @@ list whenever a diff introduces a predicate a view consults.
   order for the same customer that still passes `WC_Order::needs_payment()`.
 - `Plans\ProductPlanResolver::get_plans_for_product()` - which plans a product offers.
   Views: `ProductPage\PlanPicker` and `ProductPage\VariationPlanData`. Sinks:
-  `is_plan_applicable_to_product()` in `Cart\CartPlanHooks` (add-to-cart validation and
-  cart item data); `Cart\Blocks\StoreApiExtension` resolves a cart line's plan later through
-  `get_line_plan()`, which trusts the plan id the cart item already carries. Checkout saves
-  the plan's terms on the order line, and `Checkout\ContractCreationHandler` reads only those.
+  `is_plan_applicable_to_product()` in `Cart\AddToCart` (add-to-cart validation and
+  cart item data).
+- **Plan terms shown and charged.** The cart item keeps a copy of the plan's terms
+  (`Plans\PlanSnapshot`). Views: `Cart\CartItemDisplay`, `Cart\CartItemPlanPrice` and
+  `Cart\Blocks\StoreApiExtension` read only that copy; `Checkout\PlanTermsCheck::render_hash_fields()`
+  and the Store API `terms_hash` record what the page showed. Sinks:
+  `refuse_classic_checkout()` and `refuse_store_api_checkout()` in `Checkout\PlanTermsCheck`
+  compare the copy and the shown hash with the current plan, and `Checkout\OrderItemPlan` saves
+  the copy on the order line, the only terms `Checkout\ContractCreationHandler` reads. The order
+  payment page charges the order's saved terms and is not checked.
 - **Merchant actions.** Trace `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`
   through `Admin\RowActionController`. Compare the cancellation controls with
   `Lifecycle\Cancellation::can_cancel()` and the admin path in `Cancellation::cancel()`.

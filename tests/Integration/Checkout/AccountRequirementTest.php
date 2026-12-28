@@ -13,7 +13,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\AccountRequirement;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
@@ -41,7 +41,7 @@ final class AccountRequirementTest extends LiteIntegrationTestCase {
 	 */
 	public function tear_down(): void {
 		WC()->cart->empty_cart();
-		unset( $_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		wp_set_current_user( 0 );
 		parent::tear_down();
 	}
@@ -60,9 +60,9 @@ final class AccountRequirementTest extends LiteIntegrationTestCase {
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
 		if ( null === $plan_id ) {
-			unset( $_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] );
+			unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		} else {
-			$_POST[ CartPlanHooks::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
+			$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
 		}
 
 		WC()->cart->add_to_cart( $product_id );
