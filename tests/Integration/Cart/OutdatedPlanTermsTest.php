@@ -63,6 +63,7 @@ final class OutdatedPlanTermsTest extends LiteIntegrationTestCase {
 		}
 		WC()->cart->empty_cart();
 		$this->assertSame( 20, $this->get_hook_priority( 'template_redirect', OutdatedPlanTerms::class ), 'Registered by the plugin itself.' );
+		$this->assertSame( 10, $this->get_hook_priority( 'wp_footer', OutdatedPlanTerms::class ) );
 		// WordPress redirects and starts output buffers on this hook, so only Lite's handler runs.
 		remove_all_actions( 'template_redirect' );
 		OutdatedPlanTerms::register();
@@ -98,6 +99,16 @@ final class OutdatedPlanTermsTest extends LiteIntegrationTestCase {
 		$this->load_checkout_page();
 
 		$this->assertSame( 1, wc_notice_count( 'notice' ), 'The same change is not announced again.' );
+	}
+
+	public function test_a_notice_the_page_did_not_print_is_dropped(): void {
+		$this->change_plan( $this->plan_id, 'edited' );
+		$this->load_checkout_page();
+		wc_add_notice( 'Another notice', 'notice' );
+
+		( new OutdatedPlanTerms() )->remove_unprinted_notices();
+
+		$this->assertSame( [ 'Another notice' ], array_column( wc_get_notices( 'notice' ), 'notice' ) );
 	}
 
 	public function test_a_renamed_plan_is_not_a_change_of_terms(): void {

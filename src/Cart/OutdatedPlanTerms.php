@@ -24,6 +24,11 @@ defined( 'ABSPATH' ) || exit;
 final class OutdatedPlanTerms {
 
 	/**
+	 * Notice data that marks the notices added here.
+	 */
+	private const NOTICE_DATA = [ 'plan-terms' => 'changed' ];
+
+	/**
 	 * Wire the hooks. Called once from the Lite bootstrap.
 	 */
 	public static function register(): void {
@@ -31,6 +36,7 @@ final class OutdatedPlanTerms {
 		add_action( 'woocommerce_after_cart_item_quantity_update', [ $instance, 'update_cart_item_on_quantity_increase' ], 10, 4 );
 		// After WooCommerce's own redirects away from the cart and checkout pages.
 		add_action( 'template_redirect', [ $instance, 'update_cart_on_page_load' ], 20 );
+		add_action( 'wp_footer', [ $instance, 'remove_unprinted_notices' ] );
 	}
 
 	/**
@@ -80,6 +86,31 @@ final class OutdatedPlanTerms {
 	}
 
 	/**
+	 * Drop the notices that the cart or checkout page did not print, so they do not appear later
+	 * on an unrelated page. The page itself already shows the new terms.
+	 */
+	public function remove_unprinted_notices(): void {
+		if ( ! WC()->session || ! ( is_cart() || is_checkout() ) ) {
+			return;
+		}
+
+		$notices = wc_get_notices();
+		if ( empty( $notices['notice'] ) ) {
+			return;
+		}
+
+		$notices['notice'] = array_values(
+			array_filter(
+				$notices['notice'],
+				static function ( $notice ): bool {
+					return self::NOTICE_DATA !== ( $notice['data'] ?? [] );
+				}
+			)
+		);
+		wc_set_notices( array_filter( $notices ) );
+	}
+
+	/**
 	 * Move one cart item to the current terms. A plan that cannot be read leaves the cart item as
 	 * it is; placing the order reads it again.
 	 *
@@ -104,6 +135,6 @@ final class OutdatedPlanTerms {
 	private static function add_notice( WC_Cart $cart, string $cart_item_key ): void {
 		/* translators: %s: product name */
 		$message = __( 'The subscription terms for "%s" have changed. Your cart now shows the new terms.', 'woocommerce-subscriptions-lite' );
-		wc_add_notice( sprintf( $message, CartMessages::get_product_name( $cart->cart_contents[ $cart_item_key ]['data'] ) ), 'notice' );
+		wc_add_notice( sprintf( $message, CartMessages::get_product_name( $cart->cart_contents[ $cart_item_key ]['data'] ) ), 'notice', self::NOTICE_DATA );
 	}
 }
