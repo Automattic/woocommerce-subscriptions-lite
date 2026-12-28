@@ -120,7 +120,7 @@ final class PlanTermsCheck {
 			if ( null === $cart_item_key ) {
 				return;
 			}
-			self::update_cart( $cart, $cart_item_key );
+			CartItemPlan::update_terms( $cart, $cart_item_key );
 		} catch ( RuntimeException $e ) {
 			// The cart check, which runs first, has usually refused the order with the same message.
 			$message = CartMessages::get_checkout_failed_message();
@@ -130,6 +130,7 @@ final class PlanTermsCheck {
 			return;
 		}
 
+		$cart->calculate_totals();
 		$errors->add( 'woocommerce_subscriptions_lite_plan_terms_changed', self::get_terms_changed_message( $cart, $cart_item_key ) );
 		WC()->session->set( 'refresh_totals', true );
 	}
@@ -156,16 +157,25 @@ final class PlanTermsCheck {
 			if ( null === $cart_item_key ) {
 				return;
 			}
-			self::update_cart( $cart, $cart_item_key );
-			$code    = 'woocommerce_subscriptions_lite_plan_terms_changed';
-			$message = self::get_terms_changed_message( $cart, $cart_item_key );
+			CartItemPlan::update_terms( $cart, $cart_item_key );
 		} catch ( RuntimeException $e ) {
-			$code    = 'woocommerce_subscriptions_lite_plan_read_failed';
-			$message = CartMessages::get_checkout_failed_message();
+			$refusal = self::create_store_api_refusal( 'woocommerce_subscriptions_lite_plan_read_failed', CartMessages::get_checkout_failed_message() );
+			throw $refusal;
 		}
 
-		// phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Block checkout shows the message as text.
-		throw new InvalidCartException( $code, new WP_Error( $code, $message ) );
+		$cart->calculate_totals();
+		$refusal = self::create_store_api_refusal( 'woocommerce_subscriptions_lite_plan_terms_changed', self::get_terms_changed_message( $cart, $cart_item_key ) );
+		throw $refusal;
+	}
+
+	/**
+	 * The exception that refuses a Store API checkout. Block checkout shows the message as text.
+	 *
+	 * @param string $code    Error code.
+	 * @param string $message Message for the shopper.
+	 */
+	private static function create_store_api_refusal( string $code, string $message ): InvalidCartException {
+		return new InvalidCartException( $code, new WP_Error( $code, $message ) );
 	}
 
 	/**
@@ -193,18 +203,6 @@ final class PlanTermsCheck {
 		}
 
 		return null;
-	}
-
-	/**
-	 * Move a refused cart item to the current terms, so the next attempt can go through.
-	 *
-	 * @param WC_Cart $cart          Cart.
-	 * @param string  $cart_item_key Cart item key.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private static function update_cart( WC_Cart $cart, string $cart_item_key ): void {
-		CartItemPlan::update_terms( $cart, $cart_item_key );
-		$cart->calculate_totals();
 	}
 
 	/**

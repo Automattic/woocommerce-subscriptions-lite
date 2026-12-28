@@ -15,6 +15,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Checkout\PlanTermsCheck;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use RuntimeException;
+use WC_Cart;
 use WC_Order;
 
 /**
@@ -321,6 +323,32 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', $body );
 		$this->assertStringContainsString( 'Your subscription could not be processed right now.', $body );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', $body, 'The database error is not shown.' );
+	}
+
+	/**
+	 * @testWith ["classic"]
+	 *           ["block"]
+	 *
+	 * @param string $checkout Checkout that refuses the outdated terms.
+	 */
+	public function test_a_totals_failure_during_a_refusal_is_not_reported_as_a_plan_failure( string $checkout ): void {
+		$this->change_plan( $this->plan_id, 'edited' );
+		// Another plugin that fails on the new terms, so only while the refusal updates the cart.
+		add_action(
+			'woocommerce_before_calculate_totals',
+			function ( WC_Cart $cart ): void {
+				if ( 'year' === PlanSnapshot::from_cart_item( $cart->get_cart_item( $this->key ) )->get_billing_terms()->get_period() ) {
+					throw new RuntimeException( 'Rates service is down.' );
+				}
+			}
+		);
+
+		$response = 'classic' === $checkout ? $this->submit_classic_checkout( [] ) : $this->place_store_api_order( 'cod' )->get_data();
+		$body     = (string) wp_json_encode( $response );
+
+		$this->assertStringContainsString( 'Rates service is down.', $body );
+		$this->assertStringNotContainsString( 'Your subscription could not be processed right now.', $body );
+		$this->assertSame( [], wc_get_orders( [ 'customer_id' => get_current_user_id() ] ), 'No order exists.' );
 	}
 
 	/**
