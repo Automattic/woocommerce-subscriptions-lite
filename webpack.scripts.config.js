@@ -1,9 +1,9 @@
 /**
  * Classic-scripts build.
  *
- * Builds the admin bundles, the scripts of the classic and block checkouts, and
- * the blocks that use WooCommerce's scripts, plus their extracted
- * `style-*.css` (and RTL variants), into `build/scripts/`.
+ * Builds the admin bundles and the scripts of the classic and block checkouts,
+ * plus their extracted `style-*.css` (and RTL variants), into `build/scripts/`.
+ * Blocks are built by `webpack.blocks.config.js`.
  *
  * This config owns `build/scripts/` outright: Interactivity API view modules
  * (ESM script modules) are NOT built here - ALL of them live in
@@ -50,20 +50,6 @@ module.exports = {
 			'client',
 			'frontend',
 			'classic-checkout',
-			'index.js'
-		),
-		'terms-agreement-block': path.resolve(
-			process.cwd(),
-			'src',
-			'blocks',
-			'terms-agreement',
-			'frontend.js'
-		),
-		'terms-agreement-block-editor': path.resolve(
-			process.cwd(),
-			'src',
-			'blocks',
-			'terms-agreement',
 			'index.js'
 		),
 	},

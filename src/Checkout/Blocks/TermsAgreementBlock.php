@@ -25,9 +25,15 @@ final class TermsAgreementBlock implements IntegrationInterface {
 
 	private const BLOCK_NAME = 'woocommerce-subscriptions-lite/terms-agreement';
 
-	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-terms-agreement-block';
+	/**
+	 * WordPress's handle for `viewScript` in block.json.
+	 */
+	private const SCRIPT_HANDLE = 'woocommerce-subscriptions-lite-terms-agreement-view-script';
 
-	private const EDITOR_SCRIPT_HANDLE = 'wc-subscriptions-lite-terms-agreement-block-editor';
+	/**
+	 * WordPress's handle for `editorScript` in block.json.
+	 */
+	private const EDITOR_SCRIPT_HANDLE = 'woocommerce-subscriptions-lite-terms-agreement-editor-script';
 
 	/**
 	 * Register the integration with the Checkout block.
@@ -52,28 +58,14 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Register the block with its script and style. The editor's script is registered only on the
-	 * screens with a block editor.
+	 * Register the block with its scripts and style.
 	 */
 	public function initialize(): void {
-		self::register_script( self::SCRIPT_HANDLE, 'terms-agreement-block' );
-		add_action( 'enqueue_block_editor_assets', [ $this, 'register_editor_script' ] );
+		register_block_type( Package::get_path() . '/build/blocks/terms-agreement', [ 'render_callback' => [ $this, 'render' ] ] );
 
-		wp_register_style(
-			self::SCRIPT_HANDLE,
-			Package::get_url() . '/build/scripts/style-terms-agreement-block.css',
-			[],
-			Package::get_build_asset( 'scripts/terms-agreement-block' )['version']
-		);
-		wp_style_add_data( self::SCRIPT_HANDLE, 'rtl', 'replace' );
-
-		register_block_type(
-			Package::get_path() . '/src/blocks/terms-agreement',
-			[
-				'render_callback' => [ $this, 'render' ],
-				'style_handles'   => [ self::SCRIPT_HANDLE ],
-			]
-		);
+		// Load both in the footer, as WooCommerce requires of scripts that use its packages. WordPress has no setting for it in block.json.
+		wp_script_add_data( self::SCRIPT_HANDLE, 'group', 1 );
+		wp_script_add_data( self::EDITOR_SCRIPT_HANDLE, 'group', 1 );
 	}
 
 	/**
@@ -134,24 +126,5 @@ final class TermsAgreementBlock implements IntegrationInterface {
 			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
 			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
 		];
-	}
-
-	/**
-	 * Register the editor's script.
-	 */
-	public function register_editor_script(): void {
-		self::register_script( self::EDITOR_SCRIPT_HANDLE, 'terms-agreement-block-editor' );
-	}
-
-	/**
-	 * Register a script from the build output.
-	 *
-	 * @param string $handle Script handle.
-	 * @param string $name   Name of the script in the build.
-	 */
-	private static function register_script( string $handle, string $name ): void {
-		$asset = Package::get_build_asset( 'scripts/' . $name );
-
-		wp_register_script( $handle, Package::get_url() . "/build/scripts/{$name}.js", $asset['dependencies'], $asset['version'], true );
 	}
 }

@@ -25,7 +25,7 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 
 	private const ACTIONS = '<!-- wp:woocommerce/checkout-actions-block';
 
-	private const SCRIPT_HANDLE = 'wc-subscriptions-lite-terms-agreement-block';
+	private const BLOCK_NAME = 'woocommerce-subscriptions-lite/terms-agreement';
 
 	/**
 	 * Create a page with a Checkout block, as an administrator: only they can load it in the editor.
@@ -121,7 +121,7 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_merchant_cannot_unlock_the_block(): void {
-		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( 'woocommerce-subscriptions-lite/terms-agreement' );
+		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( self::BLOCK_NAME );
 
 		$this->assertFalse( $block_type->supports['lock'] );
 		// WooCommerce adds a block of a locked type itself, after the order button.
@@ -141,31 +141,30 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 		);
 	}
 
-	public function test_the_checkout_gets_the_script_and_the_style(): void {
+	public function test_the_checkout_and_the_editor_get_the_files_that_block_json_names(): void {
 		$block      = new TermsAgreementBlock();
-		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( 'woocommerce-subscriptions-lite/terms-agreement' );
+		$block_type = WP_Block_Type_Registry::get_instance()->get_registered( self::BLOCK_NAME );
 
-		// The script reads its data from the setting "<name>_data".
+		// The scripts read their data from the setting "<name>_data".
 		$this->assertSame( 'woocommerce-subscriptions-lite-terms-agreement', $block->get_name() );
-		$this->assertSame( [ self::SCRIPT_HANDLE ], $block->get_script_handles() );
-		$this->assertSame( [ self::SCRIPT_HANDLE ], $block_type->style_handles );
-		$this->assertTrue( wp_style_is( self::SCRIPT_HANDLE, 'registered' ) );
-		$this->assertTrue( wp_script_is( self::SCRIPT_HANDLE, 'registered' ) );
-		$dependencies = wp_scripts()->registered[ self::SCRIPT_HANDLE ]->deps;
-		$this->assertContains( 'wc-blocks-checkout', $dependencies );
-		$this->assertContains( 'wc-settings', $dependencies );
+		$this->assertNotEmpty( $block_type->view_script_handles );
+		$this->assertSame( $block_type->view_script_handles, $block->get_script_handles() );
+		$this->assertNotEmpty( $block_type->editor_script_handles );
+		$this->assertSame( $block_type->editor_script_handles, $block->get_editor_script_handles() );
+		$this->assertCount( 1, $block_type->style_handles );
+		$this->assertTrue( wp_style_is( $block_type->style_handles[0], 'registered' ) );
 	}
 
-	public function test_only_the_editor_registers_its_script(): void {
-		$block  = new TermsAgreementBlock();
-		$handle = self::SCRIPT_HANDLE . '-editor';
-		$this->assertSame( [ $handle ], $block->get_editor_script_handles() );
-		$this->assertFalse( wp_script_is( $handle, 'registered' ) );
-		$this->assertNotNull( $this->get_hook_priority( 'enqueue_block_editor_assets', TermsAgreementBlock::class ) );
+	public function test_the_scripts_load_after_the_scripts_and_data_of_woocommerce(): void {
+		$block               = new TermsAgreementBlock();
+		[ $checkout_script ] = $block->get_script_handles();
+		[ $editor_script ]   = $block->get_editor_script_handles();
 
-		$block->register_editor_script();
-
-		$this->assertTrue( wp_script_is( $handle, 'registered' ) );
-		wp_deregister_script( $handle );
+		$this->assertContains( 'wc-blocks-checkout', wp_scripts()->registered[ $checkout_script ]->deps );
+		$this->assertContains( 'wc-settings', wp_scripts()->registered[ $checkout_script ]->deps );
+		$this->assertContains( 'wc-settings', wp_scripts()->registered[ $editor_script ]->deps );
+		// In the footer. For a script in the header, WooCommerce logs a warning on every page.
+		$this->assertSame( 1, wp_scripts()->get_data( $checkout_script, 'group' ) );
+		$this->assertSame( 1, wp_scripts()->get_data( $editor_script, 'group' ) );
 	}
 }
