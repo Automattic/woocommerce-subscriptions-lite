@@ -87,7 +87,6 @@ final class StoreApiExtension {
 
 		return [
 			'plan_id'          => $snapshot->get_selling_plan_id(),
-			'plan_label'       => PlanOptionFormatter::plan_label( $terms ),
 			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $terms ),
 			'billing_period'   => $terms->get_period(),
 			'billing_interval' => $terms->get_interval(),
@@ -106,12 +105,6 @@ final class StoreApiExtension {
 			'plan_id'          => [
 				'description' => __( 'Selling plan id applied to this line.', 'woocommerce-subscriptions-lite' ),
 				'type'        => 'integer',
-				'context'     => [ 'view', 'edit' ],
-				'readonly'    => true,
-			],
-			'plan_label'       => [
-				'description' => __( 'Display name of the applied selling plan.', 'woocommerce-subscriptions-lite' ),
-				'type'        => 'string',
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,
 			],

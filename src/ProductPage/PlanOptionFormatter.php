@@ -10,12 +10,10 @@
  * Price math and price comparisons live in `Pricing\` ({@see PlanDisplayPrice});
  * this class owns wording, formatting and i18n.
  *
- * Two cadence phrasings, both keyed off the billing interval:
- *  - price cadence (customer price strings): `/ month` at interval 1, else
- *    `every N months` - identical to the customer portal's recurring summary.
- *  - frequency label (the customer-facing plan name): the adjective `Monthly`
- *    at interval 1, else `Every N months`. The admin `format_frequency()`
- *    column stays explicit (`Every 1 month`) so merchants read the exact config.
+ * Customer price strings carry the cadence as `/ month` at interval 1, else
+ * `every N months` - identical to the customer portal's recurring summary. The
+ * admin `format_frequency()` column stays explicit (`Every 1 month`) so
+ * merchants read the exact config.
  *
  * format_plan_price(), format_discount(), format_terms_discount(), format_catalog_price(),
  * format_catalog_suffix() and format_recurring_price() carry wc_price()'s inline HTML (the wrapping
@@ -177,18 +175,6 @@ final class PlanOptionFormatter {
 	}
 
 	/**
-	 * Short customer-facing plan label for the Store API: the
-	 * frequency read as an adjective (`Monthly`, or `Every 2 weeks` above
-	 * interval 1). Post the name/description drop, a plan's identity is its
-	 * cadence. Plain text.
-	 *
-	 * @param BillingTerms|null $terms Billing terms; null gives ''.
-	 */
-	public static function plan_label( ?BillingTerms $terms ): string {
-		return null === $terms ? '' : self::frequency_label( $terms->get_period(), $terms->get_interval() );
-	}
-
-	/**
 	 * Format a plan's billing cadence for the admin panel table's Frequency
 	 * column (`Every 3 months`). Plain text.
 	 *
@@ -225,36 +211,6 @@ final class PlanOptionFormatter {
 	 */
 	public static function format_terms_discount( PricingTerms $terms, string $currency ): string {
 		return self::format_adjustment( $terms->get_discount(), $currency );
-	}
-
-	/**
-	 * The frequency read as a customer-facing label: the adjective `Monthly` at
-	 * interval 1, else `Every N months`. Unknown periods at interval 1 fall back
-	 * to the explicit `Every 1 {period}` form.
-	 *
-	 * @param string $period   Billing period.
-	 * @param int    $interval Periods per cycle.
-	 */
-	private static function frequency_label( string $period, int $interval ): string {
-		if ( 1 === $interval ) {
-			switch ( $period ) {
-				case 'day':
-					return __( 'Daily', 'woocommerce-subscriptions-lite' );
-				case 'week':
-					return __( 'Weekly', 'woocommerce-subscriptions-lite' );
-				case 'month':
-					return __( 'Monthly', 'woocommerce-subscriptions-lite' );
-				case 'year':
-					return __( 'Yearly', 'woocommerce-subscriptions-lite' );
-			}
-		}
-
-		return sprintf(
-			/* translators: 1: billing interval count, 2: pluralized billing period (e.g. "month", "months"). */
-			__( 'Every %1$d %2$s', 'woocommerce-subscriptions-lite' ),
-			$interval,
-			Formatter::period_label( $period, $interval )
-		);
 	}
 
 	/**

@@ -19,6 +19,8 @@ import { registerCheckoutFilters } from '@woocommerce/blocks-checkout';
 import { dispatch, select, subscribe } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 
+import './style.scss';
+
 const NAMESPACE = 'woocommerce-subscriptions-lite';
 
 /**

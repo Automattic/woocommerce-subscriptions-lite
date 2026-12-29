@@ -58,6 +58,15 @@ final class CartItemDisplayTest extends LiteIntegrationTestCase {
 		);
 	}
 
+	public function test_the_row_is_not_shown_in_the_classic_cart(): void {
+		$cart_item = [
+			PlanSnapshot::CART_ITEM_DATA_KEY => PlanSnapshot::from_plan( $this->make_plan() )->to_array(),
+			'data'                           => $this->make_priced_product( '18.00' ),
+		];
+
+		$this->assertStringNotContainsString( 'Subscription', wc_get_formatted_cart_item_data( $cart_item ) );
+	}
+
 	public function test_get_item_data_leaves_one_time_lines_untouched(): void {
 		$rows = ( new CartItemDisplay() )->get_item_data( [], [] );
 

@@ -25,6 +25,12 @@ defined( 'ABSPATH' ) || exit;
 final class CartItemDisplay {
 
 	/**
+	 * CSS class of the cost row in the Cart and Checkout blocks, whose stylesheet hides it. The
+	 * Mini-Cart block sets its own class.
+	 */
+	private const MINI_CART_ROW_CLASS = 'wcsl-mini-cart-cost';
+
+	/**
 	 * Wire the hooks. Called once from the Lite bootstrap.
 	 */
 	public static function register(): void {
@@ -35,16 +41,16 @@ final class CartItemDisplay {
 	}
 
 	/**
-	 * Add a row under the cart line with what the subscription costs, for the line's quantity:
-	 * `$21.60 / month for 12 payments`. WooCommerce's Store API passes it to the blocks; it is
-	 * the only place the Mini-Cart block shows the billing period. A cart item without saved
-	 * terms adds no row.
+	 * Add a row for the Mini-Cart block with what the line's subscription costs:
+	 * `$21.60 / month for 12 payments`. The other surfaces show the billing period next to the
+	 * price, so the row is hidden there. It comes first: the blocks print a separator after each
+	 * row but the last. A cart item without saved terms adds no row.
 	 *
 	 * The arguments are untyped and checked here, because a filter guarantees no types.
 	 *
 	 * @param mixed $item_data Existing rows.
 	 * @param mixed $cart_item Cart item row.
-	 * @return array<int, array{key:string,value:string,display?:string}>
+	 * @return array<int, array<string, mixed>>
 	 */
 	public function get_item_data( $item_data, $cart_item = [] ): array {
 		$item_data = is_array( $item_data ) ? $item_data : [];
@@ -53,18 +59,23 @@ final class CartItemDisplay {
 		if ( null === $terms || ! $product instanceof WC_Product ) {
 			return $item_data;
 		}
-		$line_price  = (float) wc_get_price_to_display(
+		$line_price = (float) wc_get_price_to_display(
 			$product,
 			[
 				'qty'             => $cart_item['quantity'] ?? 1,
 				'display_context' => 'cart',
 			]
 		);
-		$item_data[] = [
-			'key'     => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
-			'value'   => PlanOptionFormatter::format_recurring_price( $line_price, $terms->get_billing_terms() ),
-			'display' => '',
+		$row        = [
+			'key'                                      => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
+			'value'                                    => PlanOptionFormatter::format_recurring_price( $line_price, $terms->get_billing_terms() ),
+			'display'                                  => '',
+			'className'                                => self::MINI_CART_ROW_CLASS,
+			// Hidden in the classic templates; the second key overrides the first in the Store API.
+			'hidden'                                   => true,
+			'__experimental_woocommerce_blocks_hidden' => false,
 		];
+		array_unshift( $item_data, $row );
 		return $item_data;
 	}
 
