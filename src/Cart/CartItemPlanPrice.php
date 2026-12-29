@@ -42,6 +42,13 @@ final class CartItemPlanPrice {
 	private $calculators;
 
 	/**
+	 * Whether the price being read is the one-time price ({@see self::get_one_time_price()}).
+	 *
+	 * @var bool
+	 */
+	private static $is_one_time_read = false;
+
+	/**
 	 * Start with no cart item products.
 	 */
 	public function __construct() {
@@ -109,6 +116,21 @@ final class CartItemPlanPrice {
 	}
 
 	/**
+	 * The current one-time price of a cart item's product, the sale price during a sale: the price
+	 * the plan applies to, with the prices of other plugins.
+	 *
+	 * @param WC_Product $product Cart item's product.
+	 */
+	public static function get_one_time_price( WC_Product $product ): float {
+		self::$is_one_time_read = true;
+		try {
+			return (float) $product->get_price();
+		} finally {
+			self::$is_one_time_read = false;
+		}
+	}
+
+	/**
 	 * The plan's unit price for a cart item's product on a plan; any other product, and a
 	 * product without a price, keeps the filtered price.
 	 *
@@ -119,7 +141,7 @@ final class CartItemPlanPrice {
 	 * @return mixed
 	 */
 	public function get_price( $price, $product = null ) {
-		if ( ! $product instanceof WC_Product || ! isset( $this->calculators[ $product ] ) || ! is_numeric( $price ) ) {
+		if ( self::$is_one_time_read || ! $product instanceof WC_Product || ! isset( $this->calculators[ $product ] ) || ! is_numeric( $price ) ) {
 			return $price;
 		}
 

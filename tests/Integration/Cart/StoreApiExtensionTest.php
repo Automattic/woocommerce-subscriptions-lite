@@ -83,6 +83,54 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$this->assertFalse( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
 	}
 
+	/**
+	 * The cart as the blocks get it.
+	 *
+	 * @return array<string, mixed>
+	 */
+	private function get_store_api_cart(): array {
+		$data = wp_json_encode( $this->dispatch_store_api( 'GET', '/cart' )->get_data() );
+
+		return json_decode( (string) $data, true );
+	}
+
+	public function test_the_cart_gives_the_blocks_its_recurring_totals(): void {
+		$this->add_new_product_to_cart( $this->make_plan( 'month', 2, 12 )->get_id() );
+
+		$totals = $this->get_store_api_cart()['extensions']['woocommerce-subscriptions-lite']['recurring_totals'];
+
+		$this->assertSame( 'Recurring total every 2 months', $totals['label'] );
+		$this->assertSame( '2000', $totals['total'] );
+		$this->assertNotSame( '', $totals['first_renewal_date'] );
+		$this->assertStringStartsWith( '12 payments, last one on ', $totals['length_text'] );
+	}
+
+	public function test_a_one_time_cart_has_no_recurring_totals(): void {
+		$this->add_new_product_to_cart( null );
+
+		$this->assertNull( $this->get_store_api_cart()['extensions']['woocommerce-subscriptions-lite']['recurring_totals'] );
+	}
+
+	public function test_the_blocks_cross_out_the_sale_price_on_a_plan_line_only(): void {
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '15.00', '12.00' );
+		$this->add_new_product_to_cart( null, '15.00', '12.00' );
+
+		$items = $this->get_store_api_cart()['items'];
+
+		$this->assertSame( [ '1200', '1080' ], [ $items[0]['prices']['regular_price'], $items[0]['prices']['price'] ] );
+		$this->assertSame( [ '1500', '1200' ], [ $items[1]['prices']['regular_price'], $items[1]['prices']['price'] ] );
+	}
+
+	public function test_a_plan_line_on_sale_still_counts_as_on_sale(): void {
+		$key = $this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '15.00', '12.00' );
+		$this->get_store_api_cart();
+
+		$product = WC()->cart->get_cart()[ $key ]['data'];
+
+		$this->assertTrue( $product->is_on_sale(), 'Coupons that exclude sale items check this.' );
+		$this->assertSame( 15.0, (float) $product->get_regular_price() );
+	}
+
 	public function test_a_line_without_saved_terms_has_no_payload(): void {
 		$data = ( new StoreApiExtension() )->get_item_data(
 			[

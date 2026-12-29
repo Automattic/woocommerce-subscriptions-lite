@@ -8,9 +8,17 @@ let onCartChange;
 
 jest.mock(
 	'@woocommerce/blocks-checkout',
-	() => ( { registerCheckoutFilters: jest.fn() } ),
+	() => ( {
+		registerCheckoutBlock: jest.fn(),
+		registerCheckoutFilters: jest.fn(),
+	} ),
 	{ virtual: true }
 );
+jest.mock( '@wordpress/plugins', () => ( { registerPlugin: jest.fn() } ), {
+	virtual: true,
+} );
+jest.mock( '../account-reason', () => ( {} ) );
+jest.mock( '../recurring-totals', () => ( {} ) );
 jest.mock( '@wordpress/data', () => ( {
 	select: () => ( { getCartData: () => ( { items: mockItems } ) } ),
 	dispatch: () => ( { setExtensionData: mockSetExtensionData } ),

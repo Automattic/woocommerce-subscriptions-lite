@@ -81,6 +81,7 @@ final class Bootstrap {
 		Cart\AddToCart::register();
 		Cart\CartItemPlanPrice::register();
 		Cart\CartItemDisplay::register();
+		Cart\ClassicRecurringTotals::register();
 		Cart\CartItemValidation::register();
 		Cart\SubscriptionAloneValidation::register();
 		Cart\OutdatedPlanTerms::register();
@@ -120,6 +121,9 @@ final class Bootstrap {
 		Checkout\PaymentRequirement::register();
 		Checkout\OrderReceived::register();
 		Checkout\ClassicTermsAgreement::register();
+
+		// Checkout: the recurring totals of the classic checkout page.
+		Checkout\ClassicRecurringTotals::register();
 
 		// Renewal: settle Lite renewal orders from their status. Gateways report charge
 		// outcomes from any request (Action Scheduler, webhooks), so this registers on

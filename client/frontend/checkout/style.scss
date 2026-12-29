@@ -1,5 +1,29 @@
+@use "@wordpress/base-styles/variables";
+
 // The cost row is for the Mini-Cart only: the Cart and Checkout blocks show the
 // billing period next to the price.
 .wcsl-mini-cart-cost {
 	display: none;
+}
+
+// Recurring totals - structural rules only. The theme owns colors and type.
+.wc-subscriptions-lite-recurring-totals {
+	padding-top: variables.$grid-unit-20;
+
+	.wc-block-components-panel .wc-block-components-totals-item {
+		padding-left: 0;
+		padding-right: 0;
+	}
+}
+
+.wc-subscriptions-lite-recurring-totals__title {
+	margin: 0;
+}
+
+.wc-subscriptions-lite-recurring-totals__title,
+.wc-subscriptions-lite-recurring-totals__total {
+
+	.wc-block-components-totals-item__label {
+		font-weight: 700;
+	}
 }

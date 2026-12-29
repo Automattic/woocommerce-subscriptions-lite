@@ -76,6 +76,17 @@ final class BillingTerms {
 	private const MAX_COUNT = 1000;
 
 	/**
+	 * Billing units in a year, rounded down, to tell whether the final payment is too far away
+	 * to work out ({@see self::get_final_payment_from()}).
+	 */
+	private const UNITS_PER_YEAR = [
+		'day'   => 365,
+		'week'  => 52,
+		'month' => 12,
+		'year'  => 1,
+	];
+
+	/**
 	 * Smallest limit on the payments: with 1, the initial purchase, nothing would renew.
 	 */
 	private const MIN_MAX_CYCLES = 2;
@@ -301,6 +312,26 @@ final class BillingTerms {
 	 */
 	public function get_first_renewal_from( DateTimeImmutable $start ): DateTimeImmutable {
 		return $this->get_next_renewal_from( $start, $this->get_billing_day_from( $start ) );
+	}
+
+	/**
+	 * The final payment of a contract starting at `$start` (UTC), on
+	 * {@see self::get_billing_day_from()}. The first order is payment 1, so a limit of 12 has 11
+	 * renewals. Null without a limit, and for a date more than {@see self::MAX_COUNT} years away,
+	 * which has no four-digit year.
+	 *
+	 * @param DateTimeImmutable $start Contract start.
+	 */
+	public function get_final_payment_from( DateTimeImmutable $start ): ?DateTimeImmutable {
+		if ( null === $this->max_cycles ) {
+			return null;
+		}
+		$renewals = $this->max_cycles - 1;
+		if ( $renewals > intdiv( self::MAX_COUNT * self::UNITS_PER_YEAR[ $this->period ], $this->interval ) ) {
+			return null;
+		}
+
+		return self::add( $start, $renewals * $this->interval, $this->period, $this->get_billing_day_from( $start ) );
 	}
 
 	/**
