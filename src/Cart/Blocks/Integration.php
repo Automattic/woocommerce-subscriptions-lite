@@ -46,7 +46,8 @@ final class Integration implements IntegrationInterface {
 	}
 
 	/**
-	 * Register the checkout-filters script from the build output.
+	 * Register the checkout-filters script from the build output, and its stylesheet for pages
+	 * with one of the blocks.
 	 */
 	public function initialize(): void {
 		$asset = Package::get_build_asset( 'scripts/checkout-filters' );
@@ -64,6 +65,17 @@ final class Integration implements IntegrationInterface {
 			'woocommerce-subscriptions-lite',
 			Package::get_path() . '/languages'
 		);
+
+		foreach ( [ 'woocommerce/cart', 'woocommerce/checkout' ] as $block_name ) {
+			wp_enqueue_block_style(
+				$block_name,
+				[
+					'handle' => self::SCRIPT_HANDLE,
+					'src'    => Package::get_url() . '/build/scripts/style-checkout-filters.css',
+					'ver'    => $asset['version'],
+				]
+			);
+		}
 	}
 
 	/**

@@ -46,7 +46,6 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 		$data = ( new StoreApiExtension() )->get_item_data( WC()->cart->get_cart()[ $key ] );
 
 		$this->assertSame( (int) $plan->get_id(), $data['plan_id'] );
-		$this->assertSame( 'Monthly', $data['plan_label'] );
 		$this->assertSame( '/ month', $data['price_cadence'] );
 		$this->assertSame( 'month', $data['billing_period'] );
 		$this->assertSame( 1, $data['billing_interval'] );

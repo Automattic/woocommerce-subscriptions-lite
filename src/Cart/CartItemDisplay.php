@@ -15,6 +15,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
+use WC_Product;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -22,6 +23,12 @@ defined( 'ABSPATH' ) || exit;
  * Adds the plan's wording to cart items.
  */
 final class CartItemDisplay {
+
+	/**
+	 * CSS class of the cost row in the Cart and Checkout blocks, whose stylesheet hides it. The
+	 * Mini-Cart block sets its own class.
+	 */
+	private const MINI_CART_ROW_CLASS = 'wcsl-mini-cart-cost';
 
 	/**
 	 * Wire the hooks. Called once from the Lite bootstrap.
@@ -34,27 +41,41 @@ final class CartItemDisplay {
 	}
 
 	/**
-	 * Add a plan-name row under the cart line. Frequency is not repeated here -
-	 * it rides the price (see {@see self::cart_item_price()}). Relayed into the
-	 * Blocks cart by core's Store API. A cart item without saved terms adds no row.
+	 * Add a row for the Mini-Cart block with what the line's subscription costs:
+	 * `$21.60 / month for 12 payments`. The other surfaces show the billing period next to the
+	 * price, so the row is hidden there. It comes first: the blocks print a separator after each
+	 * row but the last. A cart item without saved terms adds no row.
 	 *
 	 * The arguments are untyped and checked here, because a filter guarantees no types.
 	 *
 	 * @param mixed $item_data Existing rows.
 	 * @param mixed $cart_item Cart item row.
-	 * @return array<int, array{key:string,value:string,display?:string}>
+	 * @return array<int, array<string, mixed>>
 	 */
 	public function get_item_data( $item_data, $cart_item = [] ): array {
 		$item_data = is_array( $item_data ) ? $item_data : [];
 		$terms     = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
-		if ( null === $terms ) {
+		$product   = $cart_item['data'] ?? null;
+		if ( null === $terms || ! $product instanceof WC_Product ) {
 			return $item_data;
 		}
-		$item_data[] = [
-			'key'     => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
-			'value'   => PlanOptionFormatter::plan_label( $terms->get_billing_terms() ),
-			'display' => '',
+		$line_price = (float) wc_get_price_to_display(
+			$product,
+			[
+				'qty'             => $cart_item['quantity'] ?? 1,
+				'display_context' => 'cart',
+			]
+		);
+		$row        = [
+			'key'                                      => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
+			'value'                                    => PlanOptionFormatter::format_recurring_price( $line_price, $terms->get_billing_terms() ),
+			'display'                                  => '',
+			'className'                                => self::MINI_CART_ROW_CLASS,
+			// Hidden in the classic templates; the second key overrides the first in the Store API.
+			'hidden'                                   => true,
+			'__experimental_woocommerce_blocks_hidden' => false,
 		];
+		array_unshift( $item_data, $row );
 		return $item_data;
 	}
 
@@ -85,7 +106,7 @@ final class CartItemDisplay {
 	/**
 	 * Append " {cadence}" to a formatted price string for a plan line. A line without saved
 	 * terms appends nothing. The arguments come from a filter, which guarantees no types: a price
-	 * that is not a string is returned as is.
+	 * that is neither a string nor a number is returned as is.
 	 *
 	 * @param mixed $html      Formatted price/subtotal HTML.
 	 * @param mixed $cart_item Cart item row.
@@ -93,7 +114,7 @@ final class CartItemDisplay {
 	 */
 	private function append_cadence( $html, $cart_item ) {
 		$terms = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
-		if ( null === $terms || ! is_string( $html ) ) {
+		if ( null === $terms || ! ( is_string( $html ) || is_numeric( $html ) ) ) {
 			return $html;
 		}
 		// Wrap the suffix so it is styleable and does not inherit stray styling
