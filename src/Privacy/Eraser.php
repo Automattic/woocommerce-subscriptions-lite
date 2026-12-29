@@ -29,6 +29,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use RuntimeException;
 use Throwable;
@@ -196,7 +197,7 @@ final class Eraser {
 		$lock = null;
 		$step = 'lock';
 		try {
-			$lock = HeldLocks::acquire( $contract_id, self::OPERATION );
+			$lock = PendingOperations::acquire( $contract_id, self::OPERATION );
 			if ( null === $lock ) {
 				$conflict = HeldLocks::get_conflict( $contract_id );
 				if ( null === $conflict ) {

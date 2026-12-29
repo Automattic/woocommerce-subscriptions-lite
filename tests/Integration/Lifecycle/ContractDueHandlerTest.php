@@ -18,6 +18,8 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatche
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ContractDueHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
@@ -203,5 +205,52 @@ final class ContractDueHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( 1, $this->charge_count(), 'A later tick renews.' );
 		$this->assertCount( 2, Contracts::get_cycles( $contract_id ) );
 		$this->assertNotSame( '2026-02-15 00:00:00', $this->get_contract( $contract_id )->get_next_payment_gmt(), 'The schedule moves on.' );
+	}
+
+	public function test_a_due_contract_renews_after_a_suspension_that_never_started_is_dropped(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$this->leave_unstarted_suspension( $contract_id );
+
+		$this->run_due_dispatch( new DateTimeImmutable( '2026-02-16 00:00:00', new DateTimeZone( 'UTC' ) ) );
+
+		$this->assertSame( 1, $this->charge_count() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+	}
+
+	public function test_a_due_contract_waits_while_its_pending_operation_cannot_be_finished(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$this->leave_unstarted_suspension( $contract_id );
+		$this->fail_next_query( self::contract_meta_delete() );
+		$this->capture_log();
+		$now = new DateTimeImmutable( '2026-02-16 00:00:00', new DateTimeZone( 'UTC' ) );
+
+		$this->run_due_dispatch( $now );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertSame( '2026-02-15 00:00:00', $contract->get_next_payment_gmt(), 'The schedule is kept.' );
+		$this->assertNull( $contract->get_lock_state(), 'The lock is not kept until it expires.' );
+		$this->assertTrue( $this->has_logged( 'an earlier operation on it could not be completed' ) );
+
+		$this->run_due_dispatch( $now );
+
+		$this->assertSame( 1, $this->charge_count(), 'The next batch renews.' );
+	}
+
+	public function test_an_interrupted_suspension_is_finished_and_nothing_is_charged(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$contract    = $this->get_contract( $contract_id );
+		$this->interrupt_suspension( $contract_id );
+
+		( new ContractDueHandler() )->handle( $contract, $this->context( $contract_id ) );
+
+		$this->assertSame( 0, $this->charge_count(), 'The contract is read again after the suspension is finished.' );
+		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertContains( History::TYPE_SUSPENDED, $this->get_history_types( $contract_id ) );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
 	}
 }

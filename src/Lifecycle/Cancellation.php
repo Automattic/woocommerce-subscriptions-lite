@@ -98,7 +98,7 @@ final class Cancellation {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
-			$lock = HeldLocks::acquire( $contract_id, self::OPERATION );
+			$lock = PendingOperations::acquire( $contract_id, self::OPERATION );
 			if ( null === $lock ) {
 				return HeldLocks::get_conflict( $contract_id );
 			}

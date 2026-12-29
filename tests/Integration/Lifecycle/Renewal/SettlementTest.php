@@ -16,11 +16,12 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
+use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -1360,5 +1361,58 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired, 'Not fired again.' );
 		$this->assertSame( [], $this->pending_retries( $order->get_id() ) );
 		$this->assertSame( '', $this->settle_attempts( $order->get_id() ), 'A completed run clears the count.' );
+	}
+
+	public function test_a_payment_is_settled_after_an_interrupted_suspension_is_finished(): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->interrupt_suspension( $contract_id, self::cycle_update() );
+		$this->pay( $order );
+
+		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );
+
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
+		$this->assertSame( '2026-02-16 10:00:00', $contract->get_last_payment_gmt() );
+		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status(), 'The paid cycle is not cancelled.' );
+		$this->assertSame( [ History::TYPE_SUSPENDED, History::TYPE_RENEWAL_PAID ], array_slice( $this->get_history_types( $contract_id ), -2 ) );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+	}
+
+	public function test_a_settlement_waits_while_an_interrupted_suspension_cannot_be_finished(): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->interrupt_suspension( $contract_id, self::cycle_update() );
+		$this->pay( $order );
+		$this->fail_next_query( self::history_insert() );
+
+		( new Settlement() )->handle_order( $order->get_id() );
+
+		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
+		$this->assertSame( [], $this->fired );
+		$this->assertCount( 1, $this->pending_retries( $order->get_id() ), 'It is retried like one refused by a lock.' );
+	}
+
+	public function test_removing_an_order_finishes_an_interrupted_suspension_first(): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->interrupt_suspension( $contract_id, self::cycle_update() );
+
+		( new Settlement() )->handle_removed_order( $order->get_id() );
+
+		$this->assertSame( CycleStatus::CANCELLED, $this->head( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+	}
+
+	public function test_a_paid_replaced_order_finishes_an_interrupted_suspension_first(): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$replaced                = wc_create_order( [ 'created_via' => RenewalOrderBuilder::CREATED_VIA ] );
+		Settlement::mark_replaced( $replaced, $contract_id, $this->head( $contract_id )->get_id() );
+		$this->interrupt_suspension( $contract_id, self::cycle_update() );
+		$this->pay( $replaced );
+
+		( new Settlement() )->settle( $replaced );
+
+		$this->assertSame( OrderStatus::CANCELLED, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertCount( 1, $this->get_order_notes_containing( $replaced->get_id(), 'can no longer be billed (status: cancelled)' ) );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
 	}
 }
