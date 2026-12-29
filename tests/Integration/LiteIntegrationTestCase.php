@@ -22,6 +22,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration;
 
+use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Payments;
@@ -1514,6 +1515,26 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 */
 	protected static function contract_meta_delete(): string {
 		return '/^DELETE FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACT_META ), '/' ) . ' /';
+	}
+
+	/**
+	 * An active contract with an unpaid renewal.
+	 *
+	 * @return array{0: int, 1: WC_Order} Contract id, renewal order.
+	 */
+	protected function seed_unpaid_renewal(): array {
+		$customer_id = $this->create_customer();
+		$contract_id = $this->create_contract( $customer_id, [ 'payment_method' => 'cod' ] );
+		$order       = $this->create_renewal_order(
+			$contract_id,
+			$customer_id,
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+
+		return [ $contract_id, $order ];
 	}
 
 	/**

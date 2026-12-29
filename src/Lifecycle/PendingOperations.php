@@ -5,8 +5,8 @@
  *
  * An operation with several writes stores a {@see PendingOperation} before its first one and
  * removes it after the last. A flow that takes the contract's lock with {@see self::acquire()}
- * finishes a record left behind first. A scheduled retry finishes it when nothing else does.
- * After {@see self::MAX_ATTEMPTS} attempts, or an error a retry cannot fix, the record is removed
+ * finishes a record left behind first. A scheduled retry does it when no other flow comes first;
+ * a retry whose own process dies leaves the record to the next flow. After {@see self::MAX_ATTEMPTS} attempts, or an error a retry cannot fix, the record is removed
  * and a history entry asks the merchant to check the subscription, so it never stays blocked.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle

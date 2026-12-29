@@ -309,15 +309,17 @@ final class Settlement {
 	}
 
 	/**
-	 * Log that the order's settlement waits for another operation's lock.
+	 * Log that the order's settlement waits for another operation: one that holds the lock, or an
+	 * interrupted one that is not finished, which has no label.
 	 *
 	 * @param int      $order_id Order id.
 	 * @param WP_Error $conflict The lock conflict.
 	 */
 	private function log_conflict( int $order_id, WP_Error $conflict ): void {
-		$data = (array) $conflict->get_error_data();
+		$data      = (array) $conflict->get_error_data();
+		$operation = isset( $data['operation'] ) ? sprintf( 'the %s operation', (string) $data['operation'] ) : 'another operation';
 		wc_get_logger()->info(
-			sprintf( 'Settlement: renewal order %d waits for the %s operation on contract %d; its settlement is retried.', $order_id, (string) ( $data['operation'] ?? '' ), (int) ( $data['contract_id'] ?? 0 ) ),
+			sprintf( 'Settlement: renewal order %d waits for %s on contract %d; its settlement is retried.', $order_id, $operation, (int) ( $data['contract_id'] ?? 0 ) ),
 			[
 				'source'      => Package::EXTENSION_SLUG,
 				'contract_id' => $data['contract_id'] ?? null,
@@ -522,7 +524,7 @@ final class Settlement {
 	 *
 	 * @param WC_Order               $order The order, loaded again by id.
 	 * @param DateTimeImmutable|null $now   The current moment; the UTC wall clock when omitted.
-	 * @return WP_Error|null A lock conflict when another operation holds the lock, else null.
+	 * @return WP_Error|null A conflict when another operation holds the lock or is not finished, else null.
 	 */
 	public function settle( WC_Order $order, ?DateTimeImmutable $now = null ): ?WP_Error {
 		$renewal_order = wc_get_order( $order->get_id() );
@@ -953,7 +955,7 @@ final class Settlement {
 	 * of the contract named on the order.
 	 *
 	 * @param WC_Order $order The paid replaced order.
-	 * @return WP_Error|null A lock conflict when another operation holds the lock, else null.
+	 * @return WP_Error|null A conflict when another operation holds the lock or is not finished, else null.
 	 */
 	private function settle_replaced_paid( WC_Order $order ): ?WP_Error {
 		$contract_id = (int) $order->get_meta( self::REPLACED_CONTRACT_META );

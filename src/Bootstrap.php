@@ -133,7 +133,7 @@ final class Bootstrap {
 		// order payment page and through the Store API.
 		Lifecycle\Renewal\OrderPayability::register();
 
-		// History: an entry written inside any Action Scheduler action is the system's.
+		// History: note when an Action Scheduler action runs, to tell the system's entries from a user's.
 		Lifecycle\History::register();
 
 		// My Account renders subscriptions and posts cancellations to the engine.

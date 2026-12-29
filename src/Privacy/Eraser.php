@@ -205,7 +205,7 @@ final class Eraser {
 				}
 
 				$data = $conflict->get_error_data();
-				self::log_failure( $contract_id, $step, sprintf( 'held by %s', (string) ( $data['operation'] ?? 'unknown' ) ) );
+				self::log_failure( $contract_id, $step, isset( $data['operation'] ) ? sprintf( 'held by %s', (string) $data['operation'] ) : 'another operation is not finished' );
 
 				return self::get_failure( self::get_locked_message( $conflict ) );
 			}

@@ -17,6 +17,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\StatusLabels;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Eraser;
@@ -89,6 +90,10 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 
 	public function test_lock_operation_label_names_the_suspension(): void {
 		$this->assertSame( 'suspension', StatusLabels::get_lock_operation_label( Suspension::OPERATION ) );
+	}
+
+	public function test_lock_operation_label_names_the_completion_of_an_interrupted_operation(): void {
+		$this->assertSame( 'completion of an earlier change', StatusLabels::get_lock_operation_label( PendingOperations::OPERATION ) );
 	}
 
 	public function test_lock_operation_label_falls_back_to_a_generic_label(): void {

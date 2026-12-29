@@ -152,8 +152,8 @@ final class RenewalProcessor {
 	 * @param int    $expected_cycle_id     Displayed newest cycle id.
 	 * @param string $expected_cycle_status Displayed newest cycle status.
 	 * @param int    $expected_attempt      Displayed manual attempt number.
-	 * @return WC_Order|WP_Error|null The renewal order; a lock conflict when another operation holds
-	 *                                the lock; null when the contract is not renewable now.
+	 * @return WC_Order|WP_Error|null The renewal order; a conflict when another operation holds
+	 *                                the lock or is not finished; null when the contract is not renewable now.
 	 */
 	public function renew_now( int $contract_id, string $expected_status, int $expected_cycle_id, string $expected_cycle_status, int $expected_attempt ) {
 		$lock     = HeldLocks::get( $contract_id );

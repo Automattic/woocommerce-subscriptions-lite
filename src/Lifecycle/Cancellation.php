@@ -200,7 +200,7 @@ final class Cancellation {
 			return;
 		}
 
-		$cancelled = self::cancel_cycle( $cycle, $order->get_id(), $lock );
+		$cancelled = self::cancel_cycle( $cycle, $lock );
 		if ( $cancelled ) {
 			self::cancel_order( $order, $cycle->get_contract_id(), $contract_status );
 		}
@@ -210,13 +210,12 @@ final class Cancellation {
 	 * Cancel an unpaid cycle whose order is cancelled next ({@see self::cancel_order()}). A cycle
 	 * already cancelled is left as it is.
 	 *
-	 * @param CycleView    $cycle    The cycle, as stored now.
-	 * @param int          $order_id Its order, for the log.
-	 * @param ContractLock $lock     The held lock on its contract.
+	 * @param CycleView    $cycle The cycle, as stored now.
+	 * @param ContractLock $lock  The held lock on its contract.
 	 * @return bool Whether the cycle is cancelled; false, logged, when it changed meanwhile.
 	 * @throws ContractLockedException If the lock was lost.
 	 */
-	public static function cancel_cycle( CycleView $cycle, int $order_id, ContractLock $lock ): bool {
+	public static function cancel_cycle( CycleView $cycle, ContractLock $lock ): bool {
 		if ( CycleStatus::CANCELLED === $cycle->get_status() ) {
 			return true;
 		}
@@ -232,6 +231,7 @@ final class Cancellation {
 		);
 		if ( ! $cancelled ) {
 			$contract_id = $cycle->get_contract_id();
+			$order_id    = (int) $cycle->get_order_id();
 			self::log_order_failure( sprintf( 'Cycle %d of contract %d changed while it was being cancelled; its order %d is not cancelled.', $cycle->get_id(), $contract_id, $order_id ), $contract_id, $order_id );
 		}
 

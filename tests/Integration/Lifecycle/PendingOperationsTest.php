@@ -33,26 +33,6 @@ final class PendingOperationsTest extends LiteIntegrationTestCase {
 	private const RETRY_HOOK = 'woocommerce_subscriptions_lite_finish_operation';
 
 	/**
-	 * An active contract with an unpaid renewal.
-	 *
-	 * @return array{0: int, 1: WC_Order}
-	 */
-	private function seed_unpaid_renewal(): array {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id, [ 'payment_method' => 'cod' ] );
-		$order       = $this->create_renewal_order(
-			$contract_id,
-			$customer_id,
-			[
-				'status'       => OrderStatus::PENDING,
-				'cycle_status' => CycleStatus::PENDING,
-			]
-		);
-
-		return [ $contract_id, $order ];
-	}
-
-	/**
 	 * Store a record on a suspended contract as a process that died left it.
 	 *
 	 * @param int      $contract_id Contract id.
@@ -244,6 +224,20 @@ final class PendingOperationsTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $this->has_logged( 'the action-needed entry' ) );
 	}
 
+	public function test_a_given_up_operation_whose_record_stays_warns_the_merchant_once(): void {
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
+		$this->leave_suspension( $contract_id, $order, 3 );
+		$this->fail_next_query( self::contract_meta_delete() );
+
+		$this->retry_pending_operation( $contract_id );
+		$this->assertTrue( PendingOperations::has_pending( $contract_id ) );
+		$this->assertCount( 1, $this->get_warnings( $contract_id ) );
+
+		$this->retry_pending_operation( $contract_id );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+		$this->assertCount( 1, $this->get_warnings( $contract_id ) );
+	}
+
 	public function test_an_error_a_retry_cannot_fix_is_given_up_at_once(): void {
 		[ $contract_id ] = $this->seed_unpaid_renewal();
 		$break           = static function ( $query ) use ( &$break ) {
@@ -268,20 +262,11 @@ final class PendingOperationsTest extends LiteIntegrationTestCase {
 	 * @return array<string, array{0: mixed}>
 	 */
 	public function unusable_records(): array {
-		$valid = [
-			'schema_version'   => 1,
-			'id'               => '7f6c1a52-3a4e-4d0b-9c51-0e1f2a3b4c5d',
-			'operation'        => 'suspend',
-			'actor'            => [
-				'role'    => 'system',
-				'user_id' => null,
-			],
-			'created_gmt'      => '2026-02-01 00:00:00',
-			'attempts'         => 1,
-			'cycle_id'         => null,
-			'order_id'         => null,
-			'next_payment_gmt' => null,
+		$actor = [
+			'role'    => History::ROLE_SYSTEM,
+			'user_id' => null,
 		];
+		$valid = PendingOperation::create( Suspension::OPERATION, $actor, null, null, null )->to_payload();
 
 		return [
 			'not a record'         => [ 'broken' ],

@@ -65,13 +65,16 @@ final class Suspension {
 
 	/**
 	 * Suspend immediately for a merchant. A contract that is already suspended is
-	 * returned as it is, with no new history entry. Once the contract is suspended a later step
-	 * that fails is retried in the background ({@see PendingOperations}).
+	 * returned as it is, with no new history entry. Once the contract is suspended, a failure to
+	 * cancel the unpaid cycle or write the history entry is retried in the background
+	 * ({@see PendingOperations}); a failure to cancel its order is only logged.
 	 *
 	 * @param int $contract_id Contract id.
-	 * @return ContractView|WP_Error|null The suspended contract, a lock conflict, or null when Lite has no such contract.
-	 * @throws LifecycleNotAllowedException If the contract is neither active nor suspended. A failed
-	 *                                      write that leaves it active is thrown as it is.
+	 * @return ContractView|WP_Error|null The suspended contract; a conflict when another operation holds the
+	 *                                    lock or is not finished; null when Lite has no such contract.
+	 * @throws LifecycleNotAllowedException If the contract is neither active nor suspended, also after
+	 *                                      a missed payment was recorded first. A failed write that
+	 *                                      leaves it active is thrown as it is.
 	 */
 	public function suspend( int $contract_id ) {
 		$lock     = HeldLocks::get( $contract_id );
@@ -132,7 +135,7 @@ final class Suspension {
 		$order           = null !== $latest_cycle && $latest_cycle->get_id() === $operation->get_cycle_id() ? Cycles::get_payable_order( $latest_cycle ) : null;
 		$cycle_cancelled = false;
 		if ( null !== $order ) {
-			$cycle_cancelled = Cancellation::cancel_cycle( $latest_cycle, $order->get_id(), $lock );
+			$cycle_cancelled = Cancellation::cancel_cycle( $latest_cycle, $lock );
 		}
 
 		History::add_or_throw(
