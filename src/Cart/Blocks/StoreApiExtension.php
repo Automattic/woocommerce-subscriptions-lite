@@ -5,7 +5,7 @@
  * A thin, structured extension of WooCommerce *core's* Store API - the engine
  * exposes no Store API; the Blocks are consumer UI. Per-item data drives the
  * checkout filters (frequency suffix); a cart-level `has_subscriptions` flag
- * drives the "Total due today" relabel. The structured fields are the
+ * drives the "Total due today" relabel and the terms agreement. The structured fields are the
  * forward-compatible contract: Premium adds trial/fee/divergence fields and a
  * recurring-totals panel additively on top of this, without Lite carrying any
  * recurring-carts machinery.
@@ -149,8 +149,8 @@ final class StoreApiExtension {
 	}
 
 	/**
-	 * Build the cart-level payload: whether any line is a subscription. The
-	 * "Total due today" relabel trigger. Not a recurring-totals array.
+	 * Build the cart-level payload: whether any line is a subscription. It relabels the order
+	 * total and shows the terms agreement. Not a recurring-totals array.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -168,7 +168,7 @@ final class StoreApiExtension {
 	public function get_cart_schema(): array {
 		return [
 			'has_subscriptions' => [
-				'description' => __( 'Whether the cart contains at least one subscription line.', 'woocommerce-subscriptions-lite' ),
+				'description' => __( 'Whether the cart contains at least one item on a subscription plan.', 'woocommerce-subscriptions-lite' ),
 				'type'        => 'boolean',
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,

@@ -310,7 +310,7 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 		$response = $this->submit_classic_checkout( [ PlanTermsCheck::HASHES_FIELD => $this->get_hashes() ] );
 
 		$this->assertSame( 'failure', $response['result'] ?? null, (string) wp_json_encode( $response ) );
-		$this->assertSame( 1, substr_count( (string) $response['messages'], 'Your subscription could not be processed right now.' ) );
+		$this->assertSame( 1, substr_count( (string) $response['messages'], 'There was an internal error while loading your cart.' ) );
 	}
 
 	public function test_block_checkout_is_refused_while_a_plan_cannot_be_read(): void {
@@ -321,7 +321,7 @@ final class PlanTermsCheckTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 409, $response->get_status(), $body );
 		$this->assertStringContainsString( 'woocommerce_subscriptions_lite_plan_read_failed', $body );
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', $body );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', $body );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', $body, 'The database error is not shown.' );
 	}
 

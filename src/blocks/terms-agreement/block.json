@@ -1,0 +1,23 @@
+{
+	"$schema": "https://schemas.wp.org/trunk/block.json",
+	"apiVersion": 3,
+	"name": "woocommerce-subscriptions-lite/terms-agreement",
+	"version": "0.0.1-dev",
+	"title": "Subscription terms",
+	"category": "woocommerce",
+	"description": "Shows the subscription disclosure and the agreement sentence when the cart contains a subscription.",
+	"textdomain": "woocommerce-subscriptions-lite",
+	"parent": [ "woocommerce/checkout-fields-block" ],
+	"blockHooks": {
+		"woocommerce/checkout-actions-block": "before"
+	},
+	"supports": {
+		"html": false,
+		"lock": false,
+		"multiple": false,
+		"reusable": false
+	},
+	"editorScript": "file:./index.js",
+	"viewScript": "file:./frontend.js",
+	"style": "file:./style-frontend.css"
+}

@@ -22,50 +22,7 @@ use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
  */
 final class CartItemValidationTest extends LiteIntegrationTestCase {
 
-	/**
-	 * Initialize the cart, session, and customer for out-of-frontend use, and
-	 * start each test from an empty cart with no lingering notices.
-	 */
-	public function set_up(): void {
-		parent::set_up();
-		if ( did_action( 'wp_loaded' ) && function_exists( 'wc_load_cart' ) ) {
-			wc_load_cart();
-		}
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-	}
-
-	/**
-	 * Empty the cart, forget the session and clear POST/notice state between tests.
-	 */
-	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-		// A checkout saves the session, which the test's rollback undoes: start the next test afresh.
-		WC()->session->forget_session();
-		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		parent::tear_down();
-	}
-
-	/**
-	 * Add a product to the cart with the selected plan in `$_POST`, as the PDP
-	 * form submit carries it. This is a trusted programmatic add: it exercises
-	 * capture + pricing but not the `woocommerce_add_to_cart_validation` filter
-	 * (which only the customer-facing entry points run).
-	 *
-	 * @param int      $product_id Product to add.
-	 * @param int|null $plan_id    Plan id to post, or null for a one-time add.
-	 * @return string Cart item key.
-	 */
-	private function add_to_cart( int $product_id, ?int $plan_id ): string {
-		if ( null === $plan_id ) {
-			unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		} else {
-			$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		}
-
-		return (string) WC()->cart->add_to_cart( $product_id );
-	}
+	use FillsCart;
 
 	/**
 	 * Every error notice, as one string.
@@ -146,7 +103,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 			$this->assertSame( 409, $e->getCode() );
 		}
 
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', self::error_notices() );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', self::error_notices() );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', self::error_notices() );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
 	}
@@ -240,7 +197,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 
 		do_action( 'woocommerce_check_cart_items' );
 
-		$this->assertStringContainsString( 'could not be processed', self::error_notices() );
+		$this->assertStringContainsString( 'internal error while loading your cart', self::error_notices() );
 	}
 
 	public function test_classic_checkout_is_refused_while_a_plan_cannot_be_read_and_goes_through_once_it_can(): void {
@@ -263,7 +220,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 		$refused = $this->submit_classic_checkout();
 
 		$this->assertSame( 'failure', $refused['result'] ?? null, (string) wp_json_encode( $refused ) );
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) ( $refused['messages'] ?? '' ) );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', (string) ( $refused['messages'] ?? '' ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) ( $refused['messages'] ?? '' ) );
 		$this->assertSame( [], $created, 'No order is created, so nothing is charged.' );
 
@@ -337,7 +294,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 
 		$classic = $this->submit_classic_checkout();
 		$this->assertSame( 'failure', $classic['result'] ?? null, (string) wp_json_encode( $classic ) );
-		$this->assertStringContainsString( 'Your subscription could not be processed right now.', (string) ( $classic['messages'] ?? '' ) );
+		$this->assertStringContainsString( 'There was an internal error while loading your cart.', (string) ( $classic['messages'] ?? '' ) );
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', (string) ( $classic['messages'] ?? '' ) );
 
 		$block = $this->place_store_api_order( 'cod' );

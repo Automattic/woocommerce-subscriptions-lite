@@ -22,55 +22,10 @@ use WC_Cart_Session;
  */
 final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 
-	/**
-	 * Initialize the cart, session, and customer for out-of-frontend use, and
-	 * start each test from an empty cart with no lingering notices.
-	 */
-	public function set_up(): void {
-		parent::set_up();
-		if ( did_action( 'wp_loaded' ) && function_exists( 'wc_load_cart' ) ) {
-			wc_load_cart();
-		}
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-	}
-
-	/**
-	 * Empty the cart and clear POST/notice state between tests.
-	 */
-	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		parent::tear_down();
-	}
-
-	/**
-	 * Add a product to the cart with the selected plan in `$_POST`, as the PDP
-	 * form submit carries it. This is a trusted programmatic add: it exercises
-	 * capture + pricing but not the `woocommerce_add_to_cart_validation` filter
-	 * (which only the customer-facing entry points run).
-	 *
-	 * @param int      $product_id Product to add.
-	 * @param int|null $plan_id    Plan id to post, or null for a one-time add.
-	 * @return string Cart item key.
-	 */
-	private function add_to_cart( int $product_id, ?int $plan_id ): string {
-		if ( null === $plan_id ) {
-			unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		} else {
-			$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		}
-
-		return (string) WC()->cart->add_to_cart( $product_id );
-	}
+	use FillsCart;
 
 	public function test_the_line_price_reflects_the_recurring_amount(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$this->add_to_cart( $product_id, $plan_id );
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id() );
 		WC()->cart->calculate_totals();
 
 		$item = array_values( WC()->cart->get_cart() )[0];
@@ -78,11 +33,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_pricing_is_idempotent_across_recalculations(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$this->add_to_cart( $product_id, $plan_id );
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id() );
 		WC()->cart->calculate_totals();
 		WC()->cart->calculate_totals();
 		WC()->cart->calculate_totals();
@@ -97,11 +48,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	 * @return string Cart item key.
 	 */
 	private function add_sale_product_on_ten_percent_plan(): string {
-		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		return $this->add_to_cart( $product_id, $plan_id );
+		return $this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '20.00', '12.00' );
 	}
 
 	/**
@@ -161,11 +108,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	 * @return string Cart item key.
 	 */
 	private function add_product_on_five_off_plan(): string {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'fixed_amount', 5.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		return $this->add_to_cart( $product_id, $plan_id );
+		return $this->add_new_product_to_cart( $this->make_policy_plan( 'fixed_amount', 5.0 )->get_id() );
 	}
 
 	public function test_the_plan_applies_to_the_price_an_earlier_filter_produced(): void {

@@ -70,4 +70,21 @@ final class Package {
 	public static function get_url(): string {
 		return untrailingslashit( plugins_url( '', dirname( __DIR__ ) . '/.' ) );
 	}
+
+	/**
+	 * Return the dependencies and the version of a script or script module from the build. Before a
+	 * build there are none, and the version is the package's.
+	 *
+	 * @param string $name Path of the script under `build/`, without the extension.
+	 * @return array{dependencies: array<int, mixed>, version: string} A script module's dependencies can be arrays.
+	 */
+	public static function get_build_asset( string $name ): array {
+		$asset_path = self::get_path() . "/build/{$name}.asset.php";
+		$asset      = is_readable( $asset_path ) ? (array) require $asset_path : [];
+
+		return [
+			'dependencies' => (array) ( $asset['dependencies'] ?? [] ),
+			'version'      => (string) ( $asset['version'] ?? self::get_version() ),
+		];
+	}
 }

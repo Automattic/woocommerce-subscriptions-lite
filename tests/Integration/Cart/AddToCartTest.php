@@ -30,48 +30,7 @@ use WP_REST_Response;
  */
 final class AddToCartTest extends LiteIntegrationTestCase {
 
-	/**
-	 * Initialize the cart, session, and customer for out-of-frontend use, and
-	 * start each test from an empty cart with no lingering notices.
-	 */
-	public function set_up(): void {
-		parent::set_up();
-		if ( did_action( 'wp_loaded' ) && function_exists( 'wc_load_cart' ) ) {
-			wc_load_cart();
-		}
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-	}
-
-	/**
-	 * Empty the cart and clear POST/notice state between tests.
-	 */
-	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		parent::tear_down();
-	}
-
-	/**
-	 * Add a product to the cart with the selected plan in `$_POST`, as the PDP
-	 * form submit carries it. This is a trusted programmatic add: it exercises
-	 * capture + pricing but not the `woocommerce_add_to_cart_validation` filter
-	 * (which only the customer-facing entry points run).
-	 *
-	 * @param int      $product_id Product to add.
-	 * @param int|null $plan_id    Plan id to post, or null for a one-time add.
-	 * @return string Cart item key.
-	 */
-	private function add_to_cart( int $product_id, ?int $plan_id ): string {
-		if ( null === $plan_id ) {
-			unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
-		} else {
-			$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $plan_id;
-		}
-
-		return (string) WC()->cart->add_to_cart( $product_id );
-	}
+	use FillsCart;
 
 	/**
 	 * Every error notice, as one string.
@@ -81,11 +40,9 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_add_to_cart_with_a_valid_plan_captures_the_plan_id(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_plan()->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$plan_id = $this->make_plan()->get_id();
 
-		$key  = $this->add_to_cart( $product_id, $plan_id );
+		$key  = $this->add_new_product_to_cart( $plan_id );
 		$item = WC()->cart->get_cart_item( $key );
 
 		$this->assertSame( $plan_id, $item[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
@@ -104,11 +61,9 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_one_time_add_carries_no_plan(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		$this->make_plan();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
-		$key  = $this->add_to_cart( $product_id, null );
+		$key  = $this->add_new_product_to_cart( null );
 		$item = WC()->cart->get_cart_item( $key );
 
 		$this->assertArrayNotHasKey( CartItemPlan::SELLING_PLAN_ID_KEY, $item );

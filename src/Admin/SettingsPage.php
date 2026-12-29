@@ -89,11 +89,7 @@ final class SettingsPage {
 
 		SettingsForm::register_script_module();
 
-		$asset_path = Package::get_path() . '/build/scripts/admin-react.asset.php';
-		$asset      = is_readable( $asset_path ) ? require $asset_path : [
-			'dependencies' => [],
-			'version'      => Package::get_version(),
-		];
+		$asset = Package::get_build_asset( 'scripts/admin-react' );
 
 		// `wp-core-data` is where the script adds the page's entity. `wc-settings` makes
 		// WooCommerce print window.wcSettings (store currency, locale, etc.); the client

@@ -23,7 +23,7 @@ final class OrderItemPlanTest extends LiteIntegrationTestCase {
 	public function test_a_plan_line_without_terms_stops_the_order(): void {
 		$item = new WC_Order_Item_Product();
 
-		$this->expectExceptionMessage( 'Your subscription could not be processed right now. Please try again.' );
+		$this->expectExceptionMessage( 'There was an internal error while loading your cart. Please try again later.' );
 		( new OrderItemPlan() )->copy_to_line_item_meta( $item, 'cart-key', [ CartItemPlan::SELLING_PLAN_ID_KEY => 999999 ] );
 	}
 
