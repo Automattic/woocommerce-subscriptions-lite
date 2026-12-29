@@ -14,6 +14,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use WC_Cart;
+use WC_Product;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -63,13 +64,24 @@ final class SubscriptionAloneValidation {
 	}
 
 	/**
-	 * Why a cart cannot be checked out: it holds a subscription and another product, or the same
-	 * product on another plan or one-time. Null when it can. One product on one plan can take
-	 * several lines, for example with different add-on text.
+	 * Whether a cart holds a subscription and nothing else: one product on one plan, in any quantity.
 	 *
 	 * @param WC_Cart $cart Cart.
 	 */
-	private function get_cart_error( WC_Cart $cart ): ?WP_Error {
+	public static function is_subscription_alone( WC_Cart $cart ): bool {
+		[ $subscription, $purchase_count ] = self::get_purchases( $cart );
+
+		return null !== $subscription && 1 === $purchase_count;
+	}
+
+	/**
+	 * What a cart holds: the product of its first subscription, or null, and how many different
+	 * purchases it has. A product on a plan, on another plan and one-time are different purchases.
+	 *
+	 * @param WC_Cart $cart Cart.
+	 * @return array{0: WC_Product|null, 1: int}
+	 */
+	private static function get_purchases( WC_Cart $cart ): array {
 		$subscription = null;
 		$purchases    = [];
 		foreach ( $cart->get_cart() as $cart_item ) {
@@ -79,7 +91,20 @@ final class SubscriptionAloneValidation {
 			}
 			$purchases[ $cart_item['data']->get_id() . ':' . $plan_id ] = true;
 		}
-		if ( null === $subscription || count( $purchases ) < 2 ) {
+
+		return [ $subscription, count( $purchases ) ];
+	}
+
+	/**
+	 * Why a cart cannot be checked out: it holds a subscription and another product, or the same
+	 * product on another plan or one-time. Null when it can. One product on one plan can take
+	 * several lines, for example with different add-on text.
+	 *
+	 * @param WC_Cart $cart Cart.
+	 */
+	private function get_cart_error( WC_Cart $cart ): ?WP_Error {
+		[ $subscription, $purchase_count ] = self::get_purchases( $cart );
+		if ( null === $subscription || $purchase_count < 2 ) {
 			return null;
 		}
 

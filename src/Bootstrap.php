@@ -84,6 +84,8 @@ final class Bootstrap {
 		Cart\CartItemValidation::register();
 		Cart\SubscriptionAloneValidation::register();
 		Cart\OutdatedPlanTerms::register();
+		// Cart: what the subscription renews for and when, calculated on a clone of the cart.
+		Cart\RecurringCarts::register();
 
 		// Pricing: validate Lite's pricing terms on plan writes through
 		// the engine's plans REST route (REST requests are not is_admin()).
