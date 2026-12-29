@@ -37,7 +37,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_texts_are_right_above_the_order_button(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, 'It <strong>renews</strong>.' );
 
 		$this->assertMatchesRegularExpression(
@@ -49,14 +49,14 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_free_first_order_has_the_texts(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id(), '0' );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id(), '0' );
 
 		$this->assertFalse( WC()->cart->needs_payment() );
 		$this->assertStringContainsString( 'wc-subscriptions-lite-terms-agreement', $this->render_payment() );
 	}
 
 	public function test_an_item_whose_plan_cannot_be_read_has_the_texts(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 		$this->capture_log();
 		$this->fail_every_query( self::plan_read() );
 
@@ -74,7 +74,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_label_is_the_filtered_one_as_plain_text(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 		add_filter(
 			'woocommerce_order_button_text',
 			static function (): string {
@@ -89,7 +89,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_the_disclosure_names_the_button_too(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, '[order_button] starts a subscription.' );
 
 		$this->assertStringContainsString(
@@ -99,7 +99,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_theme_can_override_the_template(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 		$override = get_temp_dir() . 'wcsl-terms-agreement-override.php';
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test file in the temp dir.
 		file_put_contents( $override, '<p>OVERRIDDEN <?php echo $disclosure . "|" . $agreement_sentence; ?></p>' );

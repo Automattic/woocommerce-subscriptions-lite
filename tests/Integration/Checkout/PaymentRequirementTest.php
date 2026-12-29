@@ -19,7 +19,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 use ReflectionMethod;
 use WC_Order;
 use WC_Order_Item_Fee;
-use WC_Product_Simple;
 use WP_Error;
 
 /**
@@ -69,36 +68,11 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 	 * @param bool $on_plan Whether to pick a monthly plan.
 	 */
 	private function add_virtual_to_cart( bool $on_plan ): void {
-		$product = new WC_Product_Simple();
-		$product->set_name( 'Coffee club' );
-		$product->set_regular_price( '20.00' );
-		$product->set_virtual( true );
-		$this->fill_cart( (int) $product->save(), $on_plan );
-	}
-
-	/**
-	 * A saved simple product.
-	 *
-	 * @param string $price Regular price.
-	 */
-	private function make_product( string $price = '20.00' ): int {
-		$product = new WC_Product_Simple();
-		$product->set_name( 'Coffee beans' );
-		$product->set_regular_price( $price );
-
-		return (int) $product->save();
-	}
-
-	/**
-	 * Add a product to the cart, on a plan or one-time.
-	 *
-	 * @param int  $product_id Product.
-	 * @param bool $on_plan    Whether to pick a monthly plan.
-	 */
-	private function fill_cart( int $product_id, bool $on_plan ): void {
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$this->make_virtual( $product_id );
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$this->add_to_cart( $product_id, $on_plan ? (int) $this->make_plan()->get_id() : null );
-		WC()->cart->calculate_totals();
+
+		$this->add_to_cart( $product_id, $on_plan ? $this->make_plan()->get_id() : null );
 	}
 
 	/**
@@ -121,13 +95,13 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_plan_cart_requires_a_reusable_method(): void {
-		$this->fill_cart( $this->make_product(), true );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 
 		$this->assertTrue( Payments::requires_reusable_payment_method() );
 	}
 
 	public function test_a_plain_cart_does_not(): void {
-		$this->fill_cart( $this->make_product(), false );
+		$this->add_new_product_to_cart( null );
 
 		$this->assertFalse( Payments::requires_reusable_payment_method() );
 	}
@@ -197,18 +171,18 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 				$cart->add_fee( 'Store credit', -20 );
 			}
 		);
-		$this->fill_cart( $this->make_product(), true );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 
 		$this->assertSame( 0.0, (float) WC()->cart->get_total( 'edit' ) );
 		$this->assertTrue( WC()->cart->needs_payment() );
 	}
 
 	public function test_free_plan_and_plain_carts_do_not_need_payment(): void {
-		$this->fill_cart( $this->make_product( '0' ), true );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id(), '0' );
 		$this->assertFalse( WC()->cart->needs_payment(), 'A subscription that renews for free collects no method.' );
 
 		WC()->cart->empty_cart();
-		$this->fill_cart( $this->make_product( '0' ), false );
+		$this->add_new_product_to_cart( null, '0' );
 		$this->assertFalse( WC()->cart->needs_payment() );
 	}
 

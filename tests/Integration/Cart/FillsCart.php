@@ -26,14 +26,11 @@ trait FillsCart {
 	}
 
 	/**
-	 * Clear the cart, the notices, the session and the add-to-cart request between tests.
+	 * Forget the session, with its cart and notices: a checkout saves it, and the test's rollback
+	 * undoes the save.
 	 */
 	public function tear_down(): void {
-		WC()->cart->empty_cart();
-		wc_clear_notices();
-		// A checkout saves the session, which the test's rollback undoes: start the next test afresh.
 		WC()->session->forget_session();
-		unset( $_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
 		parent::tear_down();
 	}
 
@@ -58,12 +55,13 @@ trait FillsCart {
 	/**
 	 * Add a new product, sold on every plan, to the cart.
 	 *
-	 * @param int|null $plan_id Plan, or null for a one-time purchase.
-	 * @param string   $price   Price of the product.
+	 * @param int|null $plan_id    Plan, or null for a one-time purchase.
+	 * @param string   $price      Regular price of the product.
+	 * @param string   $sale_price Sale price, or '' for none.
 	 * @return string Cart item key.
 	 */
-	private function add_new_product_to_cart( ?int $plan_id, string $price = '20.00' ): string {
-		$product_id = $this->make_priced_product( $price )->get_id();
+	private function add_new_product_to_cart( ?int $plan_id, string $price = '20.00', string $sale_price = '' ): string {
+		$product_id = $this->make_priced_product( $price, $sale_price )->get_id();
 		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 		$cart_item_key = $this->add_to_cart( $product_id, $plan_id );
 		$this->assertNotSame( '', $cart_item_key, 'The product is in the cart.' );

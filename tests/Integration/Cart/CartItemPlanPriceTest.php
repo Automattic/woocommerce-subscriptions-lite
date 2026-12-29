@@ -25,11 +25,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	use FillsCart;
 
 	public function test_the_line_price_reflects_the_recurring_amount(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$this->add_to_cart( $product_id, $plan_id );
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id() );
 		WC()->cart->calculate_totals();
 
 		$item = array_values( WC()->cart->get_cart() )[0];
@@ -37,11 +33,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_pricing_is_idempotent_across_recalculations(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		$this->add_to_cart( $product_id, $plan_id );
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id() );
 		WC()->cart->calculate_totals();
 		WC()->cart->calculate_totals();
 		WC()->cart->calculate_totals();
@@ -56,11 +48,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	 * @return string Cart item key.
 	 */
 	private function add_sale_product_on_ten_percent_plan(): string {
-		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		return $this->add_to_cart( $product_id, $plan_id );
+		return $this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '20.00', '12.00' );
 	}
 
 	/**
@@ -120,11 +108,7 @@ final class CartItemPlanPriceTest extends LiteIntegrationTestCase {
 	 * @return string Cart item key.
 	 */
 	private function add_product_on_five_off_plan(): string {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_policy_plan( 'fixed_amount', 5.0 )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-
-		return $this->add_to_cart( $product_id, $plan_id );
+		return $this->add_new_product_to_cart( $this->make_policy_plan( 'fixed_amount', 5.0 )->get_id() );
 	}
 
 	public function test_the_plan_applies_to_the_price_an_earlier_filter_produced(): void {

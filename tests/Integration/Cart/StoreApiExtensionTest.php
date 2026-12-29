@@ -14,9 +14,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product_Simple;
 
@@ -43,7 +41,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 			]
 		);
 
-		$key = $this->add_new_product_to_cart( (int) $plan->get_id() );
+		$key = $this->add_new_product_to_cart( $plan->get_id() );
 
 		$data = ( new StoreApiExtension() )->get_item_data( WC()->cart->get_cart()[ $key ] );
 
@@ -57,10 +55,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_recurring_amount_uses_the_sale_price_and_does_not_compound_after_totals(): void {
-		$plan       = $this->make_policy_plan( 'percentage', 10 );
-		$product_id = $this->make_priced_product( '20.00', '12.00' )->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
-		$key       = $this->add_to_cart( $product_id, (int) $plan->get_id() );
+		$key       = $this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10 )->get_id(), '20.00', '12.00' );
 		$extension = new StoreApiExtension();
 
 		$before = $extension->get_item_data( WC()->cart->get_cart()[ $key ] );
@@ -78,7 +73,7 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_cart_flag_is_true_when_a_subscription_is_present(): void {
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 
 		$this->assertTrue( ( new StoreApiExtension() )->get_cart_data()['has_subscriptions'] );
 	}

@@ -40,11 +40,9 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_add_to_cart_with_a_valid_plan_captures_the_plan_id(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
-		$plan_id    = (int) $this->make_plan()->get_id();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$plan_id = $this->make_plan()->get_id();
 
-		$key  = $this->add_to_cart( $product_id, $plan_id );
+		$key  = $this->add_new_product_to_cart( $plan_id );
 		$item = WC()->cart->get_cart_item( $key );
 
 		$this->assertSame( $plan_id, $item[ CartItemPlan::SELLING_PLAN_ID_KEY ] );
@@ -63,11 +61,9 @@ final class AddToCartTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_one_time_add_carries_no_plan(): void {
-		$product_id = $this->make_priced_product( '20.00' )->get_id();
 		$this->make_plan();
-		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
 
-		$key  = $this->add_to_cart( $product_id, null );
+		$key  = $this->add_new_product_to_cart( null );
 		$item = WC()->cart->get_cart_item( $key );
 
 		$this->assertArrayNotHasKey( CartItemPlan::SELLING_PLAN_ID_KEY, $item );

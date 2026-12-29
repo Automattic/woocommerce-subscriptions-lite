@@ -26,14 +26,14 @@ final class AccountRequirementTest extends LiteIntegrationTestCase {
 
 	public function test_requires_an_account_for_a_guest_with_a_plan_in_the_cart(): void {
 		wp_set_current_user( 0 );
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 
 		$this->assertTrue( ( new AccountRequirement() )->require_account_for_subscriptions( false ) );
 	}
 
 	public function test_leaves_the_setting_unchanged_for_a_logged_in_customer(): void {
 		wp_set_current_user( $this->create_customer() );
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 
 		$this->assertFalse( ( new AccountRequirement() )->require_account_for_subscriptions( false ) );
 	}
@@ -54,7 +54,7 @@ final class AccountRequirementTest extends LiteIntegrationTestCase {
 
 	public function test_the_bootstrap_bound_filter_forces_registration_for_a_guest_plan_cart(): void {
 		wp_set_current_user( 0 );
-		$this->add_new_product_to_cart( (int) $this->make_plan()->get_id() );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
 
 		// Drive the real WooCommerce filter, proving the class is wired end to end.
 		$this->assertTrue( apply_filters( 'woocommerce_checkout_registration_required', false ) );
