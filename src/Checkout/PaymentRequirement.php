@@ -21,10 +21,11 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
 use Automattic\WooCommerce\StoreApi\Routes\V1\CheckoutOrder;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\RecurringCarts;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\RecurringSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\RecurringTotals;
 use WC_Cart;
 use WC_Order;
 use WP_REST_Request;
@@ -231,7 +232,7 @@ final class PaymentRequirement {
 
 		// Only a free cart is Lite's case. Core already requires payment for a paid cart, so
 		// a false here means another extension turned it off on purpose; leave that alone.
-		return $cart instanceof WC_Cart && (float) $cart->get_total( 'edit' ) <= 0 && self::get_cart_recurring_total( $cart ) > 0;
+		return $cart instanceof WC_Cart && (float) $cart->get_total( 'edit' ) <= 0 && self::has_paid_renewal( $cart );
 	}
 
 	/**
@@ -255,26 +256,22 @@ final class PaymentRequirement {
 			&& (float) $order->get_total() <= 0
 			&& RenewalOrderBuilder::CREATED_VIA !== $order->get_created_via()
 			&& $order->has_status( $valid_order_statuses )
-			&& (float) RecurringTotals::from_order( $order )->get_billing_total() > 0;
+			&& (float) RecurringSnapshot::from_order( $order )->get_totals()->get_billing_total() > 0;
 	}
 
 	/**
-	 * The amount the cart's subscription renews for: its plan items with their tax, plus
-	 * shipping.
+	 * Whether a cart's subscription renews for a charge.
 	 *
 	 * @param WC_Cart $cart The cart.
 	 */
-	private static function get_cart_recurring_total( WC_Cart $cart ): float {
-		$total    = 0.0;
-		$has_plan = false;
-		foreach ( $cart->get_cart() as $cart_item ) {
-			if ( CartItemPlan::get_plan_id( $cart_item ) > 0 ) {
-				$has_plan = true;
-				$total   += (float) ( $cart_item['line_total'] ?? 0 ) + (float) ( $cart_item['line_tax'] ?? 0 );
+	private static function has_paid_renewal( WC_Cart $cart ): bool {
+		foreach ( RecurringCarts::get_for( $cart ) as $recurring_cart ) {
+			if ( (float) $recurring_cart->get_totals()->get_billing_total() > 0 ) {
+				return true;
 			}
 		}
 
-		return $has_plan ? $total + (float) $cart->get_shipping_total() + (float) $cart->get_shipping_tax() : 0.0;
+		return false;
 	}
 
 	/**

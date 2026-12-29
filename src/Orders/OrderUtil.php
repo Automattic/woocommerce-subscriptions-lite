@@ -48,6 +48,30 @@ final class OrderUtil {
 	}
 
 	/**
+	 * Order lines as item rows in the engine's contract item shape.
+	 *
+	 * @param array<int, WC_Order_Item_Product> $items Order lines.
+	 * @return array<int, array<string, mixed>>
+	 */
+	public static function get_contract_items( array $items ): array {
+		$rows = [];
+		foreach ( $items as $item ) {
+			$rows[] = [
+				'item_name'    => $item->get_name(),
+				'item_type'    => 'line_item',
+				'product_id'   => $item->get_product_id(),
+				'variation_id' => $item->get_variation_id(),
+				'quantity'     => (string) $item->get_quantity(),
+				'subtotal'     => (string) $item->get_subtotal(),
+				'total'        => (string) $item->get_total(),
+				'taxes'        => $item->get_taxes(),
+			];
+		}
+
+		return $rows;
+	}
+
+	/**
 	 * Whether the order has a product that is now sold only on a plan. Reads the products as they
 	 * are today, not the order's terms.
 	 *

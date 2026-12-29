@@ -1,10 +1,9 @@
 <?php
 /**
- * ItemsSnapshot - the contract's item rows and totals when a cycle was billed, and the schema
- * they are stored in.
+ * ItemsSnapshot - the item rows and totals a cycle bills, and the schema they are stored in.
  *
  * Values are normalised to the engine's stored scales, so the same lines compare equal whether
- * they come from a contract just created, a contract read again or a stored snapshot.
+ * they come from an order, a contract just created, a contract read again or a stored snapshot.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle
  */
@@ -15,12 +14,15 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\RecurringTotals;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Integers;
+use WC_Order;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * The contract's lines and totals at billing time.
+ * The lines and totals of a cycle.
  */
 final class ItemsSnapshot {
 
@@ -76,6 +78,15 @@ final class ItemsSnapshot {
 				'tax_total'      => $contract->get_tax_total(),
 			]
 		);
+	}
+
+	/**
+	 * What an order bills for its subscription: its plan lines and recurring totals.
+	 *
+	 * @param WC_Order $order The order.
+	 */
+	public static function from_order( WC_Order $order ): self {
+		return new self( [ 'items' => OrderUtil::get_contract_items( OrderUtil::get_items_with_plan( $order ) ) ] + RecurringTotals::from_order( $order )->to_array() );
 	}
 
 	/**

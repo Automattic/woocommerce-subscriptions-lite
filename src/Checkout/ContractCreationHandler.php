@@ -22,7 +22,6 @@ use LogicException;
 use RuntimeException;
 use Throwable;
 use WC_Order;
-use WC_Order_Item_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
@@ -33,7 +32,9 @@ use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ItemsSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\OrderUtil;
+use Automattic\WooCommerce\SubscriptionsLite\Orders\RecurringSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -506,7 +507,8 @@ final class ContractCreationHandler {
 
 		$selling_plan_id = $plan_snapshot->get_selling_plan_id();
 		$start           = self::get_start( $order );
-		$totals          = RecurringTotals::from_order( $order );
+		$snapshot        = RecurringSnapshot::from_order( $order );
+		$totals          = $snapshot->get_totals();
 
 		self::schedule_resume( $order->get_id(), self::RESUME_AFTER_LOCK_EXPIRY_SECONDS );
 		$created = Contracts::create(
@@ -526,7 +528,7 @@ final class ContractCreationHandler {
 				'discount_total'       => $totals->get_discount_total(),
 				'shipping_total'       => $totals->get_shipping_total(),
 				'tax_total'            => $totals->get_tax_total(),
-				'items'                => $this->map_items( OrderUtil::get_items_with_plan( $order ) ),
+				'items'                => $snapshot->get_items(),
 				'addresses'            => [
 					'billing'  => $this->map_address( $order, 'billing' ),
 					'shipping' => $this->map_address( $order, 'shipping' ),
@@ -562,7 +564,7 @@ final class ContractCreationHandler {
 	 * @param WC_Order $order The paid order.
 	 */
 	private function can_renew_with_payment_method( WC_Order $order ): bool {
-		$totals = RecurringTotals::from_order( $order );
+		$totals = RecurringSnapshot::from_order( $order )->get_totals();
 		// The renewal amount is the contract's billing total: 0 or less renews for free.
 		if ( (float) $totals->get_billing_total() <= 0 ) {
 			return true;
@@ -610,8 +612,9 @@ final class ContractCreationHandler {
 
 	/**
 	 * Finish a draft under its lock: link its terms (unless it has them), then cycle 1 (unless it
-	 * has it) with what it billed, the billing day and activation, then the `created` history entry
-	 * (once per contract). Every step can be repeated, so a run cut short is finished by the next.
+	 * has it) with what the first order billed, the billing day and activation, then the `created`
+	 * history entry (once per contract). Every step can be repeated, so a run cut short is finished
+	 * by the next.
 	 *
 	 * @param WC_Order          $order         The paid order.
 	 * @param ContractView      $contract      The draft, with its items.
@@ -633,7 +636,7 @@ final class ContractCreationHandler {
 			}
 		}
 
-		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract );
+		$items_snapshot_id = BilledItems::store_or_reuse( $lock, ItemsSnapshot::from_order( $order ) );
 
 		// Null when cycle 1 exists: a resumed draft whose creation was cut short after it.
 		Contracts::add_cycle(
@@ -645,7 +648,7 @@ final class ContractCreationHandler {
 				'order_id'          => $order->get_id(),
 				'starts_at_gmt'     => $start,
 				'ends_at_gmt'       => $next,
-				'expected_total'    => $contract->get_billing_total(),
+				'expected_total'    => RecurringTotals::from_order( $order )->get_billing_total(),
 				'currency'          => $order->get_currency(),
 				'plan_snapshot_id'  => $contract->get_plan_snapshot()->get_id(),
 				'items_snapshot_id' => $items_snapshot_id,
@@ -669,30 +672,6 @@ final class ContractCreationHandler {
 		}
 
 		return $activated;
-	}
-
-	/**
-	 * Map plan lines to contract item rows.
-	 *
-	 * @param array<int, WC_Order_Item_Product> $plan_lines The order's plan lines.
-	 * @return array<int, array<string, mixed>>
-	 */
-	private function map_items( array $plan_lines ): array {
-		$items = [];
-		foreach ( $plan_lines as $item ) {
-			$items[] = [
-				'item_name'    => $item->get_name(),
-				'item_type'    => 'line_item',
-				'product_id'   => $item->get_product_id(),
-				'variation_id' => $item->get_variation_id(),
-				'quantity'     => (string) $item->get_quantity(),
-				'subtotal'     => (string) $item->get_subtotal(),
-				'total'        => (string) $item->get_total(),
-				'taxes'        => $item->get_taxes(),
-			];
-		}
-
-		return $items;
 	}
 
 	/**

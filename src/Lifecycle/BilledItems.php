@@ -15,7 +15,6 @@ use RuntimeException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 
@@ -27,18 +26,17 @@ defined( 'ABSPATH' ) || exit;
 final class BilledItems {
 
 	/**
-	 * The snapshot of the contract's item rows and totals: its newest items snapshot when that one
-	 * is equal, whether or not a cycle links to it, else a new one.
+	 * The id of the contract's snapshot of `$items`: its newest items snapshot when that one is
+	 * equal, whether or not a cycle links to it, else a new one.
 	 *
-	 * @param ContractLock $lock     The caller's lock on the contract.
-	 * @param ContractView $contract The locked contract (read with its items).
+	 * @param ContractLock  $lock  The caller's lock on the contract.
+	 * @param ItemsSnapshot $items The lines and totals the cycle bills.
 	 * @return int Snapshot id.
 	 * @throws ContractLockedException If the lock was lost.
 	 * @throws RuntimeException If the snapshots could not be read or written.
 	 */
-	public static function store_or_reuse( ContractLock $lock, ContractView $contract ): int {
-		$contract_id = $contract->get_id();
-		$snapshot    = ItemsSnapshot::from_contract( $contract );
+	public static function store_or_reuse( ContractLock $lock, ItemsSnapshot $items ): int {
+		$contract_id = $lock->get_contract_id();
 		$snapshots   = Contracts::get_snapshots(
 			$contract_id,
 			[
@@ -47,7 +45,7 @@ final class BilledItems {
 			]
 		);
 		$newest      = $snapshots[0] ?? null;
-		if ( null !== $newest && $snapshot->matches( $newest ) ) {
+		if ( null !== $newest && $items->matches( $newest ) ) {
 			return $newest->get_id();
 		}
 
@@ -57,7 +55,7 @@ final class BilledItems {
 				'extension_slug' => Package::EXTENSION_SLUG,
 				'type'           => SnapshotType::ITEMS,
 				'schema_version' => ItemsSnapshot::SCHEMA_VERSION,
-				'payload'        => $snapshot->to_payload(),
+				'payload'        => $items->to_payload(),
 			],
 			$lock
 		);

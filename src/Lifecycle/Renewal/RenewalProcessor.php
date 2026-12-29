@@ -27,6 +27,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\ItemsSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -340,7 +341,7 @@ final class RenewalProcessor {
 			return $replaced;
 		}
 
-		$items_snapshot_id = BilledItems::store_or_reuse( $lock, $contract );
+		$items_snapshot_id = BilledItems::store_or_reuse( $lock, ItemsSnapshot::from_contract( $contract ) );
 		$order             = ( new RenewalOrderBuilder() )->build( $contract, $cycle );
 		if ( null === $order ) {
 			// The renewal is owed but cannot be billed: fail the cycle and mark the contract past due, as

@@ -65,7 +65,7 @@ final class BilledItemsTest extends LiteIntegrationTestCase {
 		$this->fail_next_query( self::snapshot_read() );
 
 		try {
-			BilledItems::store_or_reuse( $lock, $contract );
+			BilledItems::store_or_reuse( $lock, ItemsSnapshot::from_contract( $contract ) );
 			$this->fail( 'A failed read throws.' );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( [], $this->get_items_snapshots( $contract_id ) );
@@ -95,7 +95,7 @@ final class BilledItemsTest extends LiteIntegrationTestCase {
 		);
 		$this->assertNotNull( $updated );
 
-		$snapshot_id = BilledItems::store_or_reuse( $lock, $updated );
+		$snapshot_id = BilledItems::store_or_reuse( $lock, ItemsSnapshot::from_contract( $updated ) );
 		$lock->release();
 
 		return $snapshot_id;
