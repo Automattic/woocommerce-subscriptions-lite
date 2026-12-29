@@ -544,7 +544,7 @@ final class CancellationTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
-		$this->assertTrue( $this->has_logged( sprintf( 'Cancellation: renewal order %d could not be cancelled with contract %d', $order->get_id(), $contract_id ) ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'Renewal order %d of contract %d could not be cancelled', $order->get_id(), $contract_id ) ) );
 	}
 
 	public function test_an_error_in_an_order_callback_is_logged_and_the_contract_is_cancelled(): void {
@@ -560,6 +560,6 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		( new Cancellation() )->cancel( $contract_id );
 
 		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
-		$this->assertTrue( $this->has_logged( sprintf( 'Cancellation: cancelling renewal order %d with contract %d was cut short: Broken callback.', $order->get_id(), $contract_id ) ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'Cancelling renewal order %d of contract %d was cut short: Broken callback.', $order->get_id(), $contract_id ) ) );
 	}
 }

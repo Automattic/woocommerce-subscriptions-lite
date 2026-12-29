@@ -5,8 +5,8 @@
  * An Orders-like `WP_List_Table` reading subscriptions through the engine's
  * public {@see \Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts}
  * facade. Columns (Subscription, Customer, Items, Status, Next payment, Total)
- * follow the design order, with the Renew now / Cancel actions as native hover
- * row-actions under the Subscription column. Status views with counts, sortable
+ * follow the design order, with the Renew now / Suspend / Cancel actions as native
+ * hover row-actions under the Subscription column. Status views with counts, sortable
  * columns, and a search box round out the merchant inbox modelled on the
  * WooCommerce orders list. Paging, filtering, ordering and search are all resolved
  * by the facade's `list()`/`count()`/`count_by_status()`, and the per-row items
@@ -26,7 +26,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 
 defined( 'ABSPATH' ) || exit;
@@ -85,7 +84,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 
 	/**
 	 * Make the Subscription column primary - the responsive "show details" anchor
-	 * and the column the Renew now / Cancel row-actions hang under.
+	 * and the column the row-actions hang under.
 	 */
 	protected function get_default_primary_column_name(): string {
 		return 'id';
@@ -436,12 +435,13 @@ final class SubscriptionsListTable extends WP_List_Table {
 
 	/**
 	 * Native hover row-actions under the primary (Subscription) column: Renew now /
-	 * Cancel where the status allows. The subscription number itself links to the
-	 * detail view, so there is no separate "View" action - matching the orders list.
+	 * Suspend / Cancel where the status allows. The subscription number itself links
+	 * to the detail view, so there is no separate "View" action - matching the orders
+	 * list.
 	 *
-	 * The state-mutating actions are POST forms (see {@see PageController::action_form()})
-	 * so no nonce rides in the URL; they render inside the table cell, never inside
-	 * the search GET form, which sits above and closes before the table.
+	 * The state-mutating actions are POST forms (see {@see PageController}) so no nonce
+	 * rides in the URL; they render inside the table cell, never inside the search GET
+	 * form, which sits above and closes before the table.
 	 *
 	 * @param ContractView $item        Current row.
 	 * @param string       $column_name Column being rendered.
@@ -457,33 +457,20 @@ final class SubscriptionsListTable extends WP_List_Table {
 
 	/**
 	 * The status-gated row actions for a subscription, keyed by action slug so
-	 * `WP_List_Table::row_actions()` renders them "Renew now | Cancel".
+	 * `WP_List_Table::row_actions()` renders them "Suspend | Cancel".
 	 *
 	 * @param ContractView $item Current row.
 	 * @return array<string, string> Action slug => markup.
 	 */
 	private function row_action_links( $item ): array {
-		$status  = $item->get_status();
-		$actions = [];
+		$actions = [
+			'renew'   => ContractStatus::PAST_DUE === $item->get_status() ? PageController::get_renewal_form( $item ) : '',
+			'suspend' => PageController::get_suspend_form( $item ),
+			'cancel'  => PageController::get_cancel_form( $item ),
+		];
 
-		if ( ContractStatus::PAST_DUE === $status ) {
-			$renewal = PageController::get_renewal_form( $item );
-			if ( '' !== $renewal ) {
-				$actions['renew'] = $renewal;
-			}
-		}
-
-		if ( Package::EXTENSION_SLUG === $item->get_extension_slug() && Cancellation::can_cancel( $status ) ) {
-			$actions['cancel'] = PageController::action_form(
-				PageController::ACTION_CANCEL,
-				$item,
-				__( 'Cancel', 'woocommerce-subscriptions-lite' ),
-				'button-link wc-subs-lite-cancel-link',
-				__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' )
-			);
-		}
-
-		return $actions;
+		// A form is '' when its action is not offered.
+		return array_filter( $actions );
 	}
 
 	/**

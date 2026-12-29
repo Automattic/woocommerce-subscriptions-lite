@@ -198,8 +198,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 			]
 		);
 		$paid        = did_action( 'woocommerce_subscriptions_lite_renewal_paid' );
-		$table       = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS );
-		$this->fail_next_query( '/^UPDATE `' . preg_quote( $table, '/' ) . '`.*last_payment_gmt/' );
+		$this->fail_next_query( self::contract_update( 'last_payment_gmt' ) );
 		$order->payment_complete();
 
 		$cycle = Cycles::get_latest( $contract_id );
@@ -405,7 +404,7 @@ final class CustomerActionsTest extends LiteIntegrationTestCase {
 	public function test_a_storage_failure_is_a_server_error(): void {
 		wp_set_current_user( $this->owner_id );
 		$contract_id = $this->seed_owned_contract();
-		$this->fail_next_query( '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`.*status/' );
+		$this->fail_next_query( self::contract_update( 'status' ) );
 		$response = $this->post_action( $contract_id, 'cancel' );
 
 		$this->assertSame( 500, $response->get_status() );

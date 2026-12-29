@@ -1471,6 +1471,16 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Regex for a write to the contract row that names `$text`, for {@see self::fail_next_query()}.
+	 * The backticks leave out the statements that take and release the lock, which have none.
+	 *
+	 * @param string $text Column or value in the statement; '' matches any write to the row.
+	 */
+	protected static function contract_update( string $text = '' ): string {
+		return '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '` .*' . preg_quote( $text, '/' ) . '/s';
+	}
+
+	/**
 	 * Regex for an insert into one of the engine's tables, for {@see self::fail_next_query()}.
 	 *
 	 * @param string $table Engine table, one of the `SchemaInstaller::TABLE_*` constants.

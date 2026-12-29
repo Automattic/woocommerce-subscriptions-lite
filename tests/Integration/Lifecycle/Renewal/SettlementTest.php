@@ -20,6 +20,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
 use DateTimeZone;
@@ -1256,7 +1257,7 @@ final class SettlementTest extends LiteIntegrationTestCase {
 	public function test_a_contract_write_failure_after_billing_is_completed_by_the_retry(): void {
 		[ $contract_id, $order ] = $this->seed_renewal();
 		$order->payment_complete();
-		$this->fail_next_query( '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`/' );
+		$this->fail_next_query( self::contract_update() );
 		( new Settlement() )->handle_order( $order->get_id() );
 
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
@@ -1269,6 +1270,26 @@ final class SettlementTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
 		$this->assertGreaterThanOrEqual( (string) $this->head( $contract_id )->get_ends_at_gmt(), (string) $contract->get_next_payment_gmt() );
 		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired );
+	}
+
+	public function test_completing_a_settled_renewal_order_after_a_suspension_records_nothing_again(): void {
+		[ $contract_id, $order ] = $this->seed_renewal();
+		$this->pay( $order );
+		( new Settlement() )->handle_order( $order->get_id() );
+		( new Suspension() )->suspend( $contract_id );
+		$before = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::SUSPENDED, $before->get_status() );
+
+		// WooCommerce can move the paid date when an order is completed by hand.
+		$order = wc_get_order( $order->get_id() );
+		$order->set_date_paid( '2026-02-20 10:00:00' );
+		$order->set_status( OrderStatus::COMPLETED );
+		$order->save();
+		( new Settlement() )->handle_order( $order->get_id() );
+
+		$this->assertEquals( $before, $this->get_contract( $contract_id ) );
+		$this->assertSame( [ 'woocommerce_subscriptions_lite_renewal_paid' => 1 ], $this->fired );
+		$this->assertCount( 1, $this->get_history( $contract_id, History::TYPE_RENEWAL_PAID ) );
 	}
 
 	public function test_a_failed_charge_backstop_run_counts_and_reschedules(): void {

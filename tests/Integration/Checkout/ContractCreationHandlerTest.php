@@ -1022,15 +1022,6 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Regex for a write to the contract that sets `$text`.
-	 *
-	 * @param string $text Column or value in the statement.
-	 */
-	private static function contract_update( string $text ): string {
-		return '/^UPDATE `?' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`? .*' . preg_quote( $text, '/' ) . '/s';
-	}
-
-	/**
 	 * Regex for the contract's activation.
 	 */
 	private static function activation(): string {
