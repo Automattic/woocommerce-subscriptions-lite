@@ -62,7 +62,7 @@ list whenever a diff introduces a predicate a view consults.
   cycle under `Cycles::needs_payment()`. A Processing cycle shows payment in progress
   without a pay link. For a link, `Cycles::get_payable_order()` must also return an
   order for the same customer that still passes `WC_Order::needs_payment()`.
-- **Paying a renewal order.** `Lifecycle\Renewal\OrderPayability::is_payable()` decides for the
+- **Paying a renewal order.** `Lifecycle\Renewal\RenewalOrderPaymentValidation::is_payable()` decides for the
   order payment page (the `pay_for_order` capability) and the Store API
   (`woocommerce_checkout_validate_order_before_payment`), with the statuses in
   `Contracts\SubscriptionStatuses::can_pay_renewal()`. An order the pay link above offers

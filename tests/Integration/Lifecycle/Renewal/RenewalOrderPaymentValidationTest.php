@@ -25,9 +25,9 @@ use WP_Error;
 use WP_REST_Response;
 
 /**
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\OrderPayability
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderPaymentValidation
  */
-final class OrderPayabilityTest extends LiteIntegrationTestCase {
+final class RenewalOrderPaymentValidationTest extends LiteIntegrationTestCase {
 
 	private const REFUSAL = 'This order cannot be paid for. Please contact us if you need assistance.';
 

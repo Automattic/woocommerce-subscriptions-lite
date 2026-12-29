@@ -131,7 +131,7 @@ final class Bootstrap {
 
 		// Payment: refuse to pay a renewal order that no longer bills its subscription, on the
 		// order payment page and through the Store API.
-		Lifecycle\Renewal\OrderPayability::register();
+		Lifecycle\Renewal\RenewalOrderPaymentValidation::register();
 
 		// History: note when an Action Scheduler action runs, to tell the system's entries from a user's.
 		Lifecycle\History::register();

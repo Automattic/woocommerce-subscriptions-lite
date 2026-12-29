@@ -1,6 +1,7 @@
 <?php
 /**
- * OrderPayability - refuses payment of a Lite renewal order that no longer bills its subscription.
+ * RenewalOrderPaymentValidation - refuses payment of a Lite renewal order that no longer bills its
+ * subscription.
  *
  * WooCommerce lets a customer pay any unpaid order of theirs. A renewal order can be paid while
  * its billing cycle is not cancelled and its subscription is not suspended or ended. The checks
@@ -29,7 +30,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Renewal order payment checks.
  */
-final class OrderPayability {
+final class RenewalOrderPaymentValidation {
 
 	/**
 	 * Priority of the capability filter, after the one where WooCommerce grants `pay_for_order` (10).
@@ -112,7 +113,7 @@ final class OrderPayability {
 			}
 		} catch ( RuntimeException $e ) {
 			wc_get_logger()->error(
-				sprintf( 'OrderPayability: payment of renewal order %d is refused because its subscription could not be read: %s', $order->get_id(), $e->getMessage() ),
+				sprintf( 'RenewalOrderPaymentValidation: payment of renewal order %d is refused because its subscription could not be read: %s', $order->get_id(), $e->getMessage() ),
 				[
 					'source'   => Package::EXTENSION_SLUG,
 					'order_id' => $order->get_id(),
