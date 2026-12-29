@@ -687,7 +687,7 @@ final class Settlement {
 		$contract_id  = $contract->get_id();
 		$status       = $contract->get_status();
 
-		if ( ! SubscriptionStatuses::is_renewing( $status ) ) {
+		if ( ! SubscriptionStatuses::can_renew( $status ) ) {
 			Contracts::update(
 				$contract_id,
 				[

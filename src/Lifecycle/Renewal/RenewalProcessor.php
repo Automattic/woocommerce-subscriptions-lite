@@ -216,7 +216,7 @@ final class RenewalProcessor {
 			return ContractStatus::ACTIVE === $status;
 		}
 
-		return SubscriptionStatuses::is_renewing( $status )
+		return SubscriptionStatuses::can_renew( $status )
 			&& CycleStatus::PROCESSING !== $head->get_status()
 			&& Cycles::needs_payment( $head );
 	}

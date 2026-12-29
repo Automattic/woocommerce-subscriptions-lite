@@ -48,7 +48,7 @@ final class PastDue {
 	 * @throws ContractLockedException If the lock was lost.
 	 */
 	public static function mark( ContractLock $lock, ContractView $contract, CycleView $cycle, string $reason, array $fields = [] ): void {
-		if ( ! SubscriptionStatuses::is_renewing( $contract->get_status() ) ) {
+		if ( ! SubscriptionStatuses::can_renew( $contract->get_status() ) ) {
 			return;
 		}
 

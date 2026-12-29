@@ -81,7 +81,8 @@ final class History {
 
 	/**
 	 * Entry type: Lite could not complete an operation and the merchant has to check the
-	 * subscription; its payload carries the `text` that says what to check.
+	 * subscription; its payload carries the `text` that says what to check, and the `order_id`
+	 * when that text names an order.
 	 */
 	public const TYPE_ACTION_NEEDED = 'action-needed';
 

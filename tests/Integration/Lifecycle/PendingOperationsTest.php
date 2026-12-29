@@ -178,9 +178,10 @@ final class PendingOperationsTest extends LiteIntegrationTestCase {
 		$this->retry_pending_operation( $contract_id );
 
 		$this->assertSame(
-			[ sprintf( 'The subscription is suspended, but its unpaid renewal could not be fully cancelled. Check renewal order #%d.', $order->get_id() ) ],
+			[ sprintf( 'The subscription is suspended, but its unpaid renewal could not be fully cancelled. Cancel renewal order #%d if it is still unpaid.', $order->get_id() ) ],
 			$this->get_warnings( $contract_id )
 		);
+		$this->assertSame( $order->get_id(), $this->get_history( $contract_id, History::TYPE_ACTION_NEEDED )[0]->get_payload()['order_id'] );
 		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_SUSPENDED ), 'Its steps do not run again.' );
 		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
 		$this->assertTrue( $this->has_logged( 'gave up the suspend operation' ) );

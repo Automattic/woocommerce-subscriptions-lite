@@ -48,12 +48,12 @@ final class SubscriptionStatuses {
 	}
 
 	/**
-	 * Whether a subscription in `$status` is billed again: it is active, or past due and becomes
-	 * active when its unpaid renewal is paid.
+	 * Whether a subscription in `$status` can renew: an active one on its next payment date, a past
+	 * due one when its unpaid renewal is paid. It does not say that a renewal is running.
 	 *
 	 * @param string $status Contract status slug.
 	 */
-	public static function is_renewing( string $status ): bool {
+	public static function can_renew( string $status ): bool {
 		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true );
 	}
 }

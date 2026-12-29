@@ -78,6 +78,33 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'Second line &amp; more', $html );
 	}
 
+	public function test_a_warning_is_highlighted_and_links_the_order_it_names(): void {
+		$contract_id = $this->seed_contract();
+		$this->add_entry(
+			$contract_id,
+			LifecycleHistory::TYPE_ACTION_NEEDED,
+			[
+				'text'     => 'Cancel renewal order #69 if it is still unpaid, not #690.',
+				'order_id' => 69,
+			]
+		);
+
+		$html = $this->render_box( $contract_id );
+
+		$this->assertStringContainsString( '<tr class="wc-subs-lite-contract-history-warning">', $html );
+		$this->assertMatchesRegularExpression( '~Cancel renewal order <a href="[^"]*page=wc-orders[^"]*id=69">#69</a> if it is still unpaid, not #690\.~', $html );
+	}
+
+	public function test_a_note_is_not_highlighted_and_links_no_order(): void {
+		$contract_id = $this->seed_contract();
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_NOTE, [ 'text' => 'Called about order #69' ] );
+
+		$html = $this->render_box( $contract_id );
+
+		$this->assertStringContainsString( 'Called about order #69', $html );
+		$this->assertStringNotContainsString( 'wc-subs-lite-contract-history-warning', $html );
+	}
+
 	public function test_a_text_on_an_entry_of_another_type_is_not_shown(): void {
 		$contract_id = $this->seed_contract();
 		$this->add_entry( $contract_id, LifecycleHistory::TYPE_PAST_DUE, [ 'text' => 'Not a note' ] );

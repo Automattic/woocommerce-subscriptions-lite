@@ -165,7 +165,7 @@ final class Suspension {
 
 		return sprintf(
 			/* translators: %d: order number. */
-			__( 'The subscription is suspended, but its unpaid renewal could not be fully cancelled. Check renewal order #%d.', 'woocommerce-subscriptions-lite' ),
+			__( 'The subscription is suspended, but its unpaid renewal could not be fully cancelled. Cancel renewal order #%d if it is still unpaid.', 'woocommerce-subscriptions-lite' ),
 			$operation->get_order_id()
 		);
 	}
@@ -223,7 +223,7 @@ final class Suspension {
 	 * @param CycleView|null $latest_cycle Its newest cycle, if any.
 	 */
 	private static function get_unrecorded_paid_order( ContractView $contract, ?CycleView $latest_cycle ): ?WC_Order {
-		if ( null === $latest_cycle || null === $latest_cycle->get_order_id() || ! SubscriptionStatuses::is_renewing( $contract->get_status() ) ) {
+		if ( null === $latest_cycle || null === $latest_cycle->get_order_id() || ! SubscriptionStatuses::can_renew( $contract->get_status() ) ) {
 			return null;
 		}
 

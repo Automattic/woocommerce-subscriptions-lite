@@ -241,6 +241,9 @@ final class PendingOperations {
 					: Suspension::get_unfinished_message( $operation ),
 			],
 		];
+		if ( null !== $operation && null !== $operation->get_order_id() ) {
+			$fields['payload']['order_id'] = $operation->get_order_id();
+		}
 		if ( null !== $operation ) {
 			// One warning per operation, also when its record cannot be removed.
 			$fields['creation_key'] = 'action-needed-' . $operation->get_id();

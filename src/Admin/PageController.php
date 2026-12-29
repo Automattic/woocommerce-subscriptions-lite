@@ -181,7 +181,7 @@ final class PageController {
 	 */
 	public static function get_renewal_form( ContractView $contract ): string {
 		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug()
-			|| ! SubscriptionStatuses::is_renewing( $contract->get_status() ) ) {
+			|| ! SubscriptionStatuses::can_renew( $contract->get_status() ) ) {
 			return '';
 		}
 

@@ -56,11 +56,11 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 	 *           ["cancelled", false]
 	 *           ["expired", false]
 	 *
-	 * @param string $status      Contract status slug.
-	 * @param bool   $is_renewing Whether it is billed again.
+	 * @param string $status    Contract status slug.
+	 * @param bool   $can_renew Whether it can renew.
 	 */
-	public function test_only_active_and_past_due_subscriptions_are_renewing( string $status, bool $is_renewing ): void {
-		$this->assertSame( $is_renewing, SubscriptionStatuses::is_renewing( $status ) );
+	public function test_only_active_and_past_due_subscriptions_can_renew( string $status, bool $can_renew ): void {
+		$this->assertSame( $can_renew, SubscriptionStatuses::can_renew( $status ) );
 	}
 
 	public function test_cycle_label_uses_merchant_wording(): void {
