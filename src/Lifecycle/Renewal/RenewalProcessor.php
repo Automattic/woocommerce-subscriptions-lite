@@ -198,8 +198,10 @@ final class RenewalProcessor {
 	}
 
 	/**
-	 * An active subscription may start a new period after a billed cycle. Both
-	 * active and past due subscriptions can retry the newest unpaid renewal.
+	 * An active subscription may start a new period once its newest billed one has started, so
+	 * at most one period is paid ahead. It also needs a gateway that charges automatically: an
+	 * order to pay by hand exists only from the renewal date. Both active and past due
+	 * subscriptions can retry the newest unpaid renewal.
 	 *
 	 * @param ContractView   $contract The contract.
 	 * @param CycleView|null $head     Its newest cycle.
@@ -209,12 +211,16 @@ final class RenewalProcessor {
 			return false;
 		}
 
-		$status = $contract->get_status();
-		if ( CycleStatus::BILLED === $head->get_status() ) {
-			return ContractStatus::ACTIVE === $status;
+		$is_active = ContractStatus::ACTIVE === $contract->get_status();
+		if ( $is_active && ! RenewalGateways::can_charge_renewals( (string) $contract->get_payment_method() ) ) {
+			return false;
 		}
 
-		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true )
+		if ( CycleStatus::BILLED === $head->get_status() ) {
+			return $is_active && $head->get_starts_at_gmt() <= gmdate( 'Y-m-d H:i:s' );
+		}
+
+		return ( $is_active || ContractStatus::PAST_DUE === $contract->get_status() )
 			&& CycleStatus::PROCESSING !== $head->get_status()
 			&& Cycles::needs_payment( $head );
 	}
