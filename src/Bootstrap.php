@@ -126,6 +126,9 @@ final class Bootstrap {
 		// every request.
 		Lifecycle\Renewal\Settlement::register();
 
+		// Lifecycle: the retry of an operation cut short, run by Action Scheduler.
+		Lifecycle\PendingOperations::register();
+
 		// History: an entry written inside any Action Scheduler action is the system's.
 		Lifecycle\History::register();
 

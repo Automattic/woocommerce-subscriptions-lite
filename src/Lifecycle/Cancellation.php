@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
+use WC_Order;
 use WP_Error;
 
 defined( 'ABSPATH' ) || exit;
@@ -199,9 +200,28 @@ final class Cancellation {
 			return;
 		}
 
-		$contract_id = $cycle->get_contract_id();
-		$order_id    = $order->get_id();
-		$cancelled   = Contracts::transition_cycle(
+		$cancelled = self::cancel_cycle( $cycle, $order->get_id(), $lock );
+		if ( $cancelled ) {
+			self::cancel_order( $order, $cycle->get_contract_id(), $contract_status );
+		}
+	}
+
+	/**
+	 * Cancel an unpaid cycle whose order is cancelled next ({@see self::cancel_order()}). A cycle
+	 * already cancelled is left as it is.
+	 *
+	 * @param CycleView    $cycle    The cycle, as stored now.
+	 * @param int          $order_id Its order, for the log.
+	 * @param ContractLock $lock     The held lock on its contract.
+	 * @return bool Whether the cycle is cancelled; false, logged, when it changed meanwhile.
+	 * @throws ContractLockedException If the lock was lost.
+	 */
+	public static function cancel_cycle( CycleView $cycle, int $order_id, ContractLock $lock ): bool {
+		if ( CycleStatus::CANCELLED === $cycle->get_status() ) {
+			return true;
+		}
+
+		$cancelled = Contracts::transition_cycle(
 			$cycle->get_id(),
 			[
 				'extension_slug' => Package::EXTENSION_SLUG,
@@ -211,10 +231,23 @@ final class Cancellation {
 			$lock
 		);
 		if ( ! $cancelled ) {
+			$contract_id = $cycle->get_contract_id();
 			self::log_order_failure( sprintf( 'Cycle %d of contract %d changed while it was being cancelled; its order %d is not cancelled.', $cycle->get_id(), $contract_id, $order_id ), $contract_id, $order_id );
-			return;
 		}
 
+		return $cancelled;
+	}
+
+	/**
+	 * Cancel the order of a cancelled cycle, with a note saying why. A failure is logged, not
+	 * thrown, whatever a callback on the order's status change does.
+	 *
+	 * @param WC_Order $order           The unpaid renewal order.
+	 * @param int      $contract_id     Contract id.
+	 * @param string   $contract_status Why it is cancelled: the subscription is `cancelled` or `suspended`.
+	 */
+	public static function cancel_order( WC_Order $order, int $contract_id, string $contract_status ): void {
+		$order_id   = $order->get_id();
 		$order_note = ContractStatus::SUSPENDED === $contract_status
 			/* translators: %d: subscription number. */
 			? __( 'Order cancelled because subscription #%d was suspended.', 'woocommerce-subscriptions-lite' )
