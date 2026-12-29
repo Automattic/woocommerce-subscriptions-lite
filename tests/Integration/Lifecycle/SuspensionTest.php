@@ -139,16 +139,7 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_an_order_cancelled_by_suspend_is_cancelled_again_after_a_late_refusal(): void {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id, [ 'payment_method' => 'cod' ] );
-		$order       = $this->create_renewal_order(
-			$contract_id,
-			$customer_id,
-			[
-				'status'       => OrderStatus::PENDING,
-				'cycle_status' => CycleStatus::PENDING,
-			]
-		);
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		( new Suspension() )->suspend( $contract_id );
 
 		wc_get_order( $order->get_id() )->update_status( OrderStatus::FAILED );
@@ -350,25 +341,24 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 	/**
 	 * An active contract with an unpaid renewal, and a merchant as the current user.
 	 *
-	 * @return array{0: int, 1: WC_Order, 2: int} Contract id, renewal order, merchant's user id.
+	 * @return array{0: int, 1: WC_Order} Contract id, renewal order.
 	 */
 	private function seed_unpaid_renewal_for_merchant(): array {
 		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
-		$merchant_id             = self::factory()->user->create( [ 'role' => 'shop_manager' ] );
-		wp_set_current_user( $merchant_id );
+		wp_set_current_user( self::factory()->user->create( [ 'role' => 'shop_manager' ] ) );
 
-		return [ $contract_id, $order, $merchant_id ];
+		return [ $contract_id, $order ];
 	}
 
 	/**
-	 * Assert the state an uninterrupted suspension of {@see self::seed_unpaid_renewal_for_merchant()} ends in.
+	 * Assert the state an uninterrupted suspension of {@see self::seed_unpaid_renewal_for_merchant()}
+	 * ends in, recorded as done by the current user.
 	 *
 	 * @param int    $contract_id  Contract id.
 	 * @param int    $order_id     Renewal order id.
-	 * @param int    $merchant_id  Who suspended it.
 	 * @param string $next_payment The next payment date before.
 	 */
-	private function assert_suspended_completely( int $contract_id, int $order_id, int $merchant_id, string $next_payment ): void {
+	private function assert_suspended_completely( int $contract_id, int $order_id, string $next_payment ): void {
 		$stored = $this->get_contract( $contract_id );
 		$this->assertSame( ContractStatus::SUSPENDED, $stored->get_status() );
 		$this->assertNull( $stored->get_next_payment_gmt() );
@@ -380,7 +370,7 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 			[
 				'actor'            => [
 					'role'    => History::ROLE_MERCHANT,
-					'user_id' => $merchant_id,
+					'user_id' => get_current_user_id(),
 				],
 				'next_payment_gmt' => $next_payment,
 			],
@@ -392,12 +382,12 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_suspend_leaves_no_record_behind(): void {
-		[ $contract_id, $order, $merchant_id ] = $this->seed_unpaid_renewal_for_merchant();
-		$next_payment                          = $this->get_contract( $contract_id )->get_next_payment_gmt();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal_for_merchant();
+		$next_payment            = $this->get_contract( $contract_id )->get_next_payment_gmt();
 
 		( new Suspension() )->suspend( $contract_id );
 
-		$this->assert_suspended_completely( $contract_id, $order->get_id(), $merchant_id, $next_payment );
+		$this->assert_suspended_completely( $contract_id, $order->get_id(), $next_payment );
 	}
 
 	/**
@@ -408,9 +398,9 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 	 * @param string $write The write that fails after the subscription update.
 	 */
 	public function test_the_retry_completes_a_suspension_cut_short( string $write ): void {
-		[ $contract_id, $order, $merchant_id ] = $this->seed_unpaid_renewal_for_merchant();
-		$next_payment                          = $this->get_contract( $contract_id )->get_next_payment_gmt();
-		$patterns                              = [
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal_for_merchant();
+		$next_payment            = $this->get_contract( $contract_id )->get_next_payment_gmt();
+		$patterns                = [
 			'cycle'   => self::cycle_update(),
 			'history' => self::history_insert(),
 			'record'  => self::contract_meta_delete(),
@@ -420,28 +410,28 @@ final class SuspensionTest extends LiteIntegrationTestCase {
 		$this->assert_lock_released( $contract_id );
 		$this->retry_pending_operation( $contract_id );
 
-		$this->assert_suspended_completely( $contract_id, $order->get_id(), $merchant_id, $next_payment );
+		$this->assert_suspended_completely( $contract_id, $order->get_id(), $next_payment );
 	}
 
 	public function test_suspend_starts_over_after_a_suspension_that_never_took_effect(): void {
-		[ $contract_id, $order, $merchant_id ] = $this->seed_unpaid_renewal_for_merchant();
-		$next_payment                          = $this->get_contract( $contract_id )->get_next_payment_gmt();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal_for_merchant();
+		$next_payment            = $this->get_contract( $contract_id )->get_next_payment_gmt();
 		$this->leave_unstarted_suspension( $contract_id );
 
 		( new Suspension() )->suspend( $contract_id );
 
-		$this->assert_suspended_completely( $contract_id, $order->get_id(), $merchant_id, $next_payment );
+		$this->assert_suspended_completely( $contract_id, $order->get_id(), $next_payment );
 	}
 
 	public function test_suspend_again_completes_a_suspension_cut_short(): void {
-		[ $contract_id, $order, $merchant_id ] = $this->seed_unpaid_renewal_for_merchant();
-		$next_payment                          = $this->get_contract( $contract_id )->get_next_payment_gmt();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal_for_merchant();
+		$next_payment            = $this->get_contract( $contract_id )->get_next_payment_gmt();
 		$this->interrupt_suspension( $contract_id, self::cycle_update() );
 
 		$suspended = ( new Suspension() )->suspend( $contract_id );
 
 		$this->assertInstanceOf( ContractView::class, $suspended );
-		$this->assert_suspended_completely( $contract_id, $order->get_id(), $merchant_id, $next_payment );
+		$this->assert_suspended_completely( $contract_id, $order->get_id(), $next_payment );
 	}
 
 	public function test_suspend_is_refused_while_an_earlier_operation_cannot_be_cleared(): void {

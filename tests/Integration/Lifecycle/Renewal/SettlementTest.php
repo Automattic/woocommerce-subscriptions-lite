@@ -888,13 +888,6 @@ final class SettlementTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * Regex for the engine's cycle-by-order read (`Contracts::find_cycles_by_order()`).
-	 */
-	private static function cycle_lookup(): string {
-		return '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE order_id/';
-	}
-
-	/**
 	 * The order's failed settlement attempt count, read from the database.
 	 *
 	 * @param int $order_id Order id.

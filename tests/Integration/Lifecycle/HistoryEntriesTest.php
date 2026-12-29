@@ -27,7 +27,6 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
 use DateTimeImmutable;
 use DateTimeZone;
 use RuntimeException;
-use WC_Order;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History
@@ -97,26 +96,6 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	 */
 	private function head( int $contract_id ): CycleView {
 		return Contracts::get_cycles( $contract_id, 1 )[0];
-	}
-
-	/**
-	 * A checkout contract with a pending cycle-2 renewal order.
-	 *
-	 * @return array{0: int, 1: WC_Order}
-	 */
-	private function seed_renewal(): array {
-		$customer_id = $this->create_customer();
-		$contract_id = $this->create_contract( $customer_id, [ 'payment_method' => 'cod' ] );
-		$order       = $this->create_renewal_order(
-			$contract_id,
-			$customer_id,
-			[
-				'status'       => OrderStatus::PENDING,
-				'cycle_status' => CycleStatus::PENDING,
-			]
-		);
-
-		return [ $contract_id, $order ];
 	}
 
 	public function test_checkout_records_one_created_entry(): void {
@@ -199,7 +178,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_paid_renewal_records_one_renewal_paid_entry_for_its_cycle(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		$seen                    = new \ArrayObject();
 		add_action(
 			'woocommerce_subscriptions_lite_renewal_paid',
@@ -220,7 +199,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_paid_entry_lost_by_a_run_is_recorded_by_the_re_delivered_settlement(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		$this->fail_next_query( self::history_insert() );
 		$order->payment_complete(); // The bound listener settles it; its entry write fails.
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
@@ -233,7 +212,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_failed_renewal_records_renewal_failed_then_past_due_before_its_action(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		$seen                    = new \ArrayObject();
 		add_action(
 			'woocommerce_subscriptions_lite_renewal_failed',
@@ -270,7 +249,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_failed_entry_lost_by_a_run_is_recorded_by_the_re_delivered_settlement(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		$this->fail_next_query( self::history_insert() );
 		$order->update_status( OrderStatus::FAILED ); // The bound listener settles it; its entry write fails.
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
@@ -283,7 +262,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_run_cut_short_before_the_cycle_write_records_one_failure_on_re_delivery(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		$cycles                  = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
 		$this->fail_next_query( '/^UPDATE ' . preg_quote( $cycles, '/' ) . ' SET .*\'' . CycleStatus::FAILED . '\'/' );
 		$order->update_status( OrderStatus::FAILED ); // The bound listener raises the count, then its cycle write fails.
@@ -299,7 +278,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_failure_of_a_second_order_on_the_same_cycle_records_a_second_entry(): void {
-		[ $contract_id, $first ] = $this->seed_renewal();
+		[ $contract_id, $first ] = $this->seed_unpaid_renewal();
 		$first->update_status( OrderStatus::FAILED );
 		( new Settlement() )->settle( $first, $this->utc( '2026-02-16 12:00:00' ) );
 		$cycle = $this->head( $contract_id );
@@ -331,7 +310,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_paying_a_failed_renewal_records_renewal_paid_then_reactivated_once(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 		$order->update_status( OrderStatus::FAILED );
 		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 
@@ -402,7 +381,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_paid_renewal_of_an_active_contract_records_no_reactivated_entry(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 
 		$order->payment_complete();
 
@@ -410,7 +389,7 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_dead_renewal_order_records_past_due_for_the_failed_renewal(): void {
-		[ $contract_id, $order ] = $this->seed_renewal();
+		[ $contract_id, $order ] = $this->seed_unpaid_renewal();
 
 		$order->update_status( OrderStatus::CANCELLED );
 		( new Settlement() )->settle( $order, $this->utc( '2026-02-16 12:00:00' ) );

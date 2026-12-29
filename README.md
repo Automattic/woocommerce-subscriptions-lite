@@ -25,7 +25,7 @@ Lite renews its own subscriptions; the engine only tells it when one is due.
 
 A store manager can suspend an Active subscription from the subscriptions list or its details page (`src/Lifecycle/Suspension.php`). It takes effect immediately and clears the next payment, so nothing renews. An unpaid renewal is cancelled with its order, so it cannot be paid while the subscription is suspended. Paid periods, the end date and the billing day stay as they are. So does a payment that awaits confirmation (its order is On hold, for example a bank debit): it is still recorded if it succeeds.
 
-A customer cannot pay a renewal order while its subscription is Suspended, Cancelled or Expired, or once its billing cycle is cancelled: the order payment page and the Store API both refuse it (`src/Lifecycle/Renewal/OrderPayability.php`).
+A customer cannot pay a renewal order while its subscription is Suspended, Cancelled or Expired, or once its billing cycle is cancelled: the order payment page and the Store API both refuse it (`src/Lifecycle/Renewal/OrderPayability.php`). The exception is a gateway's own receipt page, which WooCommerce opens with the order key alone: Lite does not check it.
 
 ## Cancellation
 

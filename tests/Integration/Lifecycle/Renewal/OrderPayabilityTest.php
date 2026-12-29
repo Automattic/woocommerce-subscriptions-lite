@@ -13,7 +13,6 @@ use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
@@ -32,19 +31,11 @@ final class OrderPayabilityTest extends LiteIntegrationTestCase {
 
 	private const REFUSAL = 'This order cannot be paid for. Please contact us if you need assistance.';
 
-	/**
-	 * Query variables before the test.
-	 *
-	 * @var array<string, mixed>
-	 */
-	private $query_vars_before;
-
 	public function set_up(): void {
-		global $wp, $wp_rest_server;
+		global $wp_rest_server;
 
 		parent::set_up();
-		$this->query_vars_before = $wp->query_vars;
-		$wp_rest_server          = null;
+		$wp_rest_server = null;
 		rest_get_server();
 		$this->enable_only_gateways( [ 'cod' ] );
 	}
@@ -52,7 +43,7 @@ final class OrderPayabilityTest extends LiteIntegrationTestCase {
 	public function tear_down(): void {
 		global $wp, $wp_rest_server;
 
-		$wp->query_vars = $this->query_vars_before;
+		unset( $wp->query_vars['order-pay'] );
 		$wp_rest_server = null;
 		wc_clear_notices();
 		parent::tear_down();
@@ -303,7 +294,7 @@ final class OrderPayabilityTest extends LiteIntegrationTestCase {
 
 	public function test_a_renewal_whose_subscription_cannot_be_read_is_refused_without_the_database_error(): void {
 		[ , $order ] = $this->seed_unpaid_order( ContractStatus::PAST_DUE );
-		$this->fail_every_query( '/^SELECT \* FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE order_id/' );
+		$this->fail_every_query( self::cycle_lookup() );
 		$this->capture_log();
 
 		$page     = $this->render_payment_page( $order );

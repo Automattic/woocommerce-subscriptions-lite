@@ -45,8 +45,8 @@ final class OrderPayability {
 	 * Bind the payment checks.
 	 */
 	public static function register(): void {
-		// The order payment page, when it is shown and when its form is posted. A payment already
-		// started there, on a gateway's own receipt page, is not checked again.
+		// The order payment page, when it is shown and when its form is posted. A gateway's
+		// own receipt page, which WooCommerce opens with the order key alone, is not checked.
 		add_filter( 'user_has_cap', [ self::class, 'restrict_pay_for_order_capability' ], self::CAPABILITY_PRIORITY, 3 );
 		// The Store API, which does not ask for that capability.
 		add_action( 'woocommerce_checkout_validate_order_before_payment', [ self::class, 'validate_order_before_payment' ], 10, 2 );

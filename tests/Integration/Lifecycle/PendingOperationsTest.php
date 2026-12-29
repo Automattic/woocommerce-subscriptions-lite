@@ -262,11 +262,7 @@ final class PendingOperationsTest extends LiteIntegrationTestCase {
 	 * @return array<string, array{0: mixed}>
 	 */
 	public function unusable_records(): array {
-		$actor = [
-			'role'    => History::ROLE_SYSTEM,
-			'user_id' => null,
-		];
-		$valid = PendingOperation::create( Suspension::OPERATION, $actor, null, null, null )->to_payload();
+		$valid = PendingOperation::create( Suspension::OPERATION, History::get_actor( null ), null, null, null )->to_payload();
 
 		return [
 			'not a record'         => [ 'broken' ],

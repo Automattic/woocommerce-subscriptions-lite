@@ -3,7 +3,7 @@
  * HeldLocks - the engine contract locks Lite holds in this request, by contract id.
  *
  * A Lite flow that changes a contract uses the lock this request already holds on it, or
- * acquires one with {@see PendingOperations::acquire()} and releases it here; a lost acquire is a `WP_Error` outcome
+ * acquires one and releases it here; a lost acquire is a `WP_Error` outcome
  * ({@see self::get_conflict()}). Code reached in the same request (settlement inside a charge, a
  * lifecycle action listener) reuses the held lock. Locks never cross requests.
  *
@@ -96,10 +96,10 @@ final class HeldLocks {
 
 	/**
 	 * Acquire the contract's lock for `$operation` and register it as held; release it with
-	 * {@see self::release()}. An operation on an existing subscription uses
-	 * {@see PendingOperations::acquire()} instead, which finishes an interrupted one first. Null when another operation holds it, the contract is missing, or
+	 * {@see self::release()}. Null when another operation holds it, the contract is missing, or
 	 * it is not Lite's: {@see self::get_conflict()} returns the conflict when another operation
-	 * holds it, null otherwise.
+	 * holds it, null otherwise. An operation on an existing subscription uses
+	 * {@see PendingOperations::acquire()} instead, which finishes an interrupted one first.
 	 *
 	 * @param int    $contract_id Contract id.
 	 * @param string $operation   Operation label.
@@ -115,7 +115,8 @@ final class HeldLocks {
 
 	/**
 	 * After a lost {@see self::acquire()} or {@see PendingOperations::acquire()}: the conflict,
-	 * labelled with the lock holder's operation when there is one, or null when the contract does not exist or is not Lite's.
+	 * labelled with the lock holder's operation when there is one, or null when the contract does
+	 * not exist or is not Lite's.
 	 *
 	 * @param int $contract_id Contract id.
 	 */

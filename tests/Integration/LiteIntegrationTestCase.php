@@ -1504,6 +1504,14 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Regex for the engine's cycle-by-order read (`Contracts::find_cycles_by_order()`), for
+	 * {@see self::fail_next_query()}.
+	 */
+	protected static function cycle_lookup(): string {
+		return '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE order_id/';
+	}
+
+	/**
 	 * Regex for a change of a stored contract meta value, for {@see self::fail_next_query()}.
 	 */
 	protected static function contract_meta_update(): string {
