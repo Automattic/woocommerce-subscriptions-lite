@@ -129,6 +129,10 @@ final class Bootstrap {
 		// Lifecycle: the retry of an operation cut short, run by Action Scheduler.
 		Lifecycle\PendingOperations::register();
 
+		// Payment: refuse to pay a renewal order that no longer bills its subscription, on the
+		// order payment page and through the Store API.
+		Lifecycle\Renewal\OrderPayability::register();
+
 		// History: an entry written inside any Action Scheduler action is the system's.
 		Lifecycle\History::register();
 
