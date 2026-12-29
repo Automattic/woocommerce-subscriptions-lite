@@ -568,6 +568,54 @@ final class BillingTermsTest extends LiteIntegrationTestCase {
 	}
 
 	/**
+	 * @dataProvider provide_last_payments
+	 *
+	 * @param array<string, mixed> $billing_policy Plan billing payload.
+	 * @param string               $start          Contract start (UTC).
+	 * @param string|null          $expected       Expected last payment (UTC), or null for none.
+	 */
+	public function test_the_last_payment_counts_the_first_order_as_payment_one( array $billing_policy, string $start, ?string $expected ): void {
+		$terms = BillingTerms::from_plan( $this->make_plan( 'month', 1, null, [ 'billing_policy' => $billing_policy ] ) );
+		$this->assertInstanceOf( BillingTerms::class, $terms );
+		$last_payment = $terms->get_last_payment_from( new DateTimeImmutable( $start, new DateTimeZone( 'UTC' ) ) );
+
+		$this->assertSame( $expected, null === $last_payment ? null : $last_payment->format( 'Y-m-d H:i:s' ) );
+	}
+
+	/**
+	 * @return array<string, array{0: array<string, mixed>, 1: string, 2: string|null}>
+	 */
+	public function provide_last_payments(): array {
+		$start   = '2026-01-31 10:00:00';
+		$cadence = static function ( string $period, int $interval, ?int $max_cycles ): array {
+			return [
+				'period'     => $period,
+				'interval'   => $interval,
+				'max_cycles' => $max_cycles,
+			];
+		};
+
+		return [
+			'no limit'                         => [ $cadence( 'month', 1, null ), $start, null ],
+			'two daily payments'               => [ $cadence( 'day', 1, 2 ), $start, '2026-02-01 10:00:00' ],
+			'three payments every two weeks'   => [ $cadence( 'week', 2, 3 ), $start, '2026-02-28 10:00:00' ],
+			'two monthly payments clamp'       => [ $cadence( 'month', 1, 2 ), $start, '2026-02-28 10:00:00' ],
+			'three monthly payments keep 31'   => [ $cadence( 'month', 1, 3 ), $start, '2026-03-31 10:00:00' ],
+			'twelve monthly payments'          => [ $cadence( 'month', 1, 12 ), $start, '2026-12-31 10:00:00' ],
+			'five yearly from a leap day'      => [ $cadence( 'year', 1, 5 ), '2024-02-29 00:00:00', '2028-02-29 00:00:00' ],
+			'a date without a four-digit year' => [ $cadence( 'year', 1, 100000 ), $start, null ],
+		];
+	}
+
+	public function test_the_last_payment_uses_the_store_s_billing_day(): void {
+		$this->set_store_timezone( 'Australia/Sydney' );
+		$terms = BillingTerms::from_plan( $this->make_plan( 'month', 1, 3 ) );
+		$start = new DateTimeImmutable( '2026-01-30 15:00:00', new DateTimeZone( 'UTC' ) ); // The 31st in Sydney.
+
+		$this->assertSame( '2026-03-31', $terms->get_last_payment_from( $start )->setTimezone( new DateTimeZone( 'Australia/Sydney' ) )->format( 'Y-m-d' ) );
+	}
+
+	/**
 	 * The first renewal of a contract starting at `$start` on a plan with `$billing_policy`.
 	 *
 	 * @param array<string, mixed> $billing_policy Plan billing payload.
