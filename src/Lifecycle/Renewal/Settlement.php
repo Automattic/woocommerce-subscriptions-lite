@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
@@ -683,7 +684,7 @@ final class Settlement {
 		$contract_id  = $contract->get_id();
 		$status       = $contract->get_status();
 
-		if ( ! in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
+		if ( ! SubscriptionStatuses::is_renewing( $status ) ) {
 			Contracts::update(
 				$contract_id,
 				[

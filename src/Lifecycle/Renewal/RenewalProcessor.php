@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
@@ -214,7 +215,7 @@ final class RenewalProcessor {
 			return ContractStatus::ACTIVE === $status;
 		}
 
-		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true )
+		return SubscriptionStatuses::is_renewing( $status )
 			&& CycleStatus::PROCESSING !== $head->get_status()
 			&& Cycles::needs_payment( $head );
 	}

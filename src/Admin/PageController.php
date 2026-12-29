@@ -19,7 +19,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
@@ -182,7 +181,7 @@ final class PageController {
 	 */
 	public static function get_renewal_form( ContractView $contract ): string {
 		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug()
-			|| ! in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
+			|| ! SubscriptionStatuses::is_renewing( $contract->get_status() ) ) {
 			return '';
 		}
 

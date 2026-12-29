@@ -15,6 +15,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 
@@ -47,7 +48,7 @@ final class PastDue {
 	 * @throws ContractLockedException If the lock was lost.
 	 */
 	public static function mark( ContractLock $lock, ContractView $contract, CycleView $cycle, string $reason, array $fields = [] ): void {
-		if ( ! in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
+		if ( ! SubscriptionStatuses::is_renewing( $contract->get_status() ) ) {
 			return;
 		}
 

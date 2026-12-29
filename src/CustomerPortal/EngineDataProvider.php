@@ -37,6 +37,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\CustomerVisibility;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Orders\RelatedOrders;
@@ -161,7 +162,7 @@ final class EngineDataProvider {
 	 * @return array<string, mixed>
 	 */
 	private function contract_to_detail( ContractView $contract ): array {
-		$latest_cycle  = in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ? Cycles::get_latest( $contract->get_id() ) : null;
+		$latest_cycle  = SubscriptionStatuses::is_renewing( $contract->get_status() ) ? Cycles::get_latest( $contract->get_id() ) : null;
 		$needs_payment = ContractStatus::PAST_DUE === $contract->get_status() && Cycles::needs_payment( $latest_cycle );
 		$in_flight     = $needs_payment && CycleStatus::PROCESSING === $latest_cycle->get_status();
 		$order         = $needs_payment && ! $in_flight ? Cycles::get_payable_order( $latest_cycle ) : null;

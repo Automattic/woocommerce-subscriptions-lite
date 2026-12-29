@@ -14,7 +14,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Shared labels for subscription screens and privacy exports.
+ * Shared labels for subscription screens and privacy exports, and checks on a status.
  */
 final class SubscriptionStatuses {
 
@@ -45,5 +45,15 @@ final class SubscriptionStatuses {
 		}
 
 		return self::get_labels()[ $status ] ?? ucfirst( str_replace( '-', ' ', $status ) );
+	}
+
+	/**
+	 * Whether a subscription in `$status` is billed again: it is active, or past due and becomes
+	 * active when its unpaid renewal is paid.
+	 *
+	 * @param string $status Contract status slug.
+	 */
+	public static function is_renewing( string $status ): bool {
+		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true );
 	}
 }

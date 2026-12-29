@@ -46,6 +46,22 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Some future status', SubscriptionStatuses::get_label( 'some-future-status' ) );
 	}
 
+	/**
+	 * @testWith ["active", true]
+	 *           ["past-due", true]
+	 *           ["draft", false]
+	 *           ["suspended", false]
+	 *           ["pending-cancellation", false]
+	 *           ["cancelled", false]
+	 *           ["expired", false]
+	 *
+	 * @param string $status      Contract status slug.
+	 * @param bool   $is_renewing Whether it is billed again.
+	 */
+	public function test_only_active_and_past_due_subscriptions_are_renewing( string $status, bool $is_renewing ): void {
+		$this->assertSame( $is_renewing, SubscriptionStatuses::is_renewing( $status ) );
+	}
+
 	public function test_cycle_label_uses_merchant_wording(): void {
 		$this->assertSame( 'Billed', StatusLabels::cycle_label( CycleStatus::BILLED ) );
 		$this->assertSame( 'Failed', StatusLabels::cycle_label( CycleStatus::FAILED ) );
