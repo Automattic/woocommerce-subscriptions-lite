@@ -26,6 +26,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use DateTimeImmutable;
 use DateTimeZone;
+use RuntimeException;
 use WC_Order;
 
 /**
@@ -416,5 +417,34 @@ final class HistoryEntriesTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( [ History::TYPE_CREATED, History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
 		$this->assertSame( PastDue::REASON_RENEWAL_FAILED, $this->get_history( $contract_id, History::TYPE_PAST_DUE )[0]->get_payload()['reason'] );
+	}
+
+	public function test_an_entry_that_an_operation_retries_throws_a_failed_write_and_exists_once(): void {
+		$contract_id = $this->seed_contract();
+		$actor       = [
+			'role'    => History::ROLE_MERCHANT,
+			'user_id' => 7,
+		];
+		$fields      = [
+			'payload'      => [ 'next_payment_gmt' => null ],
+			'creation_key' => 'suspended-1',
+		];
+		$this->fail_next_query( self::history_insert() );
+
+		$failure = null;
+		try {
+			History::add_or_throw( $contract_id, History::TYPE_SUSPENDED, $actor, $fields );
+		} catch ( RuntimeException $e ) {
+			$failure = $e;
+		}
+		$this->assertNotNull( $failure );
+		$this->assertSame( [], $this->get_history( $contract_id ) );
+
+		History::add_or_throw( $contract_id, History::TYPE_SUSPENDED, $actor, $fields );
+		History::add_or_throw( $contract_id, History::TYPE_SUSPENDED, $actor, $fields );
+
+		$entries = $this->get_history( $contract_id );
+		$this->assertCount( 1, $entries, 'A taken creation key is not a failure.' );
+		$this->assertSame( [ 'actor' => $actor ] + $fields['payload'], $entries[0]->get_payload() );
 	}
 }

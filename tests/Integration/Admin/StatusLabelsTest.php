@@ -73,6 +73,7 @@ final class StatusLabelsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'Subscription reactivated', StatusLabels::history_type_label( History::TYPE_REACTIVATED ) );
 		$this->assertSame( 'Subscription suspended', StatusLabels::history_type_label( History::TYPE_SUSPENDED ) );
 		$this->assertSame( 'Subscription cancelled', StatusLabels::history_type_label( History::TYPE_CANCELLED ) );
+		$this->assertSame( 'Action needed', StatusLabels::history_type_label( History::TYPE_ACTION_NEEDED ) );
 		$this->assertSame( 'Note', StatusLabels::history_type_label( History::TYPE_NOTE ) );
 		$this->assertSame( 'some-future-type', StatusLabels::history_type_label( 'some-future-type' ) );
 	}

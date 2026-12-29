@@ -9,7 +9,7 @@
  * lock this request holds on the contract ({@see HeldLocks}), so a flow that lost its lock
  * records nothing; a note, written outside any flow, holds no lock. An entry describes a
  * contract write that has already happened, so a failed history write is logged and never
- * fails the flow that called it.
+ * fails the flow that called it, except where the flow retries it ({@see self::add_or_throw()}).
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle
  */
@@ -18,9 +18,11 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use RuntimeException;
 use Throwable;
 
 defined( 'ABSPATH' ) || exit;
@@ -75,6 +77,12 @@ final class History {
 	 * Entry type: a store manager added a note; its payload carries the `text`.
 	 */
 	public const TYPE_NOTE = 'note';
+
+	/**
+	 * Entry type: Lite could not complete an operation and the merchant has to check the
+	 * subscription; its payload carries the `text` that says what to check.
+	 */
+	public const TYPE_ACTION_NEEDED = 'action-needed';
 
 	/**
 	 * Entry type: a privacy erasure removed the subscription's personal data and every earlier
@@ -187,6 +195,21 @@ final class History {
 	}
 
 	/**
+	 * Record an entry done by `$actor` and let a failed write through, for an operation that
+	 * repeats its steps until each is done. A taken creation key means the entry exists already.
+	 *
+	 * @param int                                    $contract_id Contract id.
+	 * @param string                                 $type        Entry type, one of the `TYPE_*` constants.
+	 * @param array{role: string, user_id: int|null} $actor       Who did it, from {@see self::get_actor()}.
+	 * @param array<string, mixed>                   $fields      Optional `cycle_id`, `payload` (beyond the actor) and `creation_key`.
+	 * @throws ContractLockedException If the lock held on the contract was lost.
+	 * @throws RuntimeException If the write fails.
+	 */
+	public static function add_or_throw( int $contract_id, string $type, array $actor, array $fields = [] ): void {
+		self::insert( $contract_id, $type, $actor, $fields );
+	}
+
+	/**
 	 * The actor of an entry: Lite's own when there is no acting contract view, the request has no
 	 * user, it runs in WP-Cron or inside an Action Scheduler action. In wp-admin (admin-post.php included, admin-ajax.php not)
 	 * a store manager is the merchant; this changes the result only for a store manager who is
@@ -196,7 +219,7 @@ final class History {
 	 * @param ContractView|null $contract The contract the current user acted on, or null for Lite itself.
 	 * @return array{role: string, user_id: int|null}
 	 */
-	private static function get_actor( ?ContractView $contract ): array {
+	public static function get_actor( ?ContractView $contract ): array {
 		$user_id = get_current_user_id();
 		// A background run may carry the cookies of whoever's request started it.
 		if ( null === $contract || $user_id <= 0 || wp_doing_cron() || self::$in_scheduled_action || doing_action( 'action_scheduler_run_queue' ) ) {
@@ -238,19 +261,7 @@ final class History {
 	 */
 	private static function write( int $contract_id, string $type, array $fields, ?ContractView $contract, ?array $actor ): bool {
 		try {
-			$args = [
-				'extension_slug' => Package::EXTENSION_SLUG,
-				'type'           => $type,
-				'payload'        => [ 'actor' => $actor ?? self::get_actor( $contract ) ] + (array) ( $fields['payload'] ?? [] ),
-			];
-			if ( isset( $fields['cycle_id'] ) ) {
-				$args['cycle_id'] = $fields['cycle_id'];
-			}
-			if ( isset( $fields['creation_key'] ) ) {
-				$args['creation_key'] = $fields['creation_key'];
-			}
-
-			$entry = Contracts::add_history_entry( $contract_id, $args, HeldLocks::get( $contract_id ) );
+			return self::insert( $contract_id, $type, $actor ?? self::get_actor( $contract ), $fields );
 		} catch ( Throwable $e ) {
 			wc_get_logger()->error(
 				sprintf( 'History: the %s entry of contract %d could not be recorded: %s', $type, $contract_id, $e->getMessage() ),
@@ -262,6 +273,31 @@ final class History {
 			);
 			return false;
 		}
+	}
+
+	/**
+	 * Insert the entry with the lock held on the contract in this request, if any.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param string               $type        Entry type.
+	 * @param array<string, mixed> $actor       Who did it.
+	 * @param array<string, mixed> $fields      Optional `cycle_id`, `payload` and `creation_key`.
+	 * @return bool False when the creation key is taken.
+	 */
+	private static function insert( int $contract_id, string $type, array $actor, array $fields ): bool {
+		$args = [
+			'extension_slug' => Package::EXTENSION_SLUG,
+			'type'           => $type,
+			'payload'        => [ 'actor' => $actor ] + (array) ( $fields['payload'] ?? [] ),
+		];
+		if ( isset( $fields['cycle_id'] ) ) {
+			$args['cycle_id'] = $fields['cycle_id'];
+		}
+		if ( isset( $fields['creation_key'] ) ) {
+			$args['creation_key'] = $fields['creation_key'];
+		}
+
+		$entry = Contracts::add_history_entry( $contract_id, $args, HeldLocks::get( $contract_id ) );
 
 		return null !== $entry;
 	}

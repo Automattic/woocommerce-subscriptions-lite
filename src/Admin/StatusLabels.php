@@ -74,6 +74,8 @@ final class StatusLabels {
 				return __( 'Renewal failed', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_NOTE:
 				return __( 'Note', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_ACTION_NEEDED:
+				return __( 'Action needed', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_PERSONAL_DATA_REMOVED:
 				return __( 'Personal data removed', 'woocommerce-subscriptions-lite' );
 			default:
