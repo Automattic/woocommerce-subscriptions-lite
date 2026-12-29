@@ -23,7 +23,10 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
 
-	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'renewal_line' ];
+	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'agreement_checkbox_label', 'renewal_line' ];
+
+	// The children of the terms agreement card, in order.
+	private const TERMS_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_checkbox', 'agreement_sentence', 'agreement_checkbox_label', 'renewal_line' ];
 
 	public function set_up(): void {
 		parent::set_up();
@@ -48,7 +51,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 	public function test_rest_requests_get_the_fields_with_the_id_of_their_script_module(): void {
 		$fields = wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
-		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TEXT_FIELD_IDS ), array_column( $fields, 'id' ) );
+		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TERMS_FIELD_IDS ), array_column( $fields, 'id' ) );
 		$this->assertTrue( $fields[0]['readOnly'], 'The warning is not a setting.' );
 		$this->assert_module_covers_all_fields();
 	}
@@ -72,7 +75,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$modules = wp_get_registered_entity_field_modules( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
 		$this->assertSame( [ self::FIELDS_MODULE_ID ], array_column( $modules, 'id' ) );
-		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TEXT_FIELD_IDS ), $modules[0]['fields'] );
+		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TERMS_FIELD_IDS ), $modules[0]['fields'] );
 	}
 
 	public function test_every_text_box_lists_its_placeholders(): void {
@@ -86,7 +89,21 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( '[order_button]', $fields['cancellation_instructions']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['disclosure']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_sentence']['description'] );
+		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_checkbox_label']['description'] );
 		$this->assertStringContainsString( 'Placeholders: [cancellation_instructions], ', $fields['renewal_line']['description'], 'The product page has no order button.' );
+	}
+
+	public function test_the_agreement_checkbox_is_a_toggle_that_says_the_terms_show_either_way(): void {
+		$fields = array_column( wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), null, 'id' );
+		$toggle = $fields['agreement_checkbox'];
+
+		$this->assertSame( 'boolean', $toggle['type'] );
+		$this->assertSame( 'toggle', $toggle['Edit'] );
+		$this->assertSame( 'Ask shoppers to tick a checkbox to agree to the subscription terms', $toggle['label'] );
+		$this->assertSame(
+			'The subscription terms are shown at checkout either way. Some places expect shoppers to agree to renewals separately from placing the order.',
+			$toggle['description']
+		);
 	}
 
 	public function test_every_listed_placeholder_is_filled_in(): void {
@@ -120,7 +137,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'card', $terms['layout']['type'] );
 		$this->assertSame( 'Terms agreement', $terms['label'] );
 		$this->assertStringContainsString( 'shoppers agree to', $terms['description'] );
-		$this->assertSame( self::TEXT_FIELD_IDS, $terms['children'] );
+		$this->assertSame( self::TERMS_FIELD_IDS, $terms['children'] );
 	}
 
 	public function test_an_unexpected_view_config_is_left_alone(): void {

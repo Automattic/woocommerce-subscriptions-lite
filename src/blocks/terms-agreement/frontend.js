@@ -3,6 +3,7 @@
  */
 
 import { registerCheckoutBlock } from '@woocommerce/blocks-checkout';
+import { AgreementCheckbox } from './agreement-checkbox';
 import metadata from './block.json';
 import { TermsAgreement } from './terms-agreement';
 import { useOrderButtonLabel } from './use-order-button-label';
@@ -17,7 +18,10 @@ function Block( { className, extensions } ) {
 
 	return (
 		<div className={ className }>
-			<TermsAgreement orderButtonLabel={ orderButtonLabel } />
+			<TermsAgreement
+				orderButtonLabel={ orderButtonLabel }
+				Checkbox={ AgreementCheckbox }
+			/>
 		</div>
 	);
 }

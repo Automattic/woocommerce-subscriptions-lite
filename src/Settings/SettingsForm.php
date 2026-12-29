@@ -133,12 +133,29 @@ final class SettingsForm {
 					),
 				],
 				[
+					'id'          => 'agreement_checkbox',
+					'type'        => 'boolean',
+					'Edit'        => 'toggle',
+					'label'       => __( 'Ask shoppers to tick a checkbox to agree to the subscription terms', 'woocommerce-subscriptions-lite' ),
+					'description' => __( 'The subscription terms are shown at checkout either way. Some places expect shoppers to agree to renewals separately from placing the order.', 'woocommerce-subscriptions-lite' ),
+				],
+				[
 					'id'          => TermsAgreementTexts::AGREEMENT_SENTENCE,
 					'type'        => 'text',
 					'label'       => __( 'Agreement sentence', 'woocommerce-subscriptions-lite' ),
 					'description' => sprintf(
 						/* translators: %s: list of placeholders. */
 						__( 'Says that shoppers agree to the charges when they place the order. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
+						self::CHECKOUT_PLACEHOLDERS
+					),
+				],
+				[
+					'id'          => TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL,
+					'type'        => 'text',
+					'label'       => __( 'Checkbox label', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: %s: list of placeholders. */
+						__( 'Shown next to the checkbox. Shoppers agree to the charges by ticking it. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
 						self::CHECKOUT_PLACEHOLDERS
 					),
 				],
@@ -202,7 +219,14 @@ final class SettingsForm {
 							'label'       => __( 'Terms agreement', 'woocommerce-subscriptions-lite' ),
 							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links.', 'woocommerce-subscriptions-lite' ),
 							'layout'      => $card,
-							'children'    => TermsAgreementTexts::get_ids(),
+							'children'    => [
+								TermsAgreementTexts::CANCELLATION_INSTRUCTIONS,
+								TermsAgreementTexts::DISCLOSURE,
+								'agreement_checkbox',
+								TermsAgreementTexts::AGREEMENT_SENTENCE,
+								TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL,
+								TermsAgreementTexts::RENEWAL_LINE,
+							],
 						],
 					],
 				],

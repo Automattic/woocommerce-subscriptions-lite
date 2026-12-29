@@ -11,6 +11,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks;
 
 use Automattic\WooCommerce\Blocks\Integrations\IntegrationInterface;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSetting;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use WP_Block_Type_Registry;
@@ -18,9 +19,9 @@ use WP_Block_Type_Registry;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Shows the disclosure and the agreement sentence in the block checkout. WordPress adds the block
- * before "Actions" on pages saved without it (`blockHooks` in block.json); the editor script adds
- * it to a Checkout block added in the editor.
+ * Shows the disclosure, with the agreement checkbox or the agreement sentence, in the block
+ * checkout. WordPress adds the block before "Actions" on pages saved without it (`blockHooks` in
+ * block.json); the editor script adds it to a Checkout block added in the editor.
  */
 final class TermsAgreementBlock implements IntegrationInterface {
 
@@ -115,14 +116,16 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Texts for both scripts, as safe HTML. `[order_button]` is left for the scripts.
+	 * Texts for both scripts, as safe HTML. `[order_button]` is left for the scripts. The checkbox
+	 * label is empty when the setting is off.
 	 *
 	 * @return array<string, string>
 	 */
 	public function get_script_data(): array {
 		return [
-			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
-			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+			'disclosure'               => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
+			'agreement_sentence'       => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+			'agreement_checkbox_label' => AgreementCheckboxSetting::is_enabled() ? TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL ) : '',
 		];
 	}
 }

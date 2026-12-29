@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ClassicTermsAgreement;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSetting;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart\FillsCart;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -34,6 +35,30 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 		woocommerce_checkout_payment();
 
 		return (string) ob_get_clean();
+	}
+
+	/**
+	 * Render the payment methods and the order button with a theme's copy of the template.
+	 *
+	 * @param string $content Content of the copy.
+	 */
+	private function render_payment_with_theme_copy( string $content ): string {
+		$override = get_temp_dir() . 'wcsl-terms-agreement-override.php';
+		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test file in the temp dir.
+		file_put_contents( $override, $content );
+		add_filter(
+			'wc_get_template',
+			static function ( string $located, string $template_name ) use ( $override ): string {
+				return ClassicTermsAgreement::TEMPLATE === $template_name ? $override : $located;
+			},
+			10,
+			2
+		);
+
+		$html = $this->render_payment();
+		wp_delete_file( $override );
+
+		return $html;
 	}
 
 	public function test_the_texts_are_right_above_the_order_button(): void {
@@ -100,23 +125,64 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 
 	public function test_a_theme_can_override_the_template(): void {
 		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
-		$override = get_temp_dir() . 'wcsl-terms-agreement-override.php';
-		// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Test file in the temp dir.
-		file_put_contents( $override, '<p>OVERRIDDEN <?php echo $disclosure . "|" . $agreement_sentence; ?></p>' );
-		add_filter(
-			'wc_get_template',
-			static function ( string $located, string $template_name ) use ( $override ): string {
-				return ClassicTermsAgreement::TEMPLATE === $template_name ? $override : $located;
-			},
-			10,
-			2
-		);
 
-		$html = $this->render_payment();
-		wp_delete_file( $override );
+		$html = $this->render_payment_with_theme_copy( '<p>OVERRIDDEN <?php echo $disclosure . "|" . $agreement_sentence; ?></p>' );
 
 		$this->assertMatchesRegularExpression( '~<p>OVERRIDDEN [^|]+\|By selecting <span class="wc-subscriptions-lite-order-button-label">Place order</span>, you expressly agree~', $html );
 		$this->assertStringNotContainsString( 'class="wc-subscriptions-lite-terms-agreement"', $html );
+	}
+
+	/**
+	 * @testWith ["20.00"]
+	 *           ["0"]
+	 *
+	 * @param string $price Price of the product.
+	 */
+	public function test_with_the_setting_on_a_required_box_without_a_tick_replaces_the_sentence( string $price ): void {
+		AgreementCheckboxSetting::set_enabled( true );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id(), $price );
+		TermsAgreementTexts::set( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL, 'I agree to the <a href="https://example.com/terms">terms</a>: [order_button].' );
+
+		$html = $this->render_payment();
+
+		// The hidden 0 first, so the box replaces it when it is ticked.
+		$this->assertMatchesRegularExpression(
+			'~<div class="wc-subscriptions-lite-terms-agreement">\s*<p>Your cart contains.*?</p>\s*<p class="form-row validate-required"[^>]*><span class="woocommerce-input-wrapper"><label [^>]*>'
+			. '<input type="hidden" name="_wcsl_agreement_checkbox" value="0" />'
+			. '<input type="checkbox" name="_wcsl_agreement_checkbox" id="woocommerce_subscriptions_lite_agreement_checkbox" value="1" [^>]*aria-required="true"[^>]*>'
+			. '\s*I agree to the <a href="https://example.com/terms">terms</a>: <span class="wc-subscriptions-lite-order-button-label">Place order</span>\.'
+			. '&nbsp;<span class="required" aria-hidden="true">\*</span></label></span></p>\s*</div>~s',
+			$html
+		);
+		$this->assertDoesNotMatchRegularExpression( '~<input[^>]*_wcsl_agreement_checkbox[^>]*checked=~', $html );
+		$this->assertStringNotContainsString( 'you expressly agree', $html );
+	}
+
+	public function test_with_the_setting_off_there_is_no_box(): void {
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
+
+		$html = $this->render_payment();
+
+		$this->assertStringContainsString( 'you expressly agree', $html );
+		$this->assertStringNotContainsString( '_wcsl_agreement_checkbox', $html );
+	}
+
+	public function test_a_one_time_cart_has_no_box_with_the_setting_on(): void {
+		AgreementCheckboxSetting::set_enabled( true );
+		$this->make_plan();
+		$this->add_new_product_to_cart( null );
+
+		$this->assertStringNotContainsString( '_wcsl_agreement_checkbox', $this->render_payment() );
+	}
+
+	public function test_an_older_theme_copy_shows_the_sentence_with_the_setting_on(): void {
+		AgreementCheckboxSetting::set_enabled( true );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
+
+		$html = $this->render_payment_with_theme_copy( '<p><?php echo $disclosure; ?></p><p><?php echo $agreement_sentence; ?></p>' );
+
+		$this->assertStringContainsString( 'you expressly agree', $html );
+		$this->assertStringNotContainsString( '_wcsl_agreement_checkbox', $html );
 	}
 
 	public function test_the_script_loads_with_the_order_button_whatever_the_cart_holds(): void {

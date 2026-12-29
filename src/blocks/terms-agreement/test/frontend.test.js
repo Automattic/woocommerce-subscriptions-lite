@@ -9,7 +9,14 @@ import { registerCheckoutBlock } from '@woocommerce/blocks-checkout';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
+let mockCheckboxLabel = '';
+
 jest.mock( '../style.scss', () => ( {} ) );
+jest.mock( '../agreement-checkbox', () => ( {
+	AgreementCheckbox: ( { label } ) => (
+		<div className="checkbox">{ label }</div>
+	),
+} ) );
 jest.mock( '../use-order-button-label', () => ( {
 	useOrderButtonLabel: () => '<b>Pay</b> $& go',
 } ) );
@@ -28,6 +35,7 @@ jest.mock(
 						'[order_button] renews. <a href="/account">Cancel</a>.',
 					agreement_sentence:
 						'By selecting [order_button], you agree. [order_button]!',
+					agreement_checkbox_label: mockCheckboxLabel,
 				},
 			} )[ name ],
 	} ),
@@ -78,6 +86,19 @@ describe( 'terms agreement block', () => {
 		expect( sentence.textContent ).toBe(
 			'By selecting <b>Pay</b> $& go, you agree. <b>Pay</b> $& go!'
 		);
+	} );
+
+	it( 'shows the checkbox of the storefront when it has a label', () => {
+		mockCheckboxLabel = 'I agree.';
+		render( {
+			'woocommerce-subscriptions-lite': { has_subscriptions: true },
+		} );
+		mockCheckboxLabel = '';
+
+		expect( container.querySelectorAll( '.theme p' ) ).toHaveLength( 1 );
+		expect(
+			container.querySelector( '.theme .checkbox' ).textContent
+		).toBe( 'I agree.' );
 	} );
 
 	it( 'follows the cart', () => {
