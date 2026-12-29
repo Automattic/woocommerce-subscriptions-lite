@@ -25,6 +25,8 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'renewal_line' ];
 
+	private const TERMS_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'order_button_text', 'renewal_line' ];
+
 	public function set_up(): void {
 		parent::set_up();
 		$this->reset_fields_registry();
@@ -48,7 +50,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 	public function test_rest_requests_get_the_fields_with_the_id_of_their_script_module(): void {
 		$fields = wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
-		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TEXT_FIELD_IDS ), array_column( $fields, 'id' ) );
+		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TERMS_FIELD_IDS ), array_column( $fields, 'id' ) );
 		$this->assertTrue( $fields[0]['readOnly'], 'The warning is not a setting.' );
 		$this->assert_module_covers_all_fields();
 	}
@@ -72,7 +74,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$modules = wp_get_registered_entity_field_modules( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME );
 
 		$this->assertSame( [ self::FIELDS_MODULE_ID ], array_column( $modules, 'id' ) );
-		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TEXT_FIELD_IDS ), $modules[0]['fields'] );
+		$this->assertSame( array_merge( [ 'renewal_gateway_notice', 'plans' ], self::TERMS_FIELD_IDS ), $modules[0]['fields'] );
 	}
 
 	public function test_every_text_box_lists_its_placeholders(): void {
@@ -87,6 +89,12 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['disclosure']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_sentence']['description'] );
 		$this->assertStringContainsString( 'Placeholders: [cancellation_instructions], ', $fields['renewal_line']['description'], 'The product page has no order button.' );
+	}
+
+	public function test_the_order_button_box_shows_the_default_label_while_empty(): void {
+		$fields = array_column( wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), null, 'id' );
+
+		$this->assertSame( 'Place order', $fields['order_button_text']['placeholder'] );
 	}
 
 	public function test_every_listed_placeholder_is_filled_in(): void {
@@ -120,7 +128,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'card', $terms['layout']['type'] );
 		$this->assertSame( 'Terms agreement', $terms['label'] );
 		$this->assertStringContainsString( 'shoppers agree to', $terms['description'] );
-		$this->assertSame( self::TEXT_FIELD_IDS, $terms['children'] );
+		$this->assertSame( self::TERMS_FIELD_IDS, $terms['children'] );
 	}
 
 	public function test_an_unexpected_view_config_is_left_alone(): void {

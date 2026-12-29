@@ -5,6 +5,7 @@
  * exposes (namespace `woocommerce-subscriptions-lite`) to:
  *   - append the billing cadence to the line price/subtotal ("<price/> / month");
  *   - relabel the order total "Total due today" when the cart has a subscription;
+ *   - put the merchant's text on the order button, from the script's own data;
  *   - send back the hash of the terms shown for each line when the order is placed, so the
  *     server can refuse an order on terms that changed since.
  *
@@ -16,6 +17,7 @@
  */
 
 import { registerCheckoutFilters } from '@woocommerce/blocks-checkout';
+import { getSetting } from '@woocommerce/settings';
 import { dispatch, select, subscribe } from '@wordpress/data';
 import { __ } from '@wordpress/i18n';
 
@@ -55,6 +57,9 @@ registerCheckoutFilters( NAMESPACE, {
 			? __( 'Total due today', 'woocommerce-subscriptions-lite' )
 			: value;
 	},
+	// The server leaves the text empty when the cart has no subscription.
+	placeOrderButtonLabel: ( value ) =>
+		getSetting( `${ NAMESPACE }_data` )?.order_button_text || value,
 } );
 
 let sentHashes = '';

@@ -114,12 +114,13 @@ final class Bootstrap {
 		// the engine's contracts facade; require an account for subscription carts;
 		// tell gateways when a checkout must leave a reusable payment method; show
 		// the new subscription on the order-received page; and show the subscription terms above
-		// the order button of the classic checkout.
+		// the order button of the classic checkout, with the merchant's text on the button.
 		Checkout\ContractCreationHandler::register();
 		Checkout\AccountRequirement::register();
 		Checkout\PaymentRequirement::register();
 		Checkout\OrderReceived::register();
 		Checkout\ClassicTermsAgreement::register();
+		Checkout\OrderButtonText::register();
 
 		// Renewal: settle Lite renewal orders from their status. Gateways report charge
 		// outcomes from any request (Action Scheduler, webhooks), so this registers on

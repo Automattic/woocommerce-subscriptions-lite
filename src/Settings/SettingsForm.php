@@ -143,6 +143,14 @@ final class SettingsForm {
 					),
 				],
 				[
+					'id'          => TermsAgreementTexts::ORDER_BUTTON_TEXT,
+					'type'        => 'text',
+					'label'       => __( 'Order button text', 'woocommerce-subscriptions-lite' ),
+					'description' => __( 'Shown on the order button when the cart contains a subscription. Leave empty to keep your store\'s label. Some places require this button to say clearly that placing the order means paying, so check what applies to you.', 'woocommerce-subscriptions-lite' ),
+					// phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- WooCommerce's default label.
+					'placeholder' => __( 'Place order', 'woocommerce' ),
+				],
+				[
 					'id'          => TermsAgreementTexts::RENEWAL_LINE,
 					'type'        => 'text',
 					'label'       => __( 'Product page renewal line', 'woocommerce-subscriptions-lite' ),
