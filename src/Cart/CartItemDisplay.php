@@ -15,6 +15,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
+use WC_Product;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -34,9 +35,10 @@ final class CartItemDisplay {
 	}
 
 	/**
-	 * Add a plan-name row under the cart line. Frequency is not repeated here -
-	 * it rides the price (see {@see self::cart_item_price()}). Relayed into the
-	 * Blocks cart by core's Store API. A cart item without saved terms adds no row.
+	 * Add a row under the cart line with what the subscription costs, for the line's quantity:
+	 * `$21.60 / month for 12 payments`. WooCommerce's Store API passes it to the blocks; it is
+	 * the only place the Mini-Cart block shows the billing period. A cart item without saved
+	 * terms adds no row.
 	 *
 	 * The arguments are untyped and checked here, because a filter guarantees no types.
 	 *
@@ -47,12 +49,20 @@ final class CartItemDisplay {
 	public function get_item_data( $item_data, $cart_item = [] ): array {
 		$item_data = is_array( $item_data ) ? $item_data : [];
 		$terms     = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
-		if ( null === $terms ) {
+		$product   = $cart_item['data'] ?? null;
+		if ( null === $terms || ! $product instanceof WC_Product ) {
 			return $item_data;
 		}
+		$line_price  = (float) wc_get_price_to_display(
+			$product,
+			[
+				'qty'             => $cart_item['quantity'] ?? 1,
+				'display_context' => 'cart',
+			]
+		);
 		$item_data[] = [
 			'key'     => __( 'Subscription', 'woocommerce-subscriptions-lite' ),
-			'value'   => PlanOptionFormatter::plan_label( $terms->get_billing_terms() ),
+			'value'   => PlanOptionFormatter::format_recurring_price( $line_price, $terms->get_billing_terms() ),
 			'display' => '',
 		];
 		return $item_data;
@@ -85,7 +95,7 @@ final class CartItemDisplay {
 	/**
 	 * Append " {cadence}" to a formatted price string for a plan line. A line without saved
 	 * terms appends nothing. The arguments come from a filter, which guarantees no types: a price
-	 * that is not a string is returned as is.
+	 * that is neither a string nor a number is returned as is.
 	 *
 	 * @param mixed $html      Formatted price/subtotal HTML.
 	 * @param mixed $cart_item Cart item row.
@@ -93,7 +103,7 @@ final class CartItemDisplay {
 	 */
 	private function append_cadence( $html, $cart_item ) {
 		$terms = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
-		if ( null === $terms || ! is_string( $html ) ) {
+		if ( null === $terms || ! ( is_string( $html ) || is_numeric( $html ) ) ) {
 			return $html;
 		}
 		// Wrap the suffix so it is styleable and does not inherit stray styling

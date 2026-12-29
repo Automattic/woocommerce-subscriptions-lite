@@ -9,6 +9,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemDisplay;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -18,16 +19,43 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class CartItemDisplayTest extends LiteIntegrationTestCase {
 
-	public function test_get_item_data_adds_a_plan_label_row(): void {
-		// Post the name/description drop, a plan's customer-facing label is its
-		// cadence read as an adjective.
-		$plan      = $this->make_plan( 'month', 1 );
-		$cart_item = [ PlanSnapshot::CART_ITEM_DATA_KEY => PlanSnapshot::from_plan( $plan )->to_array() ];
-
-		$rows = ( new CartItemDisplay() )->get_item_data( [], $cart_item );
+	/**
+	 * @testWith [null, "$36.00 / month"]
+	 *           [12, "$36.00 / month for 12 payments"]
+	 *
+	 * @param int|null $max_cycles Number of payments, or null for no end.
+	 * @param string   $expected   Row text.
+	 */
+	public function test_the_row_gives_the_cost_of_the_line( ?int $max_cycles, string $expected ): void {
+		$rows = $this->get_rows( $this->make_plan( 'month', 1, $max_cycles ) );
 
 		$this->assertCount( 1, $rows );
-		$this->assertSame( 'Monthly', $rows[0]['value'] );
+		$this->assertSame( $expected, html_entity_decode( wp_strip_all_tags( $rows[0]['value'] ) ) );
+	}
+
+	public function test_the_row_follows_the_cart_tax_display(): void {
+		$this->enable_taxes( 'incl' );
+
+		$rows = $this->get_rows( $this->make_plan( 'month', 1 ) );
+
+		$this->assertSame( '$39.60 / month', html_entity_decode( wp_strip_all_tags( $rows[0]['value'] ) ) );
+	}
+
+	/**
+	 * The rows of a cart line with two $18.00 products on a plan.
+	 *
+	 * @param PlanView $plan The plan.
+	 * @return array<int, array<string, string>>
+	 */
+	private function get_rows( PlanView $plan ): array {
+		return ( new CartItemDisplay() )->get_item_data(
+			[],
+			[
+				PlanSnapshot::CART_ITEM_DATA_KEY => PlanSnapshot::from_plan( $plan )->to_array(),
+				'data'                           => $this->make_priced_product( '18.00' ),
+				'quantity'                       => 2,
+			]
+		);
 	}
 
 	public function test_get_item_data_leaves_one_time_lines_untouched(): void {
@@ -55,5 +83,14 @@ final class CartItemDisplayTest extends LiteIntegrationTestCase {
 		$cart_item = [ PlanSnapshot::CART_ITEM_DATA_KEY => PlanSnapshot::from_plan( $this->make_plan() )->to_array() ];
 
 		$this->assertNull( apply_filters( $hook, null, $cart_item, 'key' ) );
+	}
+
+	public function test_a_price_given_as_a_number_gets_the_cadence(): void {
+		$cart_item = [ PlanSnapshot::CART_ITEM_DATA_KEY => PlanSnapshot::from_plan( $this->make_plan( 'month', 1 ) )->to_array() ];
+
+		$this->assertSame(
+			'18 <span class="wc-subscriptions-lite-cadence">/ month</span>',
+			apply_filters( 'woocommerce_cart_item_price', 18, $cart_item, 'key' )
+		);
 	}
 }

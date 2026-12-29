@@ -17,8 +17,8 @@
  *    at interval 1, else `Every N months`. The admin `format_frequency()`
  *    column stays explicit (`Every 1 month`) so merchants read the exact config.
  *
- * format_plan_price(), format_discount(), format_terms_discount(), format_catalog_price()
- * and format_catalog_suffix() carry wc_price()'s inline HTML (the wrapping
+ * format_plan_price(), format_discount(), format_terms_discount(), format_catalog_price(),
+ * format_catalog_suffix() and format_recurring_price() carry wc_price()'s inline HTML (the wrapping
  * price span), so callers rendering to HTML escape with wp_kses_post(), never
  * esc_html(). format_frequency() is plain text; escape it with esc_html().
  *
@@ -73,7 +73,7 @@ final class PlanOptionFormatter {
 	 */
 	public static function format_catalog_price( array $plans, WC_Product $product ): string {
 		$prices = new PlanDisplayPrice( $plans, $product );
-		$text   = self::price_with_cadence( $prices->get_base_plan_price(), $prices->get_base_plan() );
+		$text   = self::price_with_cadence( $prices->get_base_plan_price(), BillingTerms::from_plan( $prices->get_base_plan() ) );
 		if ( count( $plans ) > 1 ) {
 			$text = wc_get_price_html_from_text() . $text;
 		}
@@ -97,7 +97,7 @@ final class PlanOptionFormatter {
 		if ( count( $plans ) > 1 && $prices->has_only_discounts() ) {
 			$text = self::saving_text( $prices );
 		} else {
-			$price = self::price_with_cadence( $prices->get_base_plan_price(), $prices->get_base_plan() );
+			$price = self::price_with_cadence( $prices->get_base_plan_price(), BillingTerms::from_plan( $prices->get_base_plan() ) );
 			$text  = count( $plans ) > 1
 				/* translators: %s: wc_price()-formatted plan price, followed by its billing cadence when it has one (e.g. "$15.00 / month"). */
 				? sprintf( __( 'available on subscription from %s', 'woocommerce-subscriptions-lite' ), $price )
@@ -130,14 +130,37 @@ final class PlanOptionFormatter {
 	}
 
 	/**
-	 * `{wc_price(price)} {cadence}`, or the price alone when the plan has no usable cadence.
+	 * What a subscription costs: `$18.00 / month`, or `$18.00 / month for 12 payments` when it
+	 * ends after a set number of payments. Carries wc_price() HTML.
 	 *
-	 * @param float    $price Display price.
-	 * @param PlanView $plan  Plan whose cadence follows the price.
+	 * @param float             $price Display price of one payment.
+	 * @param BillingTerms|null $terms Billing terms; null gives the price alone.
+	 * @return string Price HTML; escape with wp_kses_post() when rendering.
 	 */
-	private static function price_with_cadence( float $price, PlanView $plan ): string {
+	public static function format_recurring_price( float $price, ?BillingTerms $terms ): string {
+		$text       = self::price_with_cadence( $price, $terms );
+		$max_cycles = null === $terms ? null : $terms->get_max_cycles();
+		if ( null === $max_cycles ) {
+			return $text;
+		}
+
+		return sprintf(
+			/* translators: 1: wc_price()-formatted price and its billing cadence (e.g. "$18.00 / month"), 2: number of payments. */
+			_n( '%1$s for %2$d payment', '%1$s for %2$d payments', $max_cycles, 'woocommerce-subscriptions-lite' ),
+			$text,
+			$max_cycles
+		);
+	}
+
+	/**
+	 * `{wc_price(price)} {cadence}`, or the price alone when there is no usable cadence.
+	 *
+	 * @param float             $price Display price.
+	 * @param BillingTerms|null $terms Billing terms whose cadence follows the price.
+	 */
+	private static function price_with_cadence( float $price, ?BillingTerms $terms ): string {
 		$formatted = wc_price( $price );
-		$cadence   = self::cadence_suffix( BillingTerms::from_plan( $plan ) );
+		$cadence   = self::cadence_suffix( $terms );
 
 		return '' === $cadence ? $formatted : sprintf( '%s %s', $formatted, $cadence );
 	}
@@ -154,7 +177,7 @@ final class PlanOptionFormatter {
 	}
 
 	/**
-	 * Short customer-facing plan label for a cart line / Store API row: the
+	 * Short customer-facing plan label for the Store API: the
 	 * frequency read as an adjective (`Monthly`, or `Every 2 weeks` above
 	 * interval 1). Post the name/description drop, a plan's identity is its
 	 * cadence. Plain text.

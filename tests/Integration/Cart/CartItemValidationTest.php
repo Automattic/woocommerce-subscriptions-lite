@@ -261,7 +261,7 @@ final class CartItemValidationTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'table_that_does_not_exist', $body );
 		$data = json_decode( $body, true );
 		$this->assertCount( 1, $data['items'] );
-		$this->assertSame( 'Monthly', $data['items'][0]['item_data'][0]['value'], 'The line keeps its wording.' );
+		$this->assertStringContainsString( '/ month', $data['items'][0]['item_data'][0]['value'], 'The line keeps its wording.' );
 	}
 
 	public function test_with_every_plan_read_failing_the_classic_cart_and_checkout_render_and_every_checkout_is_refused(): void {
