@@ -45,15 +45,6 @@ final class Suspension {
 	public const OPERATION = 'suspend';
 
 	/**
-	 * Whether a contract in `$status` can be suspended now.
-	 *
-	 * @param string $status Contract status slug.
-	 */
-	public static function can_suspend( string $status ): bool {
-		return ContractStatus::ACTIVE === $status;
-	}
-
-	/**
 	 * Whether a suspension took effect: the subscription update is its first write, and the
 	 * remaining steps only follow it.
 	 *
@@ -107,7 +98,7 @@ final class Suspension {
 				}
 			}
 
-			if ( ! self::can_suspend( $contract->get_status() ) ) {
+			if ( ! SubscriptionStatuses::can_suspend( $contract->get_status() ) ) {
 				throw new LifecycleNotAllowedException( 'Only an active subscription can be suspended.' );
 			}
 

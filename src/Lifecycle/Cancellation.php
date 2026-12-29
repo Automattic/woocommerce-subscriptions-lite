@@ -20,6 +20,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
 use WC_Order;
@@ -36,20 +37,6 @@ final class Cancellation {
 	 * Operation label of a cancellation's contract lock.
 	 */
 	public const OPERATION = 'cancel';
-
-	/**
-	 * Statuses {@see self::cancel()} moves to cancelled.
-	 */
-	private const CANCELLABLE_STATUSES = [ ContractStatus::DRAFT, ContractStatus::ACTIVE, ContractStatus::SUSPENDED, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION ];
-
-	/**
-	 * Whether a contract in `$status` can be cancelled now.
-	 *
-	 * @param string $status Contract status slug.
-	 */
-	public static function can_cancel( string $status ): bool {
-		return in_array( $status, self::CANCELLABLE_STATUSES, true );
-	}
 
 	/**
 	 * Cancel immediately for a merchant or internal operation such as erasure.
@@ -118,7 +105,7 @@ final class Cancellation {
 				if ( ! CustomerActionRules::can_cancel( $status ) ) {
 					throw new LifecycleNotAllowedException( 'The customer cannot cancel this subscription.' );
 				}
-			} elseif ( ContractStatus::CANCELLED !== $status && ! self::can_cancel( $status ) ) {
+			} elseif ( ContractStatus::CANCELLED !== $status && ! SubscriptionStatuses::can_cancel( $status ) ) {
 				throw new LifecycleNotAllowedException( 'This subscription cannot be cancelled in its current status.' );
 			}
 

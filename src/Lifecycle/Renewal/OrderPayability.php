@@ -17,8 +17,8 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use RuntimeException;
 use WC_Order;
@@ -37,16 +37,13 @@ final class OrderPayability {
 	private const CAPABILITY_PRIORITY = 20;
 
 	/**
-	 * Subscription statuses in which no renewal order can be paid.
-	 */
-	private const UNPAYABLE_CONTRACT_STATUSES = [ ContractStatus::SUSPENDED, ContractStatus::CANCELLED, ContractStatus::EXPIRED ];
-
-	/**
 	 * Bind the payment checks.
 	 */
 	public static function register(): void {
-		// The order payment page, when it is shown and when its form is posted. A gateway's
-		// own receipt page, which WooCommerce opens with the order key alone, is not checked.
+		// The order payment page, when it is shown and when its form is posted: both ask for
+		// `pay_for_order`, which WooCommerce grants on this same filter, and offer no filter of
+		// their own to refuse a payment. A gateway's own receipt page, which WooCommerce opens
+		// with the order key alone, is not checked.
 		add_filter( 'user_has_cap', [ self::class, 'restrict_pay_for_order_capability' ], self::CAPABILITY_PRIORITY, 3 );
 		// The Store API, which does not ask for that capability.
 		add_action( 'woocommerce_checkout_validate_order_before_payment', [ self::class, 'validate_order_before_payment' ], 10, 2 );
@@ -109,7 +106,7 @@ final class OrderPayability {
 				}
 
 				$contract = Contracts::get( $cycle->get_contract_id() );
-				if ( null !== $contract && Package::EXTENSION_SLUG === $contract->get_extension_slug() && ! in_array( $contract->get_status(), self::UNPAYABLE_CONTRACT_STATUSES, true ) ) {
+				if ( null !== $contract && Package::EXTENSION_SLUG === $contract->get_extension_slug() && SubscriptionStatuses::can_pay_renewal( $contract->get_status() ) ) {
 					return true;
 				}
 			}

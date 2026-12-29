@@ -1,6 +1,6 @@
 <?php
 /**
- * Subscription statuses shown by Lite.
+ * Subscription statuses: their labels, and what each one allows.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Contracts
  */
@@ -14,7 +14,9 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Shared labels for subscription screens and privacy exports, and checks on a status.
+ * Shared labels for subscription screens and privacy exports, and the operations each status
+ * allows. The checks look at the status alone: what a customer may do is narrower
+ * ({@see \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\CustomerActionRules}).
  */
 final class SubscriptionStatuses {
 
@@ -55,5 +57,34 @@ final class SubscriptionStatuses {
 	 */
 	public static function can_renew( string $status ): bool {
 		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true );
+	}
+
+	/**
+	 * Whether a customer can pay an open renewal order of a subscription in `$status`. One that
+	 * ends with its current period no longer renews, but a renewal it already owes can be paid.
+	 *
+	 * @param string $status Contract status slug.
+	 */
+	public static function can_pay_renewal( string $status ): bool {
+		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION ], true );
+	}
+
+	/**
+	 * Whether a subscription in `$status` can be suspended.
+	 *
+	 * @param string $status Contract status slug.
+	 */
+	public static function can_suspend( string $status ): bool {
+		return ContractStatus::ACTIVE === $status;
+	}
+
+	/**
+	 * Whether a subscription in `$status` can be cancelled immediately, by a merchant or by an
+	 * internal operation such as erasure.
+	 *
+	 * @param string $status Contract status slug.
+	 */
+	public static function can_cancel( string $status ): bool {
+		return in_array( $status, [ ContractStatus::DRAFT, ContractStatus::ACTIVE, ContractStatus::SUSPENDED, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION ], true );
 	}
 }
