@@ -25,6 +25,12 @@ defined( 'ABSPATH' ) || exit;
  */
 final class TermsAgreementBlock implements IntegrationInterface {
 
+	/**
+	 * Name of the integration, and namespace of the block's data in the checkout request. The
+	 * scripts repeat it.
+	 */
+	public const INTEGRATION_NAME = 'woocommerce-subscriptions-lite-terms-agreement';
+
 	private const BLOCK_NAME = 'woocommerce-subscriptions-lite/terms-agreement';
 
 	/**
@@ -46,7 +52,7 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	 * Integration name. The scripts read the data under it.
 	 */
 	public function get_name(): string {
-		return 'woocommerce-subscriptions-lite-terms-agreement';
+		return self::INTEGRATION_NAME;
 	}
 
 	/**

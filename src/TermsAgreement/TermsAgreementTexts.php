@@ -33,7 +33,7 @@ final class TermsAgreementTexts {
 	private const OPTION_PREFIX = 'woocommerce_subscriptions_lite_';
 
 	/**
-	 * Get the ids of the texts, in the order the settings page shows them.
+	 * Get the ids of the texts.
 	 *
 	 * @return string[]
 	 */

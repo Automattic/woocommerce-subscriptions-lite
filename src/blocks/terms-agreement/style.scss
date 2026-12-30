@@ -12,10 +12,4 @@
 			margin-bottom: 0;
 		}
 	}
-
-	// An empty item of a flex container has no width, and the checkbox counts
-	// as hidden without one.
-	.wc-subscriptions-lite-agreement-checkbox {
-		width: 100%;
-	}
 }

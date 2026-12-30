@@ -4,11 +4,13 @@
  */
 
 const mockHandlers = {};
+const mockTrigger = jest.fn();
 
 jest.mock(
 	'jquery',
-	// Only on() is used; the events are WooCommerce's.
-	() => () => ( {
+	// Only these two are used; the events are WooCommerce's.
+	() => ( element ) => ( {
+		trigger: ( event ) => mockTrigger( element, event ),
 		on: ( events, handler ) =>
 			events.split( ' ' ).forEach( ( event ) => {
 				( mockHandlers[ event ] ??= [] ).push( handler );
@@ -83,6 +85,7 @@ describe( 'agreement checkbox', () => {
 		document.body.innerHTML = '';
 		trigger( 'updated_checkout' );
 		print();
+		mockTrigger.mockClear();
 	} );
 
 	it( 'keeps the tick through refreshes', () => {
@@ -92,6 +95,17 @@ describe( 'agreement checkbox', () => {
 		expect( getCheckbox().checked ).toBe( true );
 		refresh();
 		expect( getCheckbox().checked ).toBe( true );
+	} );
+
+	it( 'has WooCommerce check the tick again, and leaves a checkbox without one alone', () => {
+		refresh();
+		expect( mockTrigger ).not.toHaveBeenCalled();
+
+		getCheckbox().click();
+		refresh();
+		expect( mockTrigger.mock.calls ).toEqual( [
+			[ getCheckbox(), 'validate' ],
+		] );
 	} );
 
 	it( 'stays without a tick that the shopper removed', () => {

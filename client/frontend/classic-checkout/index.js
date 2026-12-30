@@ -10,6 +10,7 @@
 
 import jQuery from 'jquery';
 
+// AgreementCheck::CHECKBOX_ID in PHP.
 const CHECKBOX_ID = 'woocommerce_subscriptions_lite_agreement_checkbox';
 
 const updateLabels = () => {
@@ -40,6 +41,10 @@ const restoreTick = () => {
 	}
 
 	checkbox.checked = isTicked;
+	if ( isTicked ) {
+		// WooCommerce marked the new checkbox as invalid when the refresh returned an error.
+		jQuery( checkbox ).trigger( 'validate' );
+	}
 };
 
 // On the document: the checkbox is replaced on each refresh.

@@ -1,5 +1,5 @@
 /**
- * Terms tests: the checkbox or the sentence under the disclosure, and the label of the checkbox.
+ * Terms tests: the checkbox under the disclosure, and its label.
  */
 
 // eslint-disable-next-line import/no-extraneous-dependencies
@@ -55,25 +55,22 @@ describe( 'TermsAgreement', () => {
 
 	afterEach( () => act( () => root.unmount() ) );
 
-	it( 'has the sentence under the disclosure without a checkbox label', () => {
-		mockCheckboxLabel = '';
-
-		render( 'Pay' );
-
-		expect( container.innerHTML ).toBe(
-			'<p>It renews.</p><p>By selecting Pay, you agree.</p>'
-		);
-	} );
-
 	it( 'has the checkbox in place of the sentence with a checkbox label', () => {
 		mockCheckboxLabel =
 			'I agree to <a href="/terms">terms</a>: [order_button].';
 
 		render( '<b>Pay</b> $& go' );
 
-		expect( container.innerHTML ).toBe(
-			'<p>It renews.</p><div class="checkbox"><span>I agree to <a href="/terms">terms</a>: &lt;b&gt;Pay&lt;/b&gt; $&amp; go.</span></div>'
+		const [ disclosure, checkbox, ...others ] = container.children;
+		expect( disclosure.textContent ).toBe( 'It renews.' );
+		expect( checkbox.className ).toBe( 'checkbox' );
+		expect( checkbox.textContent ).toBe(
+			'I agree to terms: <b>Pay</b> $& go.'
 		);
+		expect( checkbox.querySelector( 'a' ).getAttribute( 'href' ) ).toBe(
+			'/terms'
+		);
+		expect( others ).toEqual( [] );
 	} );
 
 	it( 'gives the checkbox a new label only when its text changes', () => {

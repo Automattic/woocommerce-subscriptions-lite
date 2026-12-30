@@ -61,7 +61,10 @@ final class ClassicTermsAgreement {
 
 		wc_get_template(
 			self::TEMPLATE,
-			str_replace( '[order_button]', $order_button_html, $texts ),
+			str_replace( '[order_button]', $order_button_html, $texts ) + [
+				'agreement_checkbox_field' => AgreementCheck::CHECKBOX_FIELD,
+				'agreement_checkbox_id'    => AgreementCheck::CHECKBOX_ID,
+			],
 			'',
 			Package::get_path() . '/templates/'
 		);

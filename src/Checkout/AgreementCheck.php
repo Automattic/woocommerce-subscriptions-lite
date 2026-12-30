@@ -16,6 +16,7 @@ use WP_Error;
 use WP_REST_Request;
 use Automattic\WooCommerce\StoreApi\Exceptions\RouteException;
 use Automattic\WooCommerce\StoreApi\Schemas\V1\CheckoutSchema;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks\TermsAgreementBlock;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -30,7 +31,7 @@ final class AgreementCheck {
 	public const CHECKBOX_FIELD = '_wcsl_agreement_checkbox';
 
 	/**
-	 * DOM id of the checkbox in the classic checkout.
+	 * DOM id of the checkbox in both checkouts. The scripts repeat it.
 	 */
 	public const CHECKBOX_ID = 'woocommerce_subscriptions_lite_agreement_checkbox';
 
@@ -40,7 +41,7 @@ final class AgreementCheck {
 	 * Namespace of the block's data in the checkout request. WooCommerce keeps one schema per
 	 * namespace, and {@see PlanTermsCheck} registers the one of the plugin's own.
 	 */
-	private const REQUEST_NAMESPACE = 'woocommerce-subscriptions-lite-terms-agreement';
+	private const REQUEST_NAMESPACE = TermsAgreementBlock::INTEGRATION_NAME;
 
 	/**
 	 * Wire the hooks. Called once from the Lite bootstrap.

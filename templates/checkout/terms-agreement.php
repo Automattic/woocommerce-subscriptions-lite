@@ -14,6 +14,8 @@
  * @var string $agreement_sentence       Agreement sentence, as safe HTML.
  * @var string $agreement_checkbox_label Checkbox label, as safe HTML. Empty when shoppers agree by
  *                                       placing the order.
+ * @var string $agreement_checkbox_field Name of the checkbox field. The server reads it.
+ * @var string $agreement_checkbox_id    DOM id of the checkbox. Error messages link to it.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite
  * @version 0.1.0
@@ -28,10 +30,10 @@ defined( 'ABSPATH' ) || exit;
 	if ( '' !== $agreement_checkbox_label ) {
 		// Not ticked for the shopper. An order with the box shown and not ticked is refused.
 		woocommerce_form_field(
-			\Automattic\WooCommerce\SubscriptionsLite\Checkout\AgreementCheck::CHECKBOX_FIELD,
+			$agreement_checkbox_field,
 			[
 				'type'            => 'checkbox',
-				'id'              => \Automattic\WooCommerce\SubscriptionsLite\Checkout\AgreementCheck::CHECKBOX_ID,
+				'id'              => $agreement_checkbox_id,
 				'label'           => $agreement_checkbox_label,
 				'required'        => true,
 				'unchecked_value' => '0',

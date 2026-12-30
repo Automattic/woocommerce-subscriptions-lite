@@ -3,11 +3,12 @@ import { useEffect, useState } from '@wordpress/element';
 import { __ } from '@wordpress/i18n';
 import { checkoutStore } from '@woocommerce/block-data';
 import { ValidatedCheckboxControl } from '@woocommerce/blocks-components';
-import { useIsDisplayed } from './use-is-displayed';
 
+// The same as TermsAgreementBlock::INTEGRATION_NAME in PHP: the server accepts an order whose data it does not find.
 const REQUEST_NAMESPACE = 'woocommerce-subscriptions-lite-terms-agreement';
 
-// Not inline: the control validates again, and hides its error, when it gets a new function.
+// Not inline: the control validates again, and hides its error, when it gets a new function. The
+// server's text is in AgreementCheck::get_message().
 const getRequiredMessage = () =>
 	__(
 		'Please agree to the recurring charges to place your order.',
@@ -15,13 +16,14 @@ const getRequiredMessage = () =>
 	);
 
 /**
- * The checkbox, with its tick and the data it adds to the checkout request. Both go when it goes.
+ * The agreement checkbox of the storefront, with its tick and the data it adds to the checkout
+ * request. Both go when it goes.
  *
  * @param {Object}  props       Props.
- * @param {Element} props.label Label.
+ * @param {Element} props.label Label. A new element validates the checkbox again and hides its error.
  * @return {Element} Checkbox.
  */
-function DisplayedCheckbox( { label } ) {
+export function AgreementCheckbox( { label } ) {
 	const [ isChecked, setIsChecked ] = useState( false );
 	const { setExtensionData } = useDispatch( checkoutStore );
 
@@ -38,6 +40,7 @@ function DisplayedCheckbox( { label } ) {
 	);
 
 	return (
+		// The id is AgreementCheck::CHECKBOX_ID in PHP.
 		<ValidatedCheckboxControl
 			id="woocommerce_subscriptions_lite_agreement_checkbox"
 			label={ label }
@@ -46,26 +49,5 @@ function DisplayedCheckbox( { label } ) {
 			required
 			customValidityMessage={ getRequiredMessage }
 		/>
-	);
-}
-
-/**
- * The agreement checkbox of the storefront. It is required only while the block is displayed: the
- * wrapper is always there, so that it can be measured.
- *
- * @param {Object}  props       Props.
- * @param {Element} props.label Label. A new element validates the checkbox again and hides its error.
- * @return {Element} Wrapper with the checkbox.
- */
-export function AgreementCheckbox( { label } ) {
-	const [ setElement, isDisplayed ] = useIsDisplayed();
-
-	return (
-		<div
-			ref={ setElement }
-			className="wc-subscriptions-lite-agreement-checkbox"
-		>
-			{ isDisplayed && <DisplayedCheckbox label={ label } /> }
-		</div>
 	);
 }

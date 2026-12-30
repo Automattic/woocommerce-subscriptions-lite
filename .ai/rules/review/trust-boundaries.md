@@ -112,7 +112,8 @@ be current.
   their row actions and notes (`Admin\PageController`, `Admin\RowActionController`,
   `Admin\NoteController`), the product plans panel (`Admin\ProductPlansPanel`), the settings
   page (`Admin\SettingsPage`), its record's REST route (`Settings\SettingsController`), which
-  saves the texts shoppers read (`TermsAgreement\TermsAgreementTexts`), and the plan order REST route
+  saves the texts shoppers read (`TermsAgreement\TermsAgreementTexts`) and whether they must tick a
+  checkbox (`TermsAgreement\AgreementCheckboxSetting`), and the plan order REST route
   (`Plans\PlanOrderController`).
   Admin row actions and notes also verify a per-contract nonce. For Renew now,
   `PageController::get_renewal_nonce_action()` binds `contract_id`, `expected_status`,

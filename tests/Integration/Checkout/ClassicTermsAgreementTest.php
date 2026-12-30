@@ -14,6 +14,8 @@ use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSet
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart\FillsCart;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use DOMDocument;
+use DOMXPath;
 
 /**
  * The part of the checkout with the order button is rendered by WooCommerce, through the hooks
@@ -143,19 +145,26 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 		$this->add_new_product_to_cart( $this->make_plan()->get_id(), $price );
 		TermsAgreementTexts::set( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL, 'I agree to the <a href="https://example.com/terms">terms</a>: [order_button].' );
 
-		$html = $this->render_payment();
+		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, 'It renews.' );
+
+		$document = new DOMDocument();
+		$document->loadHTML( $this->render_payment(), LIBXML_NOERROR );
+		$xpath = new DOMXPath( $document );
+		$terms = $xpath->query( '//div[@class="wc-subscriptions-lite-terms-agreement"]' )->item( 0 );
 
 		// The hidden 0 first, so the box replaces it when it is ticked.
-		$this->assertMatchesRegularExpression(
-			'~<div class="wc-subscriptions-lite-terms-agreement">\s*<p>Your cart contains.*?</p>\s*<p class="form-row validate-required"[^>]*><span class="woocommerce-input-wrapper"><label [^>]*>'
-			. '<input type="hidden" name="_wcsl_agreement_checkbox" value="0" />'
-			. '<input type="checkbox" name="_wcsl_agreement_checkbox" id="woocommerce_subscriptions_lite_agreement_checkbox" value="1" [^>]*aria-required="true"[^>]*>'
-			. '\s*I agree to the <a href="https://example.com/terms">terms</a>: <span class="wc-subscriptions-lite-order-button-label">Place order</span>\.'
-			. '&nbsp;<span class="required" aria-hidden="true">\*</span></label></span></p>\s*</div>~s',
-			$html
-		);
-		$this->assertDoesNotMatchRegularExpression( '~<input[^>]*_wcsl_agreement_checkbox[^>]*checked=~', $html );
-		$this->assertStringNotContainsString( 'you expressly agree', $html );
+		[ $hidden, $checkbox ] = iterator_to_array( $xpath->query( './/input[@name="_wcsl_agreement_checkbox"]', $terms ) );
+		$this->assertSame( [ 'hidden', '0' ], [ $hidden->getAttribute( 'type' ), $hidden->getAttribute( 'value' ) ] );
+		$this->assertSame( [ 'checkbox', '1' ], [ $checkbox->getAttribute( 'type' ), $checkbox->getAttribute( 'value' ) ] );
+		$this->assertSame( 'woocommerce_subscriptions_lite_agreement_checkbox', $checkbox->getAttribute( 'id' ) );
+		$this->assertSame( 'true', $checkbox->getAttribute( 'aria-required' ) );
+		$this->assertFalse( $checkbox->hasAttribute( 'checked' ) );
+
+		$label = $xpath->query( 'ancestor::label', $checkbox )->item( 0 );
+		$this->assertStringContainsString( 'I agree to the terms: Place order.', $xpath->evaluate( 'string(.)', $label ) );
+		$this->assertSame( 'https://example.com/terms', $xpath->query( './/a', $label )->item( 0 )->getAttribute( 'href' ) );
+		$this->assertStringStartsWith( 'It renews.', trim( $xpath->evaluate( 'string(.)', $terms ) ) );
+		$this->assertStringNotContainsString( 'you expressly agree', $xpath->evaluate( 'string(.)', $terms ) );
 	}
 
 	public function test_with_the_setting_off_there_is_no_box(): void {

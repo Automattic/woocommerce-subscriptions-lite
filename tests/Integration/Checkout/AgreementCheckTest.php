@@ -43,15 +43,8 @@ final class AgreementCheckTest extends LiteIntegrationTestCase {
 	 */
 	public function set_up(): void {
 		$this->set_up_cart();
-		$this->enable_only_gateways( [ 'cod' ] );
-		$this->support_engine_charges( 'cod' );
-		wp_set_current_user( $this->create_customer() );
 
-		// WooCommerce keeps the fields an earlier test built, with that test's required state.
-		WC()->checkout()->checkout_fields = null;
-
-		[ $product_id, $this->plan_id ] = $this->make_product_on_plan();
-		$this->make_virtual( $product_id );
+		[ $product_id, $this->plan_id ] = $this->prepare_checkout_on_plan();
 		$this->add_to_cart( $product_id, $this->plan_id );
 		wc_clear_notices();
 	}

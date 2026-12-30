@@ -1,6 +1,6 @@
 /**
- * Agreement checkbox tests: the tick, and what the checkout request carries, while the block is
- * displayed and when it goes away.
+ * Agreement checkbox tests: the tick, and what the checkout request carries while the checkbox is
+ * there and after it goes away.
  */
 
 // eslint-disable-next-line import/no-extraneous-dependencies
@@ -11,13 +11,8 @@ import { AgreementCheckbox } from '../agreement-checkbox';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
-let mockIsDisplayed;
-const mockSetElement = jest.fn();
 const mockControl = jest.fn();
 
-jest.mock( '../use-is-displayed', () => ( {
-	useIsDisplayed: () => [ mockSetElement, mockIsDisplayed ],
-} ) );
 jest.mock(
 	'@woocommerce/block-data',
 	() => ( { checkoutStore: 'wc/store/checkout' } ),
@@ -77,10 +72,8 @@ describe( 'AgreementCheckbox', () => {
 	let container;
 	let root;
 
-	const render = ( isDisplayed ) => {
-		mockIsDisplayed = isDisplayed;
+	const render = () =>
 		act( () => root.render( <AgreementCheckbox label={ label } /> ) );
-	};
 
 	const getCheckbox = () =>
 		container.querySelector(
@@ -96,7 +89,6 @@ describe( 'AgreementCheckbox', () => {
 
 	beforeEach( () => {
 		mockControl.mockClear();
-		mockSetElement.mockClear();
 		container = document.createElement( 'div' );
 		document.body.append( container );
 		root = createRoot( container );
@@ -107,19 +99,8 @@ describe( 'AgreementCheckbox', () => {
 		container.remove();
 	} );
 
-	it( 'has only the measured wrapper while it is not displayed', () => {
-		render( false );
-
-		const wrapper = container.querySelector(
-			'.wc-subscriptions-lite-agreement-checkbox'
-		);
-		expect( mockSetElement ).toHaveBeenCalledWith( wrapper );
-		expect( wrapper.innerHTML ).toBe( '' );
-		expect( getRequestData() ).toEqual( {} );
-	} );
-
 	it( 'starts required, without a tick, and tells the server so', () => {
-		render( true );
+		render();
 
 		expect( getCheckbox().checked ).toBe( false );
 		expect( getCheckbox().required ).toBe( true );
@@ -130,7 +111,7 @@ describe( 'AgreementCheckbox', () => {
 	} );
 
 	it( 'sends the tick as it changes', () => {
-		render( true );
+		render();
 
 		click();
 		expect( getCheckbox().checked ).toBe( true );
@@ -142,38 +123,29 @@ describe( 'AgreementCheckbox', () => {
 	} );
 
 	it( 'keeps the tick when the checkout renders again', () => {
-		render( true );
+		render();
 		click();
 
-		render( true );
+		render();
 
 		expect( getCheckbox().checked ).toBe( true );
 		expect( getRequestData() ).toEqual( { checkbox_checked: true } );
 	} );
 
-	it( 'forgets the tick and its data when the block is hidden', () => {
-		render( true );
+	it( 'forgets the tick and its data when it goes away', () => {
+		render();
 		click();
 
-		render( false );
-		expect( getCheckbox() ).toBeNull();
+		act( () => root.render( null ) );
 		expect( getRequestData() ).toEqual( {} );
 
-		render( true );
+		render();
 		expect( getCheckbox().checked ).toBe( false );
 		expect( getRequestData() ).toEqual( { checkbox_checked: false } );
 	} );
 
-	it( 'sends nothing after the block goes away', () => {
-		render( true );
-
-		act( () => root.render( null ) );
-
-		expect( getRequestData() ).toEqual( {} );
-	} );
-
 	it( 'says what to do, with the same function on every render', () => {
-		render( true );
+		render();
 		click();
 
 		const [ first, ...others ] = mockControl.mock.calls.map(

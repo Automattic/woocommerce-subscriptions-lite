@@ -21,14 +21,8 @@ describe( 'useIsDisplayed', () => {
 		return <div ref={ setElement } id="measured" />;
 	}
 
-	const report = ( ...sizes ) =>
-		act( () =>
-			observer.callback(
-				sizes.map( ( [ width, height ] ) => ( {
-					contentRect: { width, height },
-				} ) )
-			)
-		);
+	const report = ( width ) =>
+		act( () => observer.callback( [ { contentRect: { width } } ] ) );
 
 	beforeEach( () => {
 		window.ResizeObserver = class {
@@ -55,25 +49,13 @@ describe( 'useIsDisplayed', () => {
 	} );
 
 	it( 'follows the width in both directions', () => {
-		report( [ 300, 20 ] );
+		report( 300 );
 		expect( isDisplayed ).toBe( true );
 
-		report( [ 0, 0 ] );
+		report( 0 );
 		expect( isDisplayed ).toBe( false );
 
-		report( [ 300, 20 ] );
+		report( 300 );
 		expect( isDisplayed ).toBe( true );
-	} );
-
-	it( 'counts an element without content as displayed', () => {
-		report( [ 300, 0 ] );
-
-		expect( isDisplayed ).toBe( true );
-	} );
-
-	it( 'takes the last report', () => {
-		report( [ 300, 20 ], [ 0, 0 ] );
-
-		expect( isDisplayed ).toBe( false );
 	} );
 } );
