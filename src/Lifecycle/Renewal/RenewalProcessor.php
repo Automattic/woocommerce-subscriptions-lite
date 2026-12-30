@@ -211,18 +211,20 @@ final class RenewalProcessor {
 			return false;
 		}
 
-		$is_active = ContractStatus::ACTIVE === $contract->get_status();
-		if ( $is_active && ! RenewalGateways::can_charge_renewals( (string) $contract->get_payment_method() ) ) {
+		$status = $contract->get_status();
+		if ( ContractStatus::ACTIVE === $status ) {
+			if ( ! RenewalGateways::can_charge_renewals( (string) $contract->get_payment_method() ) ) {
+				return false;
+			}
+
+			if ( CycleStatus::BILLED === $head->get_status() ) {
+				return $head->get_starts_at_gmt() <= gmdate( 'Y-m-d H:i:s' );
+			}
+		} elseif ( ContractStatus::PAST_DUE !== $status ) {
 			return false;
 		}
 
-		if ( CycleStatus::BILLED === $head->get_status() ) {
-			return $is_active && $head->get_starts_at_gmt() <= gmdate( 'Y-m-d H:i:s' );
-		}
-
-		return ( $is_active || ContractStatus::PAST_DUE === $contract->get_status() )
-			&& CycleStatus::PROCESSING !== $head->get_status()
-			&& Cycles::needs_payment( $head );
+		return CycleStatus::PROCESSING !== $head->get_status() && Cycles::needs_payment( $head );
 	}
 
 	/**

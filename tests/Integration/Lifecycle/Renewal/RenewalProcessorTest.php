@@ -1063,9 +1063,6 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertTrue( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ), $head ) );
 	}
 
-	/**
-	 * An order to pay by hand exists only from the renewal date, so nothing is created early.
-	 */
 	public function test_renew_now_on_an_active_contract_needs_a_gateway_that_charges_automatically(): void {
 		$contract_id = $this->make_contract();
 		$head        = $this->head( $contract_id );
