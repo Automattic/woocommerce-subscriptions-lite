@@ -79,7 +79,7 @@ add_action(
 		//
 		// TODO: once the engine exposes a version accessor, also compare the
 		// resolved engine version against Lite's floor.
-		if ( ! class_exists( \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Contract::class ) ) {
+		if ( ! class_exists( \Automattic\WooCommerce\SubscriptionsEngine\Package::class ) ) {
 			add_action(
 				'admin_notices',
 				static function (): void {

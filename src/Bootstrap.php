@@ -52,7 +52,7 @@ final class Bootstrap {
 			// own contracts; the engine's due scan only notifies the owner when a contract is
 			// due. Registered on every load so the handler is present for the scan's own
 			// scheduled request, not just interactive ones.
-			\Automattic\WooCommerce\SubscriptionsEngine\Integration\Ownership\ConsumerRegistry::register(
+			\Automattic\WooCommerce\SubscriptionsEngine\Api\Consumers::register(
 				Package::EXTENSION_SLUG,
 				[ 'contract_due_handler' => [ new Lifecycle\ContractDueHandler(), 'handle' ] ]
 			);

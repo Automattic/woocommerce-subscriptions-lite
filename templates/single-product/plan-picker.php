@@ -17,7 +17,7 @@
  * loading.
  *
  * @var WC_Product $product           Product being rendered (simple or variable).
- * @var array<int, \Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\Plan> $plans Resolved plans in display order (never empty).
+ * @var array<int, \Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView> $plans Resolved plans in display order (never empty).
  * @var array<int, array{price_html: string, saves: bool}> $plan_choices Each plan's price HTML and whether it saves, keyed by plan id; empty on a variable product until a variation is shown.
  * @var string     $first_plan_id     Id of the first plan, the one selected at first.
  * @var array{subscribe: string, subscribeAndSave: string} $labels Translated subscription option labels.
