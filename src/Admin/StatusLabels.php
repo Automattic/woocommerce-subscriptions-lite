@@ -17,6 +17,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
@@ -74,6 +75,8 @@ final class StatusLabels {
 				return __( 'Renewal failed', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_NOTE:
 				return __( 'Note', 'woocommerce-subscriptions-lite' );
+			case History::TYPE_ACTION_NEEDED:
+				return __( 'Action needed', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_PERSONAL_DATA_REMOVED:
 				return __( 'Personal data removed', 'woocommerce-subscriptions-lite' );
 			default:
@@ -102,6 +105,8 @@ final class StatusLabels {
 				return __( 'suspension', 'woocommerce-subscriptions-lite' );
 			case Eraser::OPERATION:
 				return __( 'personal data erasure', 'woocommerce-subscriptions-lite' );
+			case PendingOperations::OPERATION:
+				return __( 'completion of an earlier change', 'woocommerce-subscriptions-lite' );
 			default:
 				return __( 'update', 'woocommerce-subscriptions-lite' );
 		}

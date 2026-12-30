@@ -22,6 +22,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration;
 
+use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Payments;
@@ -43,6 +44,10 @@ use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
@@ -685,11 +690,23 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 			$order->set_date_created( (string) $args['date_created'] );
 		}
 		$order->save();
+		$this->append_cycle_of_order( $contract_id, $order, $args );
 
+		return $order;
+	}
+
+	/**
+	 * Append the cycle an order bills to a contract.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param WC_Order             $order       The order.
+	 * @param array<string, mixed> $args        cycle_status (default billed), ends_at_gmt (default one month after
+	 *                                          the cycle start).
+	 */
+	protected function append_cycle_of_order( int $contract_id, WC_Order $order, array $args = [] ): void {
 		$utc        = new DateTimeZone( 'UTC' );
 		$head       = Cycles::get_latest( $contract_id );
 		$starts_at  = null === $head ? new DateTimeImmutable( '2026-01-15 00:00:00', $utc ) : new DateTimeImmutable( $head->get_ends_at_gmt(), $utc );
-		$order_id   = $order->get_id();
 		$cycle_args = [
 			'status'         => (string) ( $args['cycle_status'] ?? CycleStatus::BILLED ),
 			'count'          => null === $head ? 1 : (int) $head->get_count() + 1,
@@ -697,11 +714,10 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 			'ends_at_gmt'    => isset( $args['ends_at_gmt'] ) ? new DateTimeImmutable( (string) $args['ends_at_gmt'], $utc ) : $starts_at->modify( '+1 month' ),
 			'expected_total' => $order->get_total(),
 			'currency'       => 'USD',
-			'order_id'       => $order_id,
+			'order_id'       => $order->get_id(),
 		];
-		$this->add_cycle_with_lock( $contract_id, $cycle_args );
-
-		return $order;
+		$cycle      = $this->add_cycle_with_lock( $contract_id, $cycle_args );
+		$this->assertInstanceOf( CycleView::class, $cycle );
 	}
 
 	/**
@@ -1478,6 +1494,99 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 */
 	protected static function contract_update( string $text = '' ): string {
 		return '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '` .*' . preg_quote( $text, '/' ) . '/s';
+	}
+
+	/**
+	 * Regex for a billing cycle's status change, for {@see self::fail_next_query()}.
+	 */
+	protected static function cycle_update(): string {
+		return '/^UPDATE ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' SET status/';
+	}
+
+	/**
+	 * Regex for the engine's cycle-by-order read (`Contracts::find_cycles_by_order()`), for
+	 * {@see self::fail_next_query()}.
+	 */
+	protected static function cycle_lookup(): string {
+		return '/FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES ), '/' ) . ' WHERE order_id/';
+	}
+
+	/**
+	 * Regex for a change of a stored contract meta value, for {@see self::fail_next_query()}.
+	 */
+	protected static function contract_meta_update(): string {
+		return '/^UPDATE ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACT_META ), '/' ) . ' SET /';
+	}
+
+	/**
+	 * Regex for the deletion of a contract meta value, for {@see self::fail_next_query()}.
+	 */
+	protected static function contract_meta_delete(): string {
+		return '/^DELETE FROM ' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACT_META ), '/' ) . ' /';
+	}
+
+	/**
+	 * An active contract with an unpaid renewal.
+	 *
+	 * @return array{0: int, 1: WC_Order} Contract id, renewal order.
+	 */
+	protected function seed_unpaid_renewal(): array {
+		$customer_id = $this->create_customer();
+		$contract_id = $this->create_contract( $customer_id, [ 'payment_method' => 'cod' ] );
+		$order       = $this->create_renewal_order(
+			$contract_id,
+			$customer_id,
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+
+		return [ $contract_id, $order ];
+	}
+
+	/**
+	 * Suspend the contract and cut the suspension short after the subscription update: its next
+	 * statement matching `$pattern` fails, so the record of the operation stays.
+	 *
+	 * @param int         $contract_id Active contract id.
+	 * @param string|null $pattern     Statement to fail; the history entry's insert when null.
+	 */
+	protected function interrupt_suspension( int $contract_id, ?string $pattern = null ): void {
+		$this->fail_next_query( $pattern ?? self::history_insert() );
+		$suspended = ( new Suspension() )->suspend( $contract_id );
+
+		$this->assertInstanceOf( ContractView::class, $suspended );
+		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertTrue( PendingOperations::has_pending( $contract_id ), 'The suspension is not complete.' );
+	}
+
+	/**
+	 * Leave the record of a suspension that never reached the subscription, as a process that died
+	 * right after storing it does.
+	 *
+	 * @param int $contract_id Contract id.
+	 */
+	protected function leave_unstarted_suspension( int $contract_id ): void {
+		$contract = $this->get_contract( $contract_id );
+		$lock     = $this->hold_lock( $contract_id );
+		PendingOperations::add( PendingOperation::create( Suspension::OPERATION, History::get_actor( $contract ), null, null, $contract->get_next_payment_gmt() ), $lock );
+		$lock->release();
+	}
+
+	/**
+	 * Run the scheduled retry of the contract's pending operation, as Action Scheduler does.
+	 *
+	 * @param int $contract_id Contract id.
+	 */
+	protected function retry_pending_operation( int $contract_id ): void {
+		$user_id = get_current_user_id();
+		wp_set_current_user( 0 );
+		try {
+			do_action( 'woocommerce_subscriptions_lite_finish_operation', $contract_id );
+		} finally {
+			wp_set_current_user( $user_id );
+		}
 	}
 
 	/**

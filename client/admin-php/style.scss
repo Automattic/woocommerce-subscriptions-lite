@@ -189,6 +189,18 @@ $status-pending-cancellation-fg: #b45917;
 	overflow-wrap: anywhere;
 }
 
+/* An "Action needed" entry reads like a wp-admin warning notice. */
+.wc-subs-lite-contract-history-warning {
+
+	td {
+		background: rgba(colors.$alert-yellow, 0.15);
+	}
+
+	td:first-child {
+		border-left: variables.$grid-unit-05 solid colors.$alert-yellow;
+	}
+}
+
 /*
  * Items table: the price, quantity and total columns read compact and
  * right-aligned, like the order-items box on the WooCommerce order edit screen.

@@ -22,11 +22,13 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\BilledItems;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
@@ -150,14 +152,14 @@ final class RenewalProcessor {
 	 * @param int    $expected_cycle_id     Displayed newest cycle id.
 	 * @param string $expected_cycle_status Displayed newest cycle status.
 	 * @param int    $expected_attempt      Displayed manual attempt number.
-	 * @return WC_Order|WP_Error|null The renewal order; a lock conflict when another operation holds
-	 *                                the lock; null when the contract is not renewable now.
+	 * @return WC_Order|WP_Error|null The renewal order; a conflict when another operation holds
+	 *                                the lock or is not finished; null when the contract is not renewable now.
 	 */
 	public function renew_now( int $contract_id, string $expected_status, int $expected_cycle_id, string $expected_cycle_status, int $expected_attempt ) {
 		$lock     = HeldLocks::get( $contract_id );
 		$acquired = null === $lock;
 		if ( $acquired ) {
-			$lock = HeldLocks::acquire( $contract_id, self::OPERATION );
+			$lock = PendingOperations::acquire( $contract_id, self::OPERATION );
 			if ( null === $lock ) {
 				return HeldLocks::get_conflict( $contract_id );
 			}
@@ -214,7 +216,7 @@ final class RenewalProcessor {
 			return ContractStatus::ACTIVE === $status;
 		}
 
-		return in_array( $status, [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true )
+		return SubscriptionStatuses::can_renew( $status )
 			&& CycleStatus::PROCESSING !== $head->get_status()
 			&& Cycles::needs_payment( $head );
 	}

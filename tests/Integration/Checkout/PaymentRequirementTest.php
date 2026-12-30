@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Payments;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
@@ -304,7 +305,7 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 
 	/**
 	 * A pending order owned by `$customer_id` with one line, stamped with a plan or not, and
-	 * optionally created as a Lite renewal order.
+	 * optionally created as the Lite renewal order of a contract's unpaid cycle.
 	 *
 	 * @param int  $customer_id Owning customer.
 	 * @param bool $on_plan     Whether the line carries a plan.
@@ -321,6 +322,9 @@ final class PaymentRequirementTest extends LiteIntegrationTestCase {
 		$order->set_date_paid( null );
 		$order->set_status( 'pending' );
 		$order->save();
+		if ( $is_renewal ) {
+			$this->append_cycle_of_order( $this->create_contract( $customer_id ), $order, [ 'cycle_status' => CycleStatus::PENDING ] );
+		}
 
 		return $order;
 	}

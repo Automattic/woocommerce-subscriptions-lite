@@ -14,6 +14,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\ValidationException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\Eraser;
 use Automattic\WooCommerce\SubscriptionsLite\Privacy\ErasureSetting;
@@ -1009,5 +1010,25 @@ final class EraserTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'woocommerce_subscriptions_lite_privacy_read_failed', $response->get_error_code() );
 		$this->assertTrue( $this->has_logged( 'Privacy erasure: subscriptions could not be read' ) );
 		$this->assertFalse( $this->has_logged( self::EMAIL ) );
+	}
+
+	public function test_erasing_finishes_an_interrupted_suspension_first(): void {
+		$this->set_erasure( true );
+		$contract_id = $this->create_contract( $this->customer_id );
+		$order       = $this->create_renewal_order(
+			$contract_id,
+			$this->customer_id,
+			[
+				'status'       => 'pending',
+				'cycle_status' => 'pending',
+			]
+		);
+		$this->interrupt_suspension( $contract_id );
+
+		$this->erase();
+
+		$this->assertSame( 'cancelled', wc_get_order( $order->get_id() )->get_status() );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ), 'The record, which names a user, is gone.' );
+		$this->assert_erased( $contract_id );
 	}
 }

@@ -26,9 +26,11 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use RuntimeException;
 use Throwable;
@@ -145,7 +147,7 @@ final class Eraser {
 				$eligible[] = $contract->get_id();
 			} elseif ( 1 === $page ) {
 				$response['items_retained'] = true;
-				$response['messages'][]     = self::get_retained_message( $contract->get_id(), ! $erasure_enabled && Cancellation::can_cancel( $contract->get_status() ) );
+				$response['messages'][]     = self::get_retained_message( $contract->get_id(), ! $erasure_enabled && SubscriptionStatuses::can_cancel( $contract->get_status() ) );
 			}
 		}
 
@@ -179,7 +181,7 @@ final class Eraser {
 	 * @param string $status Contract status slug.
 	 */
 	private static function is_erasable( string $status ): bool {
-		return in_array( $status, self::ENDED_STATUSES, true ) || Cancellation::can_cancel( $status );
+		return in_array( $status, self::ENDED_STATUSES, true ) || SubscriptionStatuses::can_cancel( $status );
 	}
 
 	/**
@@ -196,7 +198,7 @@ final class Eraser {
 		$lock = null;
 		$step = 'lock';
 		try {
-			$lock = HeldLocks::acquire( $contract_id, self::OPERATION );
+			$lock = PendingOperations::acquire( $contract_id, self::OPERATION );
 			if ( null === $lock ) {
 				$conflict = HeldLocks::get_conflict( $contract_id );
 				if ( null === $conflict ) {
@@ -204,7 +206,7 @@ final class Eraser {
 				}
 
 				$data = $conflict->get_error_data();
-				self::log_failure( $contract_id, $step, sprintf( 'held by %s', (string) ( $data['operation'] ?? 'unknown' ) ) );
+				self::log_failure( $contract_id, $step, isset( $data['operation'] ) ? sprintf( 'held by %s', (string) $data['operation'] ) : 'another operation is not finished' );
 
 				return self::get_failure( self::get_locked_message( $conflict ) );
 			}
@@ -224,7 +226,7 @@ final class Eraser {
 				];
 			}
 
-			$was_running = Cancellation::can_cancel( $status );
+			$was_running = SubscriptionStatuses::can_cancel( $status );
 			if ( $was_running ) {
 				$step      = 'cancel';
 				$cancelled = ( new Cancellation() )->cancel( $contract_id );

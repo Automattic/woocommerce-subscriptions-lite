@@ -62,6 +62,11 @@ list whenever a diff introduces a predicate a view consults.
   cycle under `Cycles::needs_payment()`. A Processing cycle shows payment in progress
   without a pay link. For a link, `Cycles::get_payable_order()` must also return an
   order for the same customer that still passes `WC_Order::needs_payment()`.
+- **Paying a renewal order.** `Lifecycle\Renewal\RenewalOrderPaymentValidation::is_payable()` decides for the
+  order payment page (the `pay_for_order` capability) and the Store API
+  (`woocommerce_checkout_validate_order_before_payment`), with the statuses in
+  `Contracts\SubscriptionStatuses::can_pay_renewal()`. An order the pay link above offers
+  must pass it.
 - `Plans\ProductPlanResolver::get_plans_for_product()` - which plans a product offers.
   Views: `ProductPage\PlanPicker` and `ProductPage\VariationPlanData`. Sinks:
   `is_plan_applicable_to_product()` in `Cart\AddToCart` (add-to-cart validation and
@@ -77,12 +82,13 @@ list whenever a diff introduces a predicate a view consults.
 - **Merchant actions.** Trace `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`
   through `Admin\RowActionController`. Both screens take their controls from the
   `Admin\PageController::get_*_form()` methods.
-  Compare `get_cancel_form()` with `Lifecycle\Cancellation::can_cancel()` and the admin
+  Compare `get_cancel_form()` with `Contracts\SubscriptionStatuses::can_cancel()` and the admin
   path in `Cancellation::cancel()`.
   Compare `get_suspend_form()` with the locked check in `Lifecycle\Suspension::suspend()`:
-  both use `Suspension::can_suspend()`, which allows Active only. A repeated suspend
+  both use `SubscriptionStatuses::can_suspend()`, which allows Active only. A repeated suspend
   returns the Suspended subscription and records nothing. Suspend and immediate cancel
-  both use `Cancellation::cancel_unpaid_cycle()` to cancel an order that can still be paid.
+  both cancel an order that can still be paid under `Cycles::get_payable_order()`, with
+  `Cancellation::cancel_cycle()` and `Cancellation::cancel_order()`.
   For Renew now, `Admin\PageController::get_renewal_form()` and
   `Lifecycle\Renewal\RenewalProcessor::renew_now()` must apply `can_renew_now()` to the
   latest cycle. Under the lock, check that the submitted contract status, cycle ID,

@@ -3,7 +3,7 @@
  * ContractDueHandler - Lite's answer when the engine reports one of its contracts due.
  *
  * Runs under the dispatcher's contract lock (registered in {@see HeldLocks}): an active contract
- * renews; any other status has its due moment cleared.
+ * renews; any other status has its due moment cleared. An interrupted operation is finished first.
  * A failure is logged and rethrown, so the dispatcher keeps the lock until it expires and the
  * kept due moment redispatches the contract then.
  *
@@ -52,6 +52,22 @@ final class ContractDueHandler {
 		HeldLocks::register( $lock );
 
 		try {
+			if ( PendingOperations::has_pending( $contract_id ) ) {
+				$finished = PendingOperations::finish( $lock );
+				$contract = $finished ? Contracts::get( $contract_id ) : null;
+				if ( null === $contract ) {
+					// Returning, not throwing, lets the dispatcher release the lock and report the contract again.
+					wc_get_logger()->warning(
+						sprintf( 'ContractDueHandler: contract %d does not renew now, because an earlier operation on it could not be completed.', $contract_id ),
+						[
+							'source'      => Package::EXTENSION_SLUG,
+							'contract_id' => $contract_id,
+						]
+					);
+					return;
+				}
+			}
+
 			if ( ContractStatus::ACTIVE === $contract->get_status() ) {
 				( new RenewalProcessor() )->renew( $contract, $due_at, new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) ), $lock );
 				return;

@@ -130,7 +130,14 @@ final class Bootstrap {
 		// every request.
 		Lifecycle\Renewal\Settlement::register();
 
-		// History: an entry written inside any Action Scheduler action is the system's.
+		// Lifecycle: the retry of an operation cut short, run by Action Scheduler.
+		Lifecycle\PendingOperations::register();
+
+		// Payment: refuse to pay a renewal order that no longer bills its subscription, on the
+		// order payment page and through the Store API.
+		Lifecycle\Renewal\RenewalOrderPaymentValidation::register();
+
+		// History: note when an Action Scheduler action runs, to tell the system's entries from a user's.
 		Lifecycle\History::register();
 
 		// My Account renders subscriptions and posts cancellations to the engine.

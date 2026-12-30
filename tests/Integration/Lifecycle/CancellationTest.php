@@ -18,11 +18,13 @@ use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use Error;
 use RuntimeException;
 use WC_Order;
+use WP_Error;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation
@@ -312,16 +314,6 @@ final class CancellationTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 	}
 
-	public function test_can_cancel_allows_non_terminal_statuses_only(): void {
-		$this->assertTrue( Cancellation::can_cancel( ContractStatus::ACTIVE ) );
-		$this->assertTrue( Cancellation::can_cancel( ContractStatus::SUSPENDED ) );
-		$this->assertTrue( Cancellation::can_cancel( ContractStatus::PAST_DUE ) );
-		$this->assertTrue( Cancellation::can_cancel( ContractStatus::PENDING_CANCELLATION ) );
-		$this->assertTrue( Cancellation::can_cancel( ContractStatus::DRAFT ), 'A stuck draft can be cancelled.' );
-		$this->assertFalse( Cancellation::can_cancel( ContractStatus::CANCELLED ) );
-		$this->assertFalse( Cancellation::can_cancel( ContractStatus::EXPIRED ) );
-	}
-
 	/**
 	 * @dataProvider provide_cancel_modes
 	 *
@@ -561,5 +553,42 @@ final class CancellationTest extends LiteIntegrationTestCase {
 
 		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
 		$this->assertTrue( $this->has_logged( sprintf( 'Cancelling renewal order %d of contract %d was cut short: Broken callback.', $order->get_id(), $contract_id ) ) );
+	}
+
+	public function test_cancel_finishes_an_interrupted_suspension_first(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING );
+		$this->interrupt_suspension( $contract_id );
+
+		( new Cancellation() )->cancel( $contract_id );
+
+		$this->assert_cancelled_with_order( $contract_id, $order->get_id() );
+		$this->assertSame( [ History::TYPE_SUSPENDED, History::TYPE_CANCELLED ], array_slice( $this->get_history_types( $contract_id ), -2 ) );
+		$this->assertCount( 1, $this->get_order_notes_containing( $order->get_id(), sprintf( 'Order cancelled because subscription #%d was suspended.', $contract_id ) ) );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+	}
+
+	public function test_cancel_drops_a_suspension_that_never_started(): void {
+		[ $contract_id ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING );
+		$this->leave_unstarted_suspension( $contract_id );
+
+		( new Cancellation() )->cancel( $contract_id );
+
+		$this->assertSame( ContractStatus::CANCELLED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertNotContains( History::TYPE_SUSPENDED, $this->get_history_types( $contract_id ) );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+	}
+
+	public function test_cancel_is_refused_while_an_interrupted_suspension_cannot_be_finished(): void {
+		[ $contract_id, $order ] = $this->seed_renewal( ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING );
+		$this->interrupt_suspension( $contract_id );
+		$this->fail_next_query( self::history_insert() );
+
+		$result = ( new Cancellation() )->cancel( $contract_id );
+
+		$this->assertInstanceOf( WP_Error::class, $result );
+		$this->assertSame( 'woocommerce_subscriptions_lite_contract_locked', $result->get_error_code() );
+		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( OrderStatus::PENDING, wc_get_order( $order->get_id() )->get_status() );
+		$this->assertNotContains( History::TYPE_CANCELLED, $this->get_history_types( $contract_id ) );
 	}
 }

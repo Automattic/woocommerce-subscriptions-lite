@@ -19,8 +19,10 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\PendingOperations;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\PastDue;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
@@ -1201,5 +1203,31 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 				}
 			}
 		}
+	}
+
+	public function test_renew_now_finishes_an_interrupted_suspension_and_charges_nothing(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$head        = Cycles::get_latest( $contract_id );
+		$this->interrupt_suspension( $contract_id );
+
+		$result = ( new RenewalProcessor() )->renew_now( $contract_id, ContractStatus::ACTIVE, $head->get_id(), $head->get_status(), 1 );
+
+		$this->assertNull( $result );
+		$this->assertSame( 0, $this->charge_count() );
+		$this->assertContains( History::TYPE_SUSPENDED, $this->get_history_types( $contract_id ) );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
+	}
+
+	public function test_renew_now_drops_a_suspension_that_never_started_and_renews(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'cod' ] );
+		$this->leave_unstarted_suspension( $contract_id );
+
+		$this->assertTrue( $this->renew_now_as_admin( $contract_id )->is_success() );
+
+		$this->assertSame( 1, $this->charge_count() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+		$this->assertFalse( PendingOperations::has_pending( $contract_id ) );
 	}
 }

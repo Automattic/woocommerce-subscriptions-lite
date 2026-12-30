@@ -3,9 +3,9 @@
  * History meta box - what happened to the subscription, and the "Add note" form.
  *
  * Lists the contract's history entries newest first, a page at a time, read through the engine
- * facade: what happened, when (site time zone), by whom, and a note's text. Lite's labels, note
- * text and actor format apply only to a Lite-owned contract; another owner's entries show their
- * type slug. On a Lite-owned contract, a form below the list posts a merchant note to
+ * facade: what happened, when (site time zone), by whom, and the text of a note or a warning.
+ * Lite's labels, texts and actor format apply only to a Lite-owned contract; another owner's
+ * entries show their type slug. On a Lite-owned contract, a form below the list posts a merchant note to
  * {@see NoteController}, and the note's outcome shows at the top of the box. Degrades to a notice when
  * the read fails.
  *
@@ -22,6 +22,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\HistoryEntryView;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\NoteController;
+use Automattic\WooCommerce\SubscriptionsLite\Admin\OrderLinks;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\StatusLabels;
@@ -45,6 +46,11 @@ final class History {
 	 * Detail-page query arg holding the 1-based history page.
 	 */
 	const PAGE_ARG = 'history_page';
+
+	/**
+	 * Entry types whose payload `text` is shown under the label.
+	 */
+	private const TYPES_WITH_TEXT = [ LifecycleHistory::TYPE_NOTE, LifecycleHistory::TYPE_ACTION_NEEDED ];
 
 	/**
 	 * Element id of the add-note textarea.
@@ -165,28 +171,49 @@ final class History {
 	}
 
 	/**
-	 * Render one entry row; on a Lite-owned contract a note's text sits under its label.
+	 * Render one entry row; on a Lite-owned contract the text of a note or a warning sits under
+	 * its label, and a warning is highlighted.
 	 *
 	 * @param HistoryEntryView $entry   One history entry.
 	 * @param bool             $is_lite Whether the contract is Lite's.
 	 */
 	private static function render_row( HistoryEntryView $entry, bool $is_lite ): void {
 		$payload = $entry->get_payload() ?? [];
-		$note    = $is_lite && LifecycleHistory::TYPE_NOTE === $entry->get_type() && isset( $payload['text'] ) && is_string( $payload['text'] )
+		$text    = $is_lite && in_array( $entry->get_type(), self::TYPES_WITH_TEXT, true ) && isset( $payload['text'] ) && is_string( $payload['text'] )
 			? $payload['text']
 			: null;
+
+		$is_warning = $is_lite && LifecycleHistory::TYPE_ACTION_NEEDED === $entry->get_type();
+		$order_id   = $is_warning && isset( $payload['order_id'] ) ? (int) $payload['order_id'] : 0;
 		?>
-		<tr>
+		<tr<?php echo $is_warning ? ' class="wc-subs-lite-contract-history-warning"' : ''; ?>>
 			<td><?php echo esc_html( self::get_date_label( $entry->get_date_created_gmt() ) ); ?></td>
 			<td>
 				<?php echo esc_html( $is_lite ? StatusLabels::history_type_label( $entry->get_type() ) : $entry->get_type() ); ?>
-				<?php if ( null !== $note ) : ?>
-					<p class="wc-subs-lite-contract-history-note"><?php echo nl2br( esc_html( $note ) ); ?></p>
+				<?php if ( null !== $text ) : ?>
+					<p class="wc-subs-lite-contract-history-note"><?php echo self::get_text_html( $text, $order_id ); // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- escaped by the method. ?></p>
 				<?php endif; ?>
 			</td>
 			<td><?php echo esc_html( $is_lite ? self::get_actor_label( $payload['actor'] ?? null ) : Formatter::PLACEHOLDER ); ?></td>
 		</tr>
 		<?php
+	}
+
+	/**
+	 * An entry's text as escaped HTML, with line breaks and a link on the number of the order it names.
+	 *
+	 * @param string $text     The stored text.
+	 * @param int    $order_id The order, or 0 for none.
+	 */
+	private static function get_text_html( string $text, int $order_id ): string {
+		$html = nl2br( esc_html( $text ) );
+		if ( $order_id <= 0 ) {
+			return $html;
+		}
+
+		$link = sprintf( '<a href="%s">#%d</a>', esc_url( OrderLinks::edit_url( $order_id ) ), $order_id );
+
+		return (string) preg_replace( '/#' . $order_id . '\b/', $link, $html, 1 );
 	}
 
 	/**

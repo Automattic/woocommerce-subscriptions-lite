@@ -19,12 +19,9 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Throwable;
 
@@ -182,7 +179,7 @@ final class PageController {
 	 */
 	public static function get_renewal_form( ContractView $contract ): string {
 		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug()
-			|| ! in_array( $contract->get_status(), [ ContractStatus::ACTIVE, ContractStatus::PAST_DUE ], true ) ) {
+			|| ! SubscriptionStatuses::can_renew( $contract->get_status() ) ) {
 			return '';
 		}
 
@@ -211,7 +208,7 @@ final class PageController {
 	 * @param ContractView $contract Subscription on the list or detail screen.
 	 */
 	public static function get_suspend_form( ContractView $contract ): string {
-		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug() || ! Suspension::can_suspend( $contract->get_status() ) ) {
+		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug() || ! SubscriptionStatuses::can_suspend( $contract->get_status() ) ) {
 			return '';
 		}
 
@@ -235,7 +232,7 @@ final class PageController {
 		$status = $contract->get_status();
 		if ( Package::EXTENSION_SLUG !== $contract->get_extension_slug()
 			|| ! isset( SubscriptionStatuses::get_labels()[ $status ] )
-			|| ! Cancellation::can_cancel( $status ) ) {
+			|| ! SubscriptionStatuses::can_cancel( $status ) ) {
 			return '';
 		}
 
