@@ -16,7 +16,9 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\History;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History as LifecycleHistory;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementRecord;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\TermsAgreement\AgreementRecordTest;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\History
@@ -70,6 +72,86 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( '<script>', $html );
 		$this->assertStringContainsString( '&lt;script&gt;alert(1)&lt;/script&gt;<br />', $html );
 		$this->assertStringContainsString( 'Second line &amp; more', $html );
+	}
+
+	public function test_an_agreement_entry_opens_the_record_as_the_customer_saw_it(): void {
+		$contract_id = $this->seed_contract();
+		$order       = wc_create_order();
+		$this->set_store_timezone( 'Europe/Berlin' );
+		update_option( 'date_format', 'Y-m-d' );
+		update_option( 'time_format', 'H:i' );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_AGREEMENT, AgreementRecordTest::payload( [ 'order_id' => $order->get_id() ] ), LifecycleHistory::ROLE_CUSTOMER, 1 );
+
+		$html = $this->render_box( $contract_id );
+
+		$this->assertStringContainsString( 'Subscription terms agreed', $html );
+		$this->assertStringContainsString( '<details class="wc-subs-lite-agreement-record">', $html );
+		$this->assertStringContainsString( '<dt>Agreed on</dt>', $html );
+		$this->assertStringContainsString( '<dd>2026-01-15 11:30</dd>', $html, 'The moment of the agreement, in the site time zone.' );
+		$this->assertStringContainsString( '<dd>Checkout</dd>', $html );
+		$this->assertMatchesRegularExpression( sprintf( '~<dd><a href="[^"]*page=wc-orders[^"]*id=%1$d">#%1$d</a></dd>~', $order->get_id() ), $html );
+		$this->assertStringContainsString( '<dd>Selecting the order button &quot;Pay now&quot;</dd>', $html );
+		$this->assertStringContainsString( '<dd>Setting off; the agreement sentence was shown instead</dd>', $html );
+		$this->assertStringContainsString( '<dd>$18.00 / month</dd>', $html );
+		$this->assertStringContainsString( '<dd>February 15, 2026</dd>', $html );
+		$this->assertStringNotContainsString( 'Length shown', $html, 'No end, no length.' );
+		$this->assertStringContainsString( '<p>Your cart renews. You can cancel any time from <a href="https://example.com/my-account/subscriptions/">your account</a>.</p>', $html, 'The texts as shown, links included.' );
+		$this->assertStringContainsString( '<p>By selecting Pay now, you expressly agree to these charges.</p>', $html );
+		$this->assertStringContainsString( '<td>Customer</td>', $html );
+	}
+
+	public function test_an_agreement_without_a_reported_label_or_with_an_end_says_so(): void {
+		$contract_id = $this->seed_contract();
+		$this->add_entry(
+			$contract_id,
+			LifecycleHistory::TYPE_AGREEMENT,
+			AgreementRecordTest::payload(
+				[
+					'agreed_by.label_from_page' => false,
+					'summary.max_cycles'        => 12,
+					'summary.final_payment_gmt' => '2027-01-15 10:30:00',
+					'summary.shown.length'      => '12 payments, last one on January 15, 2027',
+				]
+			)
+		);
+
+		$html = $this->render_box( $contract_id );
+
+		$this->assertStringContainsString( 'labelled &quot;Pay now&quot; by the store (the page did not report the label it showed)', $html );
+		$this->assertStringContainsString( '<dt>Length shown</dt>', $html );
+		$this->assertStringContainsString( '<dd>12 payments, last one on January 15, 2027</dd>', $html );
+		$this->assertStringContainsString( '<dd>-</dd>', $html, 'An order the record is not tied to.' );
+	}
+
+	public function test_an_agreement_that_cannot_be_read_says_so_without_its_content(): void {
+		$contract_id = $this->seed_contract();
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_AGREEMENT, AgreementRecordTest::payload( [ 'page' => '<b>somewhere</b>' ] ) );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_AGREEMENT, AgreementRecordTest::payload( [ 'schema_version' => AgreementRecord::SCHEMA_VERSION + 1 ] ) );
+
+		$html = $this->render_box( $contract_id );
+
+		$this->assertStringContainsString( 'This record could not be read.', $html );
+		$this->assertStringContainsString( 'This record was saved by a newer version of the plugin and cannot be shown by this one.', $html );
+		$this->assertStringNotContainsString( '<details', $html );
+		$this->assertStringNotContainsString( 'somewhere', $html );
+	}
+
+	public function test_an_agreement_of_another_extension_shows_its_slug_only(): void {
+		$contract_id = $this->seed_foreign_contract( 1 );
+		$entry       = Contracts::add_history_entry(
+			$contract_id,
+			[
+				'extension_slug' => self::FOREIGN_EXTENSION_SLUG,
+				'type'           => LifecycleHistory::TYPE_AGREEMENT,
+				'payload'        => AgreementRecordTest::payload(),
+			]
+		);
+		$this->assertNotNull( $entry );
+
+		$html = $this->render_box( $contract_id );
+
+		$this->assertStringNotContainsString( '<details', $html );
+		$this->assertStringNotContainsString( 'Pay now', $html );
 	}
 
 	public function test_a_text_on_an_entry_that_is_not_a_note_is_not_shown(): void {

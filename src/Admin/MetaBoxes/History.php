@@ -3,9 +3,9 @@
  * History meta box - what happened to the subscription, and the "Add note" form.
  *
  * Lists the contract's history entries newest first, a page at a time, read through the engine
- * facade: what happened, when (site time zone), by whom, and a note's text. Lite's labels, note
- * text and actor format apply only to a Lite-owned contract; another owner's entries show their
- * type slug. On a Lite-owned contract, a form below the list posts a merchant note to
+ * facade: what happened, when (site time zone), by whom, and a note's text or an agreement's
+ * record ({@see AgreementRecordDetails}). Lite's labels, note text, record and actor format apply
+ * only to a Lite-owned contract; another owner's entries show their type slug. On a Lite-owned contract, a form below the list posts a merchant note to
  * {@see NoteController}, and the note's outcome shows at the top of the box. Degrades to a notice when
  * the read fails.
  *
@@ -24,6 +24,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\NoteController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
+use Automattic\WooCommerce\SubscriptionsLite\Admin\Formatting;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\StatusLabels;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History as LifecycleHistory;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -165,7 +166,8 @@ final class History {
 	}
 
 	/**
-	 * Render one entry row; on a Lite-owned contract a note's text sits under its label.
+	 * Render one entry row; on a Lite-owned contract a note's text, or an agreement's record, sits
+	 * under its label.
 	 *
 	 * @param HistoryEntryView $entry   One history entry.
 	 * @param bool             $is_lite Whether the contract is Lite's.
@@ -183,6 +185,9 @@ final class History {
 				<?php if ( null !== $note ) : ?>
 					<p class="wc-subs-lite-contract-history-note"><?php echo nl2br( esc_html( $note ) ); ?></p>
 				<?php endif; ?>
+				<?php if ( $is_lite && LifecycleHistory::TYPE_AGREEMENT === $entry->get_type() ) : ?>
+					<?php AgreementRecordDetails::output( $payload ); ?>
+				<?php endif; ?>
 			</td>
 			<td><?php echo esc_html( $is_lite ? self::get_actor_label( $payload['actor'] ?? null ) : Formatter::PLACEHOLDER ); ?></td>
 		</tr>
@@ -195,12 +200,7 @@ final class History {
 	 * @param string $gmt GMT `Y-m-d H:i:s`.
 	 */
 	private static function get_date_label( string $gmt ): string {
-		$timestamp = strtotime( $gmt . ' UTC' );
-		if ( false === $timestamp ) {
-			return Formatter::PLACEHOLDER;
-		}
-
-		return (string) wp_date( wc_date_format() . ' ' . wc_time_format(), $timestamp );
+		return Formatting::date_time( $gmt );
 	}
 
 	/**

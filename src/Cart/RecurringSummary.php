@@ -108,10 +108,31 @@ final class RecurringSummary {
 	}
 
 	/**
+	 * Billing terms saved on the subscription's cart line.
+	 */
+	public function get_billing_terms(): BillingTerms {
+		return $this->terms;
+	}
+
+	/**
+	 * The first renewal, as a UTC moment.
+	 */
+	public function get_first_renewal(): DateTimeImmutable {
+		return $this->terms->get_first_renewal_from( $this->start );
+	}
+
+	/**
+	 * The last payment of a fixed-length subscription, as a UTC moment; null when it has no end.
+	 */
+	public function get_final_payment(): ?DateTimeImmutable {
+		return $this->terms->get_final_payment_from( $this->start );
+	}
+
+	/**
 	 * Date of the first renewal in the store's format and time zone.
 	 */
 	public function get_first_renewal_date(): string {
-		return self::format_date( $this->terms->get_first_renewal_from( $this->start ) );
+		return self::format_date( $this->get_first_renewal() );
 	}
 
 	/**
@@ -123,7 +144,7 @@ final class RecurringSummary {
 		if ( null === $payments ) {
 			return '';
 		}
-		$final_payment = $this->terms->get_final_payment_from( $this->start );
+		$final_payment = $this->get_final_payment();
 		if ( null === $final_payment ) {
 			/* translators: %d: number of payments. */
 			return sprintf( _n( '%d payment', '%d payments', $payments, 'woocommerce-subscriptions-lite' ), $payments );

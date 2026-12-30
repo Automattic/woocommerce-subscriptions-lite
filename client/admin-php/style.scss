@@ -190,6 +190,46 @@ $status-pending-cancellation-fg: #b45917;
 }
 
 /*
+ * History box: the record of an agreement opens under its row; the facts in
+ * two columns, then the texts as the customer saw them.
+ */
+.wc-subs-lite-agreement-record {
+	margin-top: variables.$grid-unit-05;
+
+	summary {
+		cursor: pointer;
+	}
+}
+
+.wc-subs-lite-agreement-record-facts {
+	display: grid;
+	grid-template-columns: max-content 1fr;
+	gap: variables.$grid-unit-05 variables.$grid-unit-15;
+	margin: variables.$grid-unit-10 0;
+
+	dt {
+		font-weight: 600;
+	}
+
+	dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+}
+
+.wc-subs-lite-agreement-record-texts {
+	display: grid;
+	gap: variables.$grid-unit-05;
+	padding: variables.$grid-unit-10 variables.$grid-unit-15;
+	border-left: 4px solid colors.$gray-300;
+	overflow-wrap: anywhere;
+
+	p {
+		margin: 0;
+	}
+}
+
+/*
  * Items table: the price, quantity and total columns read compact and
  * right-aligned, like the order-items box on the WooCommerce order edit screen.
  */
