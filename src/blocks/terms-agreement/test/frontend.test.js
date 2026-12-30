@@ -70,6 +70,7 @@ describe( 'terms agreement block', () => {
 		);
 
 	beforeEach( () => {
+		mockSetElement.mockClear();
 		container = document.createElement( 'div' );
 		root = createRoot( container );
 	} );

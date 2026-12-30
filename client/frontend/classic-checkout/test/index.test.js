@@ -10,7 +10,7 @@ jest.mock(
 	'jquery',
 	// Only these two are used; the events are WooCommerce's.
 	() => ( element ) => ( {
-		trigger: ( event ) => mockTrigger( element, event ),
+		trigger: ( event ) => mockTrigger( element, event, element.checked ),
 		on: ( events, handler ) =>
 			events.split( ' ' ).forEach( ( event ) => {
 				( mockHandlers[ event ] ??= [] ).push( handler );
@@ -104,7 +104,7 @@ describe( 'agreement checkbox', () => {
 		getCheckbox().click();
 		refresh();
 		expect( mockTrigger.mock.calls ).toEqual( [
-			[ getCheckbox(), 'validate' ],
+			[ getCheckbox(), 'validate', true ],
 		] );
 	} );
 

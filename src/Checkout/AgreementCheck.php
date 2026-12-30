@@ -38,12 +38,6 @@ final class AgreementCheck {
 	private const ERROR_CODE = 'woocommerce_subscriptions_lite_agreement_required';
 
 	/**
-	 * Namespace of the block's data in the checkout request. WooCommerce keeps one schema per
-	 * namespace, and {@see PlanTermsCheck} registers the one of the plugin's own.
-	 */
-	private const REQUEST_NAMESPACE = TermsAgreementBlock::INTEGRATION_NAME;
-
-	/**
 	 * Wire the hooks. Called once from the Lite bootstrap.
 	 */
 	public static function register(): void {
@@ -55,7 +49,8 @@ final class AgreementCheck {
 			woocommerce_store_api_register_endpoint_data(
 				[
 					'endpoint'        => CheckoutSchema::IDENTIFIER,
-					'namespace'       => self::REQUEST_NAMESPACE,
+					// Not the plugin's own: WooCommerce keeps one schema per namespace, and PlanTermsCheck registers that one.
+					'namespace'       => TermsAgreementBlock::INTEGRATION_NAME,
 					'schema_callback' => [ $instance, 'get_checkout_schema' ],
 					'schema_type'     => ARRAY_A,
 				]
@@ -116,7 +111,7 @@ final class AgreementCheck {
 		}
 
 		// WooCommerce turns a missing value into null.
-		$is_checked = $request['extensions'][ self::REQUEST_NAMESPACE ]['checkbox_checked'] ?? null;
+		$is_checked = $request['extensions'][ TermsAgreementBlock::INTEGRATION_NAME ]['checkbox_checked'] ?? null;
 		if ( false === $is_checked ) {
 			$refusal = new RouteException( self::ERROR_CODE, self::get_message(), 400 );
 			throw $refusal;

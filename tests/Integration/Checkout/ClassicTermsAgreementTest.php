@@ -162,6 +162,7 @@ final class ClassicTermsAgreementTest extends LiteIntegrationTestCase {
 
 		$label = $xpath->query( 'ancestor::label', $checkbox )->item( 0 );
 		$this->assertStringContainsString( 'I agree to the terms: Place order.', $xpath->evaluate( 'string(.)', $label ) );
+		$this->assertSame( 'Place order', $xpath->evaluate( 'string(.//span[@class="wc-subscriptions-lite-order-button-label"])', $label ), 'The script updates the button name in this element.' );
 		$this->assertSame( 'https://example.com/terms', $xpath->query( './/a', $label )->item( 0 )->getAttribute( 'href' ) );
 		$this->assertStringStartsWith( 'It renews.', trim( $xpath->evaluate( 'string(.)', $terms ) ) );
 		$this->assertStringNotContainsString( 'you expressly agree', $xpath->evaluate( 'string(.)', $terms ) );
