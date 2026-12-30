@@ -27,6 +27,8 @@ final class TermsAgreementTextsTest extends LiteIntegrationTestCase {
 		);
 		$this->assertSame( 'By selecting [order_button], you expressly agree to these charges.', TermsAgreementTexts::get( TermsAgreementTexts::AGREEMENT_SENTENCE ) );
 		$this->assertSame( 'Renews automatically. Cancel anytime.', TermsAgreementTexts::get( TermsAgreementTexts::RENEWAL_LINE ) );
+		$this->assertSame( 'By continuing with your payment, you agree to the future charges shown on this page. [cancellation_instructions]', TermsAgreementTexts::get( TermsAgreementTexts::EXPRESS_AGREEMENT ) );
+		$this->assertSame( 'This is a subscription. By continuing with your payment, you agree to be charged the price shown on this page, at the frequency shown, until you cancel. [cancellation_instructions]', TermsAgreementTexts::get( TermsAgreementTexts::PRODUCT_PAGE_AGREEMENT ) );
 		$this->assertSame( TermsAgreementTexts::get_ids(), array_keys( TermsAgreementTexts::get_defaults() ) );
 	}
 

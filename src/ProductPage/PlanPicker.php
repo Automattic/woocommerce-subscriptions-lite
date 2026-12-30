@@ -165,22 +165,28 @@ final class PlanPicker {
 		wp_interactivity_state(
 			self::STORE_NAMESPACE,
 			[
-				'isOneTime'      => static function (): bool {
+				'isOneTime'         => static function (): bool {
 					$context = wp_interactivity_get_context();
 
 					return 'one-time' === ( $context['mode'] ?? '' );
 				},
-				'isPickerHidden' => static function (): bool {
+				'isPickerHidden'    => static function (): bool {
 					$context = wp_interactivity_get_context();
 
 					return ! empty( $context['isVariable'] ) && empty( $context['variationChosen'] );
 				},
-				'isFixedLength'  => static function (): bool {
+				// The express payment agreement under the form, as the server painted it.
+				'isAgreementHidden' => static function (): bool {
+					$context = wp_interactivity_get_context();
+
+					return ! empty( $context['initiallyHidden'] );
+				},
+				'isFixedLength'     => static function (): bool {
 					$context = wp_interactivity_get_context();
 
 					return in_array( $context['planId'] ?? '', (array) ( $context['fixedLengthPlanIds'] ?? [] ), true );
 				},
-				'subscribeLabel' => static function (): string {
+				'subscribeLabel'    => static function (): string {
 					$context = wp_interactivity_get_context();
 
 					return self::get_subscribe_label(

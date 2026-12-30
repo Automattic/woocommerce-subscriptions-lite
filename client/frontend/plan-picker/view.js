@@ -12,6 +12,10 @@
  * HTML into the price element: every price marker of a simple product, or
  * the variation price in a variable product's form. It exposes no events or
  * filters.
+ *
+ * It also tells the express payment agreement under the form, which lives
+ * outside the picker, whether a subscription is selected: `state.subscribing`
+ * holds that per product, and the agreement's `isAgreementHidden` reads it.
  */
 
 import { getContext, getElement, store } from '@wordpress/interactivity';
@@ -57,10 +61,41 @@ function writePrice( picker, context ) {
 	} );
 }
 
-store( 'woocommerce-subscriptions-lite/plan-picker', {
+/**
+ * Publish whether the picker's product has a subscription selected: the
+ * subscribe option, and on a variable product a variation shown.
+ *
+ * @param {Element} picker  The picker's fieldset.
+ * @param {Object}  context The picker's context.
+ */
+function publishSubscribing( picker, context ) {
+	const productId = picker?.getAttribute( 'data-wcsl-product-id' );
+	if ( ! productId ) {
+		return;
+	}
+	state.subscribing[ productId ] =
+		context.mode !== 'one-time' &&
+		( ! context.isVariable || context.variationChosen );
+}
+
+const { state } = store( 'woocommerce-subscriptions-lite/plan-picker', {
 	state: {
+		/** Whether a subscription is selected, by product id; unset until the picker runs. */
+		subscribing: {},
 		get isOneTime() {
 			return getContext().mode === 'one-time';
+		},
+		/**
+		 * Whether the express payment agreement of a product is hidden: until
+		 * its picker runs, as the server painted it; then whenever no
+		 * subscription is selected.
+		 */
+		get isAgreementHidden() {
+			const { productId, initiallyHidden } = getContext();
+			const subscribing = state.subscribing[ productId ];
+			return subscribing === undefined
+				? Boolean( initiallyHidden )
+				: ! subscribing;
 		},
 		/**
 		 * Variable products keep the whole picker hidden until a variation is
@@ -95,6 +130,7 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 			const context = getContext();
 			context.mode = ref.value;
 			writePrice( getPicker( ref ), context );
+			publishSubscribing( getPicker( ref ), context );
 		},
 		setPlan() {
 			const { ref } = getElement();
@@ -123,6 +159,7 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 		 */
 		initPriceBridge() {
 			const { ref } = getElement();
+			publishSubscribing( ref, getContext() );
 			const productId = ref.getAttribute( 'data-wcsl-product-id' );
 			if ( ! productId ) {
 				return;
@@ -166,10 +203,12 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 
 			const context = getContext();
 			const $form = window.jQuery( form );
+			publishSubscribing( ref, context );
 
 			$form.on( 'show_variation.wcslPlanPicker', ( _, variation ) => {
 				context.variationChosen = true;
 				context.plans = variation?.subscriptions_lite?.plans || {};
+				publishSubscribing( ref, context );
 
 				const oneTimeHtml = variation?.price_html || '';
 				const element = form.querySelector(
@@ -192,6 +231,7 @@ store( 'woocommerce-subscriptions-lite/plan-picker', {
 					context.variationChosen = false;
 					context.plans = {};
 					priceTargets.delete( ref );
+					publishSubscribing( ref, context );
 				}
 			);
 

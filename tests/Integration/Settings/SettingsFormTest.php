@@ -23,7 +23,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
 
-	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'renewal_line' ];
+	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'express_agreement', 'renewal_line', 'product_page_agreement' ];
 
 	public function set_up(): void {
 		parent::set_up();
@@ -87,6 +87,8 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['disclosure']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_sentence']['description'] );
 		$this->assertStringContainsString( 'Placeholders: [cancellation_instructions], ', $fields['renewal_line']['description'], 'The product page has no order button.' );
+		$this->assertStringContainsString( 'Placeholders: [cancellation_instructions], ', $fields['express_agreement']['description'], 'An express button has no label to fill in.' );
+		$this->assertStringContainsString( 'Placeholders: [cancellation_instructions], ', $fields['product_page_agreement']['description'] );
 	}
 
 	public function test_every_listed_placeholder_is_filled_in(): void {

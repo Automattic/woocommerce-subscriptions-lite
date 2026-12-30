@@ -143,12 +143,32 @@ final class SettingsForm {
 					),
 				],
 				[
+					'id'          => TermsAgreementTexts::EXPRESS_AGREEMENT,
+					'type'        => 'text',
+					'label'       => __( 'Express payment agreement', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: %s: list of placeholders. */
+						__( 'Shown beside express payment buttons (Apple Pay, Google Pay and similar) in the cart and at checkout. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
+						self::PRODUCT_PAGE_PLACEHOLDERS
+					),
+				],
+				[
 					'id'          => TermsAgreementTexts::RENEWAL_LINE,
 					'type'        => 'text',
 					'label'       => __( 'Product page renewal line', 'woocommerce-subscriptions-lite' ),
 					'description' => sprintf(
 						/* translators: %s: list of placeholders. */
 						__( 'Shown under the plan options on the product page. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
+						self::PRODUCT_PAGE_PLACEHOLDERS
+					),
+				],
+				[
+					'id'          => TermsAgreementTexts::PRODUCT_PAGE_AGREEMENT,
+					'type'        => 'text',
+					'label'       => __( 'Product page express payment agreement', 'woocommerce-subscriptions-lite' ),
+					'description' => sprintf(
+						/* translators: %s: list of placeholders. */
+						__( 'Shown under express payment buttons on the product page while a subscription is selected. Placeholders: %s.', 'woocommerce-subscriptions-lite' ),
 						self::PRODUCT_PAGE_PLACEHOLDERS
 					),
 				],

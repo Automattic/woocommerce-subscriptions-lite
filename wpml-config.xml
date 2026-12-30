@@ -3,6 +3,8 @@
 		<key name="woocommerce_subscriptions_lite_cancellation_instructions" />
 		<key name="woocommerce_subscriptions_lite_disclosure" />
 		<key name="woocommerce_subscriptions_lite_agreement_sentence" />
+		<key name="woocommerce_subscriptions_lite_express_agreement" />
 		<key name="woocommerce_subscriptions_lite_renewal_line" />
+		<key name="woocommerce_subscriptions_lite_product_page_agreement" />
 	</admin-texts>
 </wpml-config>

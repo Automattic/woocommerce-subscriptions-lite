@@ -101,6 +101,8 @@ final class Bootstrap {
 		// subscription terms to the Checkout block.
 		Cart\Blocks\StoreApiExtension::register();
 		Cart\Blocks\Integration::register();
+		Cart\Blocks\ExpressPaymentBlock::register();
+		TermsAgreement\ExpressAgreementDisplay::register();
 		Checkout\Blocks\TermsAgreementBlock::register();
 
 		// Checkout: refuse an order on terms that changed since the page showed them, and save

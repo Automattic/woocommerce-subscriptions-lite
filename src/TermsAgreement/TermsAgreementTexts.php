@@ -28,6 +28,10 @@ final class TermsAgreementTexts {
 
 	public const RENEWAL_LINE = 'renewal_line';
 
+	public const EXPRESS_AGREEMENT = 'express_agreement';
+
+	public const PRODUCT_PAGE_AGREEMENT = 'product_page_agreement';
+
 	private const OPTION_PREFIX = 'woocommerce_subscriptions_lite_';
 
 	/**
@@ -36,7 +40,7 @@ final class TermsAgreementTexts {
 	 * @return string[]
 	 */
 	public static function get_ids(): array {
-		return [ self::CANCELLATION_INSTRUCTIONS, self::DISCLOSURE, self::AGREEMENT_SENTENCE, self::RENEWAL_LINE ];
+		return [ self::CANCELLATION_INSTRUCTIONS, self::DISCLOSURE, self::AGREEMENT_SENTENCE, self::EXPRESS_AGREEMENT, self::RENEWAL_LINE, self::PRODUCT_PAGE_AGREEMENT ];
 	}
 
 	/**
@@ -55,7 +59,11 @@ final class TermsAgreementTexts {
 			self::DISCLOSURE                => __( 'Your cart contains an automatically renewing subscription. You\'ll be charged the recurring amount shown automatically until the subscription ends or you cancel. [cancellation_instructions]', 'woocommerce-subscriptions-lite' ),
 			/* translators: Keep [order_button] as it is. It becomes the label of the button that places the order. */
 			self::AGREEMENT_SENTENCE        => __( 'By selecting [order_button], you expressly agree to these charges.', 'woocommerce-subscriptions-lite' ),
+			/* translators: Keep [cancellation_instructions] as it is. It becomes the sentence that says how to cancel. */
+			self::EXPRESS_AGREEMENT         => __( 'By continuing with your payment, you agree to the future charges shown on this page. [cancellation_instructions]', 'woocommerce-subscriptions-lite' ),
 			self::RENEWAL_LINE              => __( 'Renews automatically. Cancel anytime.', 'woocommerce-subscriptions-lite' ),
+			/* translators: Keep [cancellation_instructions] as it is. It becomes the sentence that says how to cancel. */
+			self::PRODUCT_PAGE_AGREEMENT    => __( 'This is a subscription. By continuing with your payment, you agree to be charged the price shown on this page, at the frequency shown, until you cancel. [cancellation_instructions]', 'woocommerce-subscriptions-lite' ),
 		];
 
 		if ( $is_switched ) {

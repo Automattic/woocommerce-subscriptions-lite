@@ -11,7 +11,8 @@ jest.mock(
 	() => ( {
 		getContext: jest.fn(),
 		getElement: jest.fn(),
-		store: jest.fn(),
+		// The real store returns the merged store; its state is what the module's getters read.
+		store: jest.fn( ( namespace, definition ) => definition ),
 	} ),
 	{ virtual: true }
 );
@@ -363,4 +364,103 @@ describe( 'variable product', () => {
 			expect( price.innerHTML ).toBe( 'cleared' );
 		}
 	);
+} );
+
+describe( 'express payment agreement', () => {
+	let picker;
+	let context;
+
+	beforeEach( () => {
+		document.body.innerHTML = `
+			<fieldset class="wc-subscriptions-lite-plan-picker" data-wcsl-product-id="7">
+				<input type="radio" value="one-time" />
+				<input type="radio" value="subscribe" />
+			</fieldset>`;
+		picker = document.querySelector( 'fieldset' );
+		context = {
+			mode: 'one-time',
+			isVariable: false,
+			variationChosen: true,
+			plans: {},
+			planId: '1',
+			labels,
+			fixedLengthPlanIds: [],
+		};
+		state.subscribing = {};
+	} );
+
+	const agreement = ( productId, initiallyHidden ) => ( {
+		productId,
+		initiallyHidden,
+	} );
+
+	it( 'stays as the server painted it until the picker runs', () => {
+		expect(
+			run( () => state.isAgreementHidden, agreement( '7', true ) )
+		).toBe( true );
+		expect(
+			run( () => state.isAgreementHidden, agreement( '7', false ) )
+		).toBe( false );
+	} );
+
+	it( 'follows the selected option of its product once the picker runs', () => {
+		run( callbacks.initPriceBridge, context, picker );
+		expect(
+			run( () => state.isAgreementHidden, agreement( '7', false ) )
+		).toBe( true );
+
+		const [ , subscribe ] = picker.querySelectorAll( 'input' );
+		subscribe.checked = true;
+		run( actions.setMode, context, subscribe );
+		expect(
+			run( () => state.isAgreementHidden, agreement( '7', true ) )
+		).toBe( false );
+
+		expect(
+			run( () => state.isAgreementHidden, agreement( '8', true ) )
+		).toBe( true );
+	} );
+
+	it( 'hides the agreement of a variable product until a variation is shown', () => {
+		const handlers = {};
+		window.jQuery = jest.fn( () => ( {
+			on: ( events, handler ) =>
+				events.split( ' ' ).forEach( ( event ) => {
+					handlers[ event.split( '.' )[ 0 ] ] = handler;
+				} ),
+			off: jest.fn(),
+			trigger: jest.fn(),
+		} ) );
+		document.body.innerHTML = `
+			<form class="variations_form">
+				<fieldset class="wc-subscriptions-lite-plan-picker" data-wcsl-product-id="9"></fieldset>
+			</form>`;
+		const variablePicker = document.querySelector( 'fieldset' );
+		const variableContext = {
+			...context,
+			mode: 'subscribe',
+			isVariable: true,
+			variationChosen: false,
+		};
+
+		run( callbacks.initVariationBridge, variableContext, variablePicker );
+		expect(
+			run( () => state.isAgreementHidden, agreement( '9', true ) )
+		).toBe( true );
+
+		handlers.show_variation(
+			{},
+			{ price_html: '', subscriptions_lite: { plans: {} } }
+		);
+		expect(
+			run( () => state.isAgreementHidden, agreement( '9', true ) )
+		).toBe( false );
+
+		handlers.reset_data();
+		expect(
+			run( () => state.isAgreementHidden, agreement( '9', false ) )
+		).toBe( true );
+
+		delete window.jQuery;
+	} );
 } );
