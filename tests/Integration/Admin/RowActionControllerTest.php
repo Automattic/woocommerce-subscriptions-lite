@@ -27,6 +27,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use DateTimeImmutable;
+use DateTimeZone;
 use RuntimeException;
 use WC_Order;
 use WP_HTML_Tag_Processor;
@@ -158,6 +160,7 @@ final class RowActionControllerTest extends LiteIntegrationTestCase {
 
 	public function test_renew_now_reports_a_manual_renewal_order_as_awaiting_payment(): void {
 		$contract_id = $this->create_contract( $this->create_customer(), [ 'payment_method' => 'bacs' ] );
+		$this->assertSame( 1, $this->run_due_dispatch( new DateTimeImmutable( 'now', new DateTimeZone( 'UTC' ) ) ) );
 
 		$result = $this->renew_now_as_admin( $contract_id );
 

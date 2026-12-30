@@ -220,7 +220,8 @@ final class PageController {
 			$contract,
 			__( 'Suspend', 'woocommerce-subscriptions-lite' ),
 			'button-link',
-			__( 'This suspends the subscription immediately. It will not renew while it is suspended.', 'woocommerce-subscriptions-lite' ),
+			/* translators: %d: subscription number. */
+			sprintf( __( 'This suspends subscription #%d immediately. It will not renew while it is suspended.', 'woocommerce-subscriptions-lite' ), $contract->get_id() ),
 			__( 'Suspend subscription', 'woocommerce-subscriptions-lite' )
 		);
 	}
@@ -244,7 +245,8 @@ final class PageController {
 			$contract,
 			__( 'Cancel', 'woocommerce-subscriptions-lite' ),
 			'button-link wc-subs-lite-cancel-link',
-			__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' ),
+			/* translators: %d: subscription number. */
+			sprintf( __( 'Cancel subscription #%d immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' ), $contract->get_id() ),
 			__( 'Cancel subscription', 'woocommerce-subscriptions-lite' )
 		);
 	}
@@ -267,7 +269,8 @@ final class PageController {
 	}
 
 	/**
-	 * Self-contained POST form for a state change on the list or detail screen.
+	 * Self-contained POST form for a state change on the list or detail screen. The button's
+	 * accessible name adds the subscription number, since every list row repeats the label.
 	 *
 	 * @param string         $action         One of the ACTION_* constants.
 	 * @param ContractView   $contract       Target subscription.
@@ -293,12 +296,16 @@ final class PageController {
 			$inputs .= sprintf( '<input type="hidden" name="%s" value="%s" />', esc_attr( $name ), esc_attr( (string) $value ) );
 		}
 
+		/* translators: 1: action, such as "Suspend", 2: subscription number. */
+		$accessible_name = sprintf( __( '%1$s: subscription #%2$d', 'woocommerce-subscriptions-lite' ), $label, $contract->get_id() );
+
 		return sprintf(
-			'<form class="wc-subs-lite-action-form" method="post" action="%1$s"%2$s>%3$s<button type="submit" class="%4$s">%5$s</button></form>',
+			'<form class="wc-subs-lite-action-form" method="post" action="%1$s"%2$s>%3$s<button type="submit" class="%4$s" aria-label="%5$s">%6$s</button></form>',
 			esc_url( admin_url( 'admin-post.php' ) ),
 			'' !== $confirm ? sprintf( ' data-wcsl-confirm="%1$s" data-wcsl-confirm-button="%2$s"', esc_attr( $confirm ), esc_attr( $confirm_button ) ) : '',
 			$inputs,
 			esc_attr( $button_class ),
+			esc_attr( $accessible_name ),
 			esc_html( $label )
 		);
 	}

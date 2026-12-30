@@ -228,7 +228,8 @@ $status-pending-cancellation-fg: #b45917;
 	box-sizing: border-box;
 	max-width: variables.$modal-width-small;
 	padding: variables.$grid-unit-30;
-	border: 0;
+	// Visible in forced colors mode only, which drops the shadow.
+	border: variables.$border-width solid transparent;
 	border-radius: variables.$radius-large;
 	box-shadow: variables.$shadow-modal;
 

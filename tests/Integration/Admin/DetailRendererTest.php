@@ -126,18 +126,22 @@ final class DetailRendererTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', PageController::get_cancel_form( $draft ) );
 	}
 
-	public function test_suspend_and_cancel_carry_a_prompt_and_a_button_that_names_the_action(): void {
+	public function test_suspend_and_cancel_name_the_subscription_and_the_action(): void {
 		$contract = $this->get_contract( $this->seed_contract() );
 
 		$suspend = new WP_HTML_Tag_Processor( PageController::get_suspend_form( $contract ) );
 		$this->assertTrue( $suspend->next_tag( 'form' ) );
-		$this->assertSame( 'This suspends the subscription immediately. It will not renew while it is suspended.', $suspend->get_attribute( 'data-wcsl-confirm' ) );
+		$this->assertSame( sprintf( 'This suspends subscription #%d immediately. It will not renew while it is suspended.', $contract->get_id() ), $suspend->get_attribute( 'data-wcsl-confirm' ) );
 		$this->assertSame( 'Suspend subscription', $suspend->get_attribute( 'data-wcsl-confirm-button' ) );
+		$this->assertTrue( $suspend->next_tag( 'button' ) );
+		$this->assertSame( sprintf( 'Suspend: subscription #%d', $contract->get_id() ), $suspend->get_attribute( 'aria-label' ) );
 
 		$cancel = new WP_HTML_Tag_Processor( PageController::get_cancel_form( $contract ) );
 		$this->assertTrue( $cancel->next_tag( 'form' ) );
-		$this->assertSame( 'Cancel this subscription immediately? This cannot be undone.', $cancel->get_attribute( 'data-wcsl-confirm' ) );
+		$this->assertSame( sprintf( 'Cancel subscription #%d immediately? This cannot be undone.', $contract->get_id() ), $cancel->get_attribute( 'data-wcsl-confirm' ) );
 		$this->assertSame( 'Cancel subscription', $cancel->get_attribute( 'data-wcsl-confirm-button' ) );
+		$this->assertTrue( $cancel->next_tag( 'button' ) );
+		$this->assertSame( sprintf( 'Cancel: subscription #%d', $contract->get_id() ), $cancel->get_attribute( 'aria-label' ) );
 	}
 
 	public function test_stopped_subscriptions_hide_a_stored_next_payment_date(): void {
