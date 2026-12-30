@@ -25,7 +25,7 @@ defined( 'ABSPATH' ) || exit;
  */
 final class ClassicRecurringTotals {
 
-	public const TEMPLATE = 'checkout/recurring-totals.php';
+	public const TEMPLATE = 'checkout/subscriptions-lite-recurring-totals.php';
 
 	private const STYLE_HANDLE = 'wc-subscriptions-lite-classic-cart';
 

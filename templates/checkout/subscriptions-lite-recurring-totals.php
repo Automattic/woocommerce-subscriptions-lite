@@ -2,7 +2,7 @@
 /**
  * Recurring totals, below the order total of the classic cart and checkout.
  *
- * This template can be overridden by copying it to yourtheme/woocommerce/checkout/recurring-totals.php.
+ * This template can be overridden by copying it to yourtheme/woocommerce/checkout/subscriptions-lite-recurring-totals.php.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite
  * @version 0.0.1
