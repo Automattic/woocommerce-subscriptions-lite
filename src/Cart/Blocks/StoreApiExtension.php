@@ -76,8 +76,8 @@ final class StoreApiExtension {
 		);
 
 		add_filter( 'woocommerce_store_api_cart_item_images', [ $instance, 'remember_current_product' ], 10, 2 );
-		add_filter( 'woocommerce_product_get_regular_price', [ $instance, 'get_regular_price' ], 99, 2 );
-		add_filter( 'woocommerce_product_variation_get_regular_price', [ $instance, 'get_regular_price' ], 99, 2 );
+		add_filter( 'woocommerce_product_get_regular_price', [ $instance, 'get_regular_price' ], PHP_INT_MAX, 2 );
+		add_filter( 'woocommerce_product_variation_get_regular_price', [ $instance, 'get_regular_price' ], PHP_INT_MAX, 2 );
 	}
 
 	/**
@@ -104,14 +104,23 @@ final class StoreApiExtension {
 	 * a sale. Only while the line's response is built: whether a product is on sale, which coupons
 	 * depend on, is read from the regular price too.
 	 *
+	 * Runs last, as the one-time price already has the changes of other plugins, such as a currency
+	 * conversion. A price filter that reads the regular price gets it unchanged: its result would be
+	 * wrong otherwise, and the one-time price, read through the same filters, would never end.
+	 *
 	 * @param mixed $price   Regular price.
 	 * @param mixed $product Product whose price is read.
 	 * @return mixed
 	 */
 	public function get_regular_price( $price, $product = null ) {
-		return null !== $this->current_product && $this->current_product === $product
-			? CartItemPlanPrice::get_one_time_price( $this->current_product )
-			: $price;
+		if ( null === $this->current_product || $this->current_product !== $product ) {
+			return $price;
+		}
+		if ( doing_filter( 'woocommerce_product_get_price' ) || doing_filter( 'woocommerce_product_variation_get_price' ) ) {
+			return $price;
+		}
+
+		return CartItemPlanPrice::get_one_time_price( $product );
 	}
 
 	/**

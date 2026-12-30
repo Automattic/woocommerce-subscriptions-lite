@@ -14,7 +14,9 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\StoreApiExtension;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WC_Product_Simple;
 
@@ -119,6 +121,52 @@ final class StoreApiExtensionTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( [ '1200', '1080' ], [ $items[0]['prices']['regular_price'], $items[0]['prices']['price'] ] );
 		$this->assertSame( [ '1500', '1200' ], [ $items[1]['prices']['regular_price'], $items[1]['prices']['price'] ] );
+	}
+
+	public function test_the_blocks_cross_out_the_sale_price_of_a_variation(): void {
+		[ $parent_id, $variation_id ] = $this->make_variable_product();
+		$variation                    = wc_get_product( $variation_id );
+		$variation->set_sale_price( '20.00' );
+		$variation->save();
+		( new ApplicabilityStore() )->set( $parent_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+		$_POST[ CartItemPlan::SELLING_PLAN_ID_KEY ] = (string) $this->make_policy_plan( 'percentage', 10.0 )->get_id();
+		WC()->cart->add_to_cart( $parent_id, 1, $variation_id );
+
+		$prices = $this->get_store_api_cart()['items'][0]['prices'];
+
+		$this->assertSame( [ '2000', '1800' ], [ $prices['regular_price'], $prices['price'] ] );
+	}
+
+	public function test_a_price_filter_can_read_the_regular_price(): void {
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '15.00', '12.00' );
+		$calls = 0;
+		add_filter(
+			'woocommerce_product_get_price',
+			static function ( $price, $product ) use ( &$calls ) {
+				// Stop an endless loop, so that the test fails instead of the process.
+				return ++$calls > 500 ? $price : (float) $product->get_regular_price() - 5.0;
+			},
+			10,
+			2
+		);
+
+		$prices = $this->get_store_api_cart()['items'][0]['prices'];
+
+		$this->assertLessThan( 500, $calls );
+		$this->assertSame( [ '1000', '900' ], [ $prices['regular_price'], $prices['price'] ] );
+	}
+
+	public function test_a_currency_conversion_applies_once_to_the_crossed_out_price(): void {
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '20.00' );
+		$convert = static function ( $price ) {
+			return is_numeric( $price ) ? (float) $price * 2 : $price;
+		};
+		add_filter( 'woocommerce_product_get_price', $convert, 99 );
+		add_filter( 'woocommerce_product_get_regular_price', $convert, 99 );
+
+		$prices = $this->get_store_api_cart()['items'][0]['prices'];
+
+		$this->assertSame( [ '4000', '3600' ], [ $prices['regular_price'], $prices['price'] ] );
 	}
 
 	public function test_a_plan_line_on_sale_still_counts_as_on_sale(): void {

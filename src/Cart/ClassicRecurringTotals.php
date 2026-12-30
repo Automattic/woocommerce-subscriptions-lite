@@ -27,6 +27,8 @@ final class ClassicRecurringTotals {
 
 	public const TEMPLATE = 'checkout/recurring-totals.php';
 
+	private const STYLE_HANDLE = 'wc-subscriptions-lite-classic-cart';
+
 	/**
 	 * Wire the hooks of the cart page. Called once from the Lite bootstrap.
 	 */
@@ -35,6 +37,22 @@ final class ClassicRecurringTotals {
 		add_action( 'woocommerce_cart_totals_before_order_total', [ $instance, 'start_total_label' ], PHP_INT_MAX );
 		add_action( 'woocommerce_cart_totals_after_order_total', [ $instance, 'end_total_label' ], PHP_INT_MIN );
 		add_action( 'woocommerce_cart_totals_after_order_total', [ $instance, 'print_rows' ] );
+		add_action( 'woocommerce_before_cart', [ $instance, 'enqueue_style' ] );
+	}
+
+	/**
+	 * Load the stylesheet of the classic cart. The checkout needs none: WooCommerce hides table
+	 * headings on small screens in the cart only.
+	 */
+	public function enqueue_style(): void {
+		$asset = Package::get_build_asset( 'scripts/classic-cart' );
+
+		wp_enqueue_style(
+			self::STYLE_HANDLE,
+			Package::get_url() . '/build/scripts/style-classic-cart.css',
+			[],
+			$asset['version']
+		);
 	}
 
 	/**

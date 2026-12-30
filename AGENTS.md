@@ -55,7 +55,7 @@ Do not add a `wc_subscriptions_lite_` (underscore) middle form - it duplicates t
 
 ## Styling and UI
 
-All UI work follows [`docs/styling.md`](docs/styling.md). In short: author SCSS, never raw `.css`; use `@wordpress/base-styles` design tokens (no hardcoded colours/spacing); reuse WordPress-admin and WooCommerce styles instead of re-deriving them; and match the surface - wp-admin screens render native to wp-admin (`WP_List_Table` / `form-table`, or `@wordpress/components` for rich editors), while storefront screens are theme-native (server-rendered + the Interactivity API, or React for a block inside the Checkout block; **not** `@wordpress/components`). The build (`@wordpress/scripts`) compiles SCSS and handles prefixing + RTL; `npm run lint:css` and `npm run lint:js` must pass.
+All UI work follows [`docs/styling.md`](docs/styling.md). In short: author SCSS, never raw `.css`; use `@wordpress/base-styles` design tokens (no hardcoded colours/spacing); reuse WordPress-admin and WooCommerce styles instead of re-deriving them; and match the surface - wp-admin screens render native to wp-admin (`WP_List_Table` / `form-table`, or `@wordpress/components` for rich editors), while storefront screens are theme-native (server-rendered + the Interactivity API, or React for content inside the Cart and Checkout blocks; **not** `@wordpress/components`). The build (`@wordpress/scripts`) compiles SCSS and handles prefixing + RTL; `npm run lint:css` and `npm run lint:js` must pass.
 
 ## When reviewing code
 

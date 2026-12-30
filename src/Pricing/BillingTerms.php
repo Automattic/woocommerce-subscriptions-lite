@@ -71,7 +71,8 @@ final class BillingTerms {
 
 	/**
 	 * Largest interval: far beyond any real cadence, and it keeps a step of 1000 years inside
-	 * four-digit years and integer month arithmetic.
+	 * four-digit years and integer month arithmetic. Also the most years ahead that a final payment
+	 * is worked out ({@see self::get_final_payment_from()}).
 	 */
 	private const MAX_COUNT = 1000;
 
@@ -318,7 +319,7 @@ final class BillingTerms {
 	 * The final payment of a contract starting at `$start` (UTC), on
 	 * {@see self::get_billing_day_from()}. The first order is payment 1, so a limit of 12 has 11
 	 * renewals. Null without a limit, and for a date more than {@see self::MAX_COUNT} years away,
-	 * which has no four-digit year.
+	 * a cut-off that keeps the date inside four-digit years.
 	 *
 	 * @param DateTimeImmutable $start Contract start.
 	 */

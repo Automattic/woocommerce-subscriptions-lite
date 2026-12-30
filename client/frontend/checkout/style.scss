@@ -14,6 +14,13 @@
 		padding-left: 0;
 		padding-right: 0;
 	}
+
+	// The narrow layout has an order summary in the main column, where
+	// WooCommerce indents the totals items but not a panel.
+	.wc-block-components-main & .wc-subscriptions-lite-recurring-totals__details {
+		padding-left: variables.$grid-unit-20;
+		padding-right: variables.$grid-unit-20;
+	}
 }
 
 .wc-subscriptions-lite-recurring-totals__title {
