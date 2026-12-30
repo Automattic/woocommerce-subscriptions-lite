@@ -55,11 +55,21 @@ final class ContractDueHandlerTest extends LiteIntegrationTestCase {
 		$this->assertNotNull( $this->get_contract( $contract_id )->get_next_payment_gmt() );
 	}
 
-	public function test_a_held_contract_with_a_due_moment_has_it_cleared_without_an_order(): void {
+	/**
+	 * @testWith ["suspended"]
+	 *           ["past-due"]
+	 *           ["pending-cancellation"]
+	 *           ["cancelled"]
+	 *           ["expired"]
+	 *           ["draft"]
+	 *
+	 * @param string $status Ineligible contract status.
+	 */
+	public function test_a_non_active_contract_with_a_due_moment_has_it_cleared_without_an_order( string $status ): void {
 		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->seed_contract(
 			[
-				'status'           => ContractStatus::ON_HOLD,
+				'status'           => $status,
 				'next_payment_gmt' => '2026-02-15 00:00:00',
 			]
 		);
@@ -68,7 +78,7 @@ final class ContractDueHandlerTest extends LiteIntegrationTestCase {
 		( new ContractDueHandler() )->handle( $this->get_contract( $contract_id ), $this->context( $contract_id ) );
 
 		$this->assertNull( $this->get_contract( $contract_id )->get_next_payment_gmt() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( $status, $this->get_contract( $contract_id )->get_status() );
 		$this->assertSame( [], Contracts::get_cycles( $contract_id ) );
 		$this->assertSame( 0, $this->charge_count() );
 		$this->assertTrue( $this->has_logged( 'only active contracts renew' ) );
@@ -126,7 +136,7 @@ final class ContractDueHandlerTest extends LiteIntegrationTestCase {
 	public function test_a_failing_flow_is_logged_and_rethrown(): void {
 		$contract_id = $this->seed_contract(
 			[
-				'status'           => ContractStatus::ON_HOLD,
+				'status'           => ContractStatus::PAST_DUE,
 				'next_payment_gmt' => '2026-02-15 00:00:00',
 			]
 		);

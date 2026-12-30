@@ -16,6 +16,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\Formatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -42,6 +44,19 @@ final class Formatting {
 		}
 
 		return (string) wp_date( (string) get_option( 'date_format', 'Y-m-d' ), $timestamp );
+	}
+
+	/**
+	 * A stopped subscription has no next payment, even if a date is still stored.
+	 *
+	 * @param ContractView $contract Subscription to display.
+	 */
+	public static function get_next_payment_date( ContractView $contract ): string {
+		if ( in_array( $contract->get_status(), [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE ], true ) ) {
+			return Formatter::PLACEHOLDER;
+		}
+
+		return self::date( $contract->get_next_payment_gmt() );
 	}
 
 	/**
@@ -73,25 +88,5 @@ final class Formatting {
 	 */
 	public static function billing_cadence( string $period, int $interval ): string {
 		return Formatter::explicit_cadence( $period, $interval );
-	}
-
-	/**
-	 * Format a native trial duration as plain text (`7 days`), or the placeholder
-	 * for a non-positive length. Escape with esc_html() when rendering.
-	 *
-	 * @param int    $length Trial length.
-	 * @param string $unit   Period unit: 'day' | 'week' | 'month' | 'year'.
-	 */
-	public static function trial_duration( int $length, string $unit ): string {
-		if ( $length < 1 ) {
-			return Formatter::PLACEHOLDER;
-		}
-
-		return sprintf(
-			/* translators: 1: trial length, 2: pluralized period (e.g. "day", "days"). */
-			__( '%1$d %2$s', 'woocommerce-subscriptions-lite' ),
-			$length,
-			Formatter::period_label( $unit, $length )
-		);
 	}
 }

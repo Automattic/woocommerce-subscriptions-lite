@@ -47,6 +47,35 @@ export function updatePlan( id, payload ) {
 }
 
 /**
+ * Delete a plan permanently. The engine has no trash for plans, so the request
+ * is forced.
+ *
+ * @param {number} id Plan id.
+ * @return {Promise<{deleted: boolean, previous: Object}>} The delete response.
+ */
+export function deletePlan( id ) {
+	return apiFetch( {
+		path: withQuery( `${ config.restBase }/${ id }`, {
+			extension_slug: config.extensionSlug,
+			force: true,
+		} ),
+		method: 'DELETE',
+	} );
+}
+
+/**
+ * Read the products a plan's delete takes off sale (a Lite route).
+ *
+ * @param {number} id Plan id.
+ * @return {Promise<{products: Array<{id: number, name: string, edit_link: string}>, total: number}>} The first products by name and the count of all.
+ */
+export function fetchOffSaleProducts( id ) {
+	return apiFetch( {
+		path: config.offSaleProductsPath.replace( '{id}', String( id ) ),
+	} );
+}
+
+/**
  * Save the Lite plan display order (a Lite route; the engine stores no order).
  *
  * @param {Array<number>} ids Plan ids in display order.

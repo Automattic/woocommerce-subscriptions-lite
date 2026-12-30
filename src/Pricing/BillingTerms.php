@@ -4,15 +4,19 @@
  *
  * The engine stores plan policies as opaque extension payloads; Lite owns the shape of
  * `billing_policy`:
- *   { period: day|week|month|year, interval: int, min_cycles: ?int, max_cycles: ?int,
- *     trial_duration: { length: int, unit: day|week|month|year } | null }
+ *   { period: day|week|month|year, interval: int, max_cycles: ?int }
+ * Counts are real integers, never numeric strings; a null or absent `max_cycles` means no limit,
+ * and a limit is at least 2, as the initial purchase is the first payment.
+ * Lite has no free trial and no minimum payment count: `trial_duration` and `min_cycles` are
+ * keys the shape does not define.
  *
- * {@see self::validate()} is the one rule for that payload and reports every problem at once;
- * {@see self::is_billable()} is true exactly when it reports no errors. Payloads are read
- * strictly: {@see self::from_policy()} returns terms only when the payload is billable. The
- * storefront, the cart and checkout read the plan ({@see self::from_plan()}), contract creation
- * and renewal the saved terms, all with that one rule. A missing payload reads as no terms
- * (null). Reads never throw.
+ * {@see self::validate()} is the write rule and reports every problem at once: the field
+ * checks, then any key the payload does not define. Reads use the field checks
+ * only: {@see self::is_billable()} is true when they pass, so a stored payload with an extra
+ * key still reads its terms, and {@see self::from_policy()} returns terms only for a billable
+ * payload. The storefront, the cart and checkout read the plan ({@see self::from_plan()}),
+ * contract creation and renewal the saved terms. A missing payload reads as no terms (null).
+ * Reads never throw.
  *
  * It also turns the cadence into dates: the first renewal of a new contract, the period a
  * renewal bills and the next due moment after it. Day and week steps are UTC instant
@@ -24,7 +28,7 @@
  * keeps the due date's own day and returns it with the date ({@see BillingDate}) for the caller
  * to store.
  * Catch-up rule: a contract that comes back
- * due late (after a hold, an owner absence or a cron outage) bills one period - the one
+ * due late (after an owner absence or a cron outage) bills one period - the one
  * containing now - and its next due moment is the end of that period, always in the future.
  * Periods follow the cadence from the due anchor, never from the previous cycle's end.
  *
@@ -38,7 +42,6 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Pricing;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Support\ValidationErrorCode;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Utilities\Integers;
 use DateTimeImmutable;
 use DateTimeZone;
 use InvalidArgumentException;
@@ -56,15 +59,38 @@ final class BillingTerms {
 	private const FIELD = 'billing_policy';
 
 	/**
+	 * Keys the payload defines. The plans editor keeps the same list (`BILLING_KEYS` in
+	 * `client/admin-react/plans/fields/builtins.js`): change both together.
+	 */
+	private const KEYS = [ 'period', 'interval', 'max_cycles' ];
+
+	/**
 	 * Bound on the forward roll, so a fine-grained cadence far behind cannot loop unboundedly.
 	 */
 	private const MAX_ROLLS = 1000;
 
 	/**
-	 * Largest interval or trial length: far beyond any real cadence, and it keeps a step of
-	 * 1000 years inside four-digit years and integer month arithmetic.
+	 * Largest interval: far beyond any real cadence, and it keeps a step of 1000 years inside
+	 * four-digit years and integer month arithmetic. Also the most years ahead that a final payment
+	 * is worked out ({@see self::get_final_payment_from()}).
 	 */
 	private const MAX_COUNT = 1000;
+
+	/**
+	 * Billing units in a year, rounded down, to tell whether the final payment is too far away
+	 * to work out ({@see self::get_final_payment_from()}).
+	 */
+	private const UNITS_PER_YEAR = [
+		'day'   => 365,
+		'week'  => 52,
+		'month' => 12,
+		'year'  => 1,
+	];
+
+	/**
+	 * Smallest limit on the payments: with 1, the initial purchase, nothing would renew.
+	 */
+	private const MIN_MAX_CYCLES = 2;
 
 	/**
 	 * Billing period.
@@ -88,13 +114,6 @@ final class BillingTerms {
 	private $max_cycles;
 
 	/**
-	 * Free trial, or null.
-	 *
-	 * @var array{length: int, unit: string}|null
-	 */
-	private $trial_duration;
-
-	/**
 	 * Day of the month (1-31) month and year steps keep, or null to keep the day of the moment
 	 * each roll starts from.
 	 *
@@ -105,17 +124,15 @@ final class BillingTerms {
 	/**
 	 * Build from parsed values; use {@see self::from_policy()}.
 	 *
-	 * @param string                                $period         Billing period.
-	 * @param int                                   $interval       Periods per cycle.
-	 * @param int|null                              $max_cycles     Maximum cycles.
-	 * @param array{length: int, unit: string}|null $trial_duration Free trial.
+	 * @param string   $period     Billing period.
+	 * @param int      $interval   Periods per cycle.
+	 * @param int|null $max_cycles Maximum cycles.
 	 */
-	private function __construct( string $period, int $interval, ?int $max_cycles, ?array $trial_duration ) {
-		$this->period         = $period;
-		$this->interval       = $interval;
-		$this->max_cycles     = $max_cycles;
-		$this->trial_duration = $trial_duration;
-		$this->billing_day    = null;
+	private function __construct( string $period, int $interval, ?int $max_cycles ) {
+		$this->period      = $period;
+		$this->interval    = $interval;
+		$this->max_cycles  = $max_cycles;
+		$this->billing_day = null;
 	}
 
 	/**
@@ -137,18 +154,12 @@ final class BillingTerms {
 	}
 
 	/**
-	 * The billing day a contract starting at `$start` keeps, in the store calendar: the day of
-	 * the start, or of the trial end for a trial in days or weeks. A trial in months or years
-	 * keeps the start's day (31 Jan with a 1 month trial renews 28 Feb, then 31 Mar).
+	 * The billing day a contract starting at `$start` keeps: the day of the start, in the store
+	 * calendar.
 	 *
 	 * @param DateTimeImmutable $start Contract start.
 	 */
 	public function get_billing_day_from( DateTimeImmutable $start ): int {
-		$trial = $this->trial_duration;
-		if ( null !== $trial && in_array( $trial['unit'], [ 'day', 'week' ], true ) ) {
-			return self::get_store_day( self::add_instant( $start, $trial['length'], $trial['unit'] ) );
-		}
-
 		return self::get_store_day( $start );
 	}
 
@@ -173,162 +184,155 @@ final class BillingTerms {
 			return null;
 		}
 
-		$trial = $policy['trial_duration'] ?? null;
-
-		return new self(
-			$policy['period'],
-			$policy['interval'],
-			Integers::parse( $policy['max_cycles'] ?? null ),
-			is_array( $trial ) ? [
-				'length' => $trial['length'],
-				'unit'   => $trial['unit'],
-			] : null
-		);
+		return new self( $policy['period'], $policy['interval'], $policy['max_cycles'] ?? null );
 	}
 
 	/**
-	 * Whether a `billing_policy` payload can be billed: {@see self::validate()} reports no errors.
+	 * Whether a `billing_policy` payload can be billed: the fields billing uses pass their
+	 * checks. Keys the shape does not define are not read, so they do not count here.
 	 *
 	 * @param array<string, mixed>|null $policy Billing payload.
 	 */
 	public static function is_billable( ?array $policy ): bool {
-		return ! self::validate( $policy )->has_errors();
+		$errors = new WP_Error();
+		self::validate_fields( $errors, $policy );
+
+		return ! $errors->has_errors();
 	}
 
 	/**
-	 * Problems that keep a `billing_policy` payload from being billed, every one at once, in
-	 * field order. Each error carries a validation error code, a translated field-free
-	 * message and `field` (dot path, such as `billing_policy.trial_duration.unit`) / `params` data.
+	 * Write check of a `billing_policy` payload, every problem at once: field checks in field
+	 * order, then keys the shape does not define. Each error carries a validation error code, a
+	 * translated field-free message and `field` (dot path, such as
+	 * `billing_policy.max_cycles`) / `params` data.
 	 *
 	 * @param array<string, mixed>|null $policy Billing payload.
-	 * @return WP_Error Validation errors; none when billable.
+	 * @return WP_Error Validation errors; none when valid.
 	 */
 	public static function validate( ?array $policy ): WP_Error {
 		$errors = new WP_Error();
-
+		self::validate_fields( $errors, $policy );
 		if ( null === $policy ) {
-			ValidationErrors::add_required( $errors, self::FIELD );
 			return $errors;
 		}
 
-		self::validate_unit( $errors, $policy, 'period', self::FIELD . '.period' );
-		self::validate_count( $errors, $policy, 'interval', self::FIELD . '.interval' );
-		self::validate_cycle_bounds( $errors, $policy );
-
-		$trial = $policy['trial_duration'] ?? null;
-		if ( null !== $trial && ! is_array( $trial ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				self::FIELD . '.trial_duration',
-				__( 'Must be an object or null.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'object' ]
-			);
-		} elseif ( is_array( $trial ) ) {
-			self::validate_count( $errors, $trial, 'length', self::FIELD . '.trial_duration.length' );
-			self::validate_unit( $errors, $trial, 'unit', self::FIELD . '.trial_duration.unit' );
-		}
+		ValidationErrors::validate_additional_properties( $errors, self::FIELD, $policy, self::KEYS );
 
 		return $errors;
 	}
 
 	/**
-	 * Add the error of a unit field (period, trial unit): required, a string, one of {@see self::PERIODS}.
+	 * Add the errors of the fields billing uses, in field order; a missing payload is `required`.
 	 *
-	 * @param WP_Error                $errors Error collector.
-	 * @param array<array-key, mixed> $data   Payload holding the field.
-	 * @param string                  $key    Key in `$data`.
-	 * @param string                  $field  Field path.
+	 * @param WP_Error                  $errors Error collector.
+	 * @param array<string, mixed>|null $policy Billing payload.
 	 */
-	private static function validate_unit( WP_Error $errors, array $data, string $key, string $field ): void {
-		if ( ! array_key_exists( $key, $data ) ) {
+	private static function validate_fields( WP_Error $errors, ?array $policy ): void {
+		if ( null === $policy ) {
+			ValidationErrors::add_required( $errors, self::FIELD );
+			return;
+		}
+
+		self::validate_period( $errors, $policy );
+		self::validate_interval( $errors, $policy );
+		self::validate_max_cycles( $errors, $policy );
+	}
+
+	/**
+	 * Add the `period` error: required, a string, one of {@see self::PERIODS}.
+	 *
+	 * @param WP_Error             $errors Error collector.
+	 * @param array<string, mixed> $policy Billing payload.
+	 */
+	private static function validate_period( WP_Error $errors, array $policy ): void {
+		$field = self::FIELD . '.period';
+		if ( ! array_key_exists( 'period', $policy ) ) {
 			ValidationErrors::add_required( $errors, $field );
-		} elseif ( ! is_string( $data[ $key ] ) ) {
-			ValidationErrors::add(
-				$errors,
-				ValidationErrorCode::INVALID_TYPE,
-				$field,
-				__( 'Must be a string.', 'woocommerce-subscriptions-lite' ),
-				[ 'type' => 'string' ]
-			);
-		} elseif ( ! in_array( $data[ $key ], self::PERIODS, true ) ) {
+		} elseif ( ! is_string( $policy['period'] ) ) {
+			ValidationErrors::add_not_string( $errors, $field );
+		} elseif ( ! in_array( $policy['period'], self::PERIODS, true ) ) {
 			ValidationErrors::add_not_in_enum( $errors, $field, self::PERIODS );
 		}
 	}
 
 	/**
-	 * Add the error of a count field (interval, trial length): required, a real integer, from 1
-	 * to {@see self::MAX_COUNT}.
+	 * Add the `interval` error: required, a real integer, from 1 to {@see self::MAX_COUNT}.
 	 *
-	 * @param WP_Error                $errors Error collector.
-	 * @param array<array-key, mixed> $data   Payload holding the field.
-	 * @param string                  $key    Key in `$data`.
-	 * @param string                  $field  Field path.
+	 * @param WP_Error             $errors Error collector.
+	 * @param array<string, mixed> $policy Billing payload.
 	 */
-	private static function validate_count( WP_Error $errors, array $data, string $key, string $field ): void {
-		if ( ! array_key_exists( $key, $data ) ) {
+	private static function validate_interval( WP_Error $errors, array $policy ): void {
+		$field = self::FIELD . '.interval';
+		if ( ! array_key_exists( 'interval', $policy ) ) {
 			ValidationErrors::add_required( $errors, $field );
-		} elseif ( ! is_int( $data[ $key ] ) ) {
+		} elseif ( ! is_int( $policy['interval'] ) ) {
 			ValidationErrors::add_not_integer( $errors, $field );
-		} elseif ( $data[ $key ] < 1 ) {
+		} elseif ( $policy['interval'] < 1 ) {
 			ValidationErrors::add_below_minimum( $errors, $field, 1 );
-		} elseif ( $data[ $key ] > self::MAX_COUNT ) {
+		} elseif ( $policy['interval'] > self::MAX_COUNT ) {
 			ValidationErrors::add_above_maximum( $errors, $field, self::MAX_COUNT );
 		}
 	}
 
 	/**
-	 * Add the cycle bound errors: each bound's own, then `min_cycles` above `max_cycles` only
-	 * when both are set and passed their own checks.
+	 * Add the `max_cycles` error: null or absent (no limit), else a real integer from
+	 * {@see self::MIN_MAX_CYCLES}.
 	 *
 	 * @param WP_Error             $errors Error collector.
 	 * @param array<string, mixed> $policy Billing payload.
 	 */
-	private static function validate_cycle_bounds( WP_Error $errors, array $policy ): void {
-		$min_field = self::FIELD . '.min_cycles';
-		$raw_min   = $policy['min_cycles'] ?? null;
-		$min       = Integers::parse( $raw_min );
-		$min_ok    = true;
-		if ( null !== $raw_min && null === $min ) {
-			ValidationErrors::add_not_integer( $errors, $min_field );
-			$min_ok = false;
-		} elseif ( null !== $min && $min < 0 ) {
-			ValidationErrors::add_below_minimum( $errors, $min_field, 0 );
-			$min_ok = false;
+	private static function validate_max_cycles( WP_Error $errors, array $policy ): void {
+		$field = self::FIELD . '.max_cycles';
+		$max   = $policy['max_cycles'] ?? null;
+		if ( null === $max ) {
+			return;
 		}
 
-		$raw_max = $policy['max_cycles'] ?? null;
-		$max     = Integers::parse( $raw_max );
-		$max_ok  = null === $raw_max || ( null !== $max && $max >= 1 );
-		if ( ! $max_ok ) {
+		if ( ! is_int( $max ) ) {
+			ValidationErrors::add_not_integer( $errors, $field );
+		} elseif ( $max < self::MIN_MAX_CYCLES ) {
 			ValidationErrors::add(
 				$errors,
 				ValidationErrorCode::OUT_OF_BOUNDS,
-				self::FIELD . '.max_cycles',
-				__( 'Must be a positive integer, or empty for no limit.', 'woocommerce-subscriptions-lite' ),
-				[ 'min' => 1 ]
+				$field,
+				sprintf(
+					/* translators: %d: smallest number of payments allowed. */
+					__( 'Must be %d or more, or empty for no limit.', 'woocommerce-subscriptions-lite' ),
+					self::MIN_MAX_CYCLES
+				),
+				[ 'min' => self::MIN_MAX_CYCLES ]
 			);
-		}
-
-		if ( $min_ok && $max_ok && null !== $min && null !== $max && $min > $max ) {
-			ValidationErrors::add_above_maximum( $errors, $min_field, $max );
 		}
 	}
 
 	/**
-	 * The first renewal of a contract starting at `$start` (UTC): the end of the trial when the
-	 * terms have one, else one cadence after the start, on {@see self::get_billing_day_from()}.
+	 * The first renewal of a contract starting at `$start` (UTC): one cadence after the start,
+	 * on {@see self::get_billing_day_from()}.
 	 *
 	 * @param DateTimeImmutable $start Contract start.
 	 */
 	public function get_first_renewal_from( DateTimeImmutable $start ): DateTimeImmutable {
-		$billing_day = $this->get_billing_day_from( $start );
-		$trial       = $this->trial_duration;
-		if ( null === $trial ) {
-			return $this->get_next_renewal_from( $start, $billing_day );
+		return $this->get_next_renewal_from( $start, $this->get_billing_day_from( $start ) );
+	}
+
+	/**
+	 * The final payment of a contract starting at `$start` (UTC), on
+	 * {@see self::get_billing_day_from()}. The first order is payment 1, so a limit of 12 has 11
+	 * renewals. Null without a limit, and for a date more than {@see self::MAX_COUNT} years away,
+	 * a cut-off that keeps the date inside four-digit years.
+	 *
+	 * @param DateTimeImmutable $start Contract start.
+	 */
+	public function get_final_payment_from( DateTimeImmutable $start ): ?DateTimeImmutable {
+		if ( null === $this->max_cycles ) {
+			return null;
+		}
+		$renewals = $this->max_cycles - 1;
+		if ( $renewals > intdiv( self::MAX_COUNT * self::UNITS_PER_YEAR[ $this->period ], $this->interval ) ) {
+			return null;
 		}
 
-		return self::add( $start, $trial['length'], $trial['unit'], $billing_day );
+		return self::add( $start, $renewals * $this->interval, $this->period, $this->get_billing_day_from( $start ) );
 	}
 
 	/**
@@ -577,14 +581,5 @@ final class BillingTerms {
 	 */
 	public function get_max_cycles(): ?int {
 		return $this->max_cycles;
-	}
-
-	/**
-	 * Free trial (`length` + `unit`), or null.
-	 *
-	 * @return array{length: int, unit: string}|null
-	 */
-	public function get_trial_duration(): ?array {
-		return $this->trial_duration;
 	}
 }

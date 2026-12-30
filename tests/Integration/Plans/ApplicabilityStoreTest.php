@@ -14,7 +14,6 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Plans;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -241,14 +240,15 @@ final class ApplicabilityStoreTest extends LiteIntegrationTestCase {
 		}
 	}
 
-	public function test_set_rejects_an_archived_plan_id(): void {
-		$store       = new ApplicabilityStore();
-		$product_id  = $this->simple_product_id();
-		$archived_id = (int) $this->make_plan( 'month', 1, null, [ 'status' => PlanStatus::ARCHIVED ] )->get_id();
+	public function test_set_rejects_a_deleted_plan_id(): void {
+		$store      = new ApplicabilityStore();
+		$product_id = $this->simple_product_id();
+		$deleted_id = $this->plan_id();
+		$this->delete_plan( $deleted_id );
 
 		try {
-			$store->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $archived_id ] ) );
-			$this->fail( 'Expected InvalidArgumentException for an archived plan id.' );
+			$store->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $deleted_id ] ) );
+			$this->fail( 'Expected InvalidArgumentException for a deleted plan id.' );
 		} catch ( InvalidArgumentException $e ) {
 			$this->assertSame( ProductApplicability::MODE_DISABLE, $store->get( $product_id )->get_mode() );
 			// All-or-nothing at the DB level: no mode or plan-id rows behind the facade.
@@ -327,12 +327,45 @@ final class ApplicabilityStoreTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $store->has_product_on_plans(), 'The mode decides; the warning may show early, never late.' );
 	}
 
-	public function test_inherit_select_with_only_archived_plans_still_counts(): void {
+	public function test_inherit_select_with_only_deleted_plans_still_counts(): void {
 		$store   = new ApplicabilityStore();
 		$plan_id = $this->plan_id();
 		$store->set( $this->simple_product_id(), new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ] ) );
-		$this->set_plan_status( $plan_id, PlanStatus::ARCHIVED );
+		$this->delete_plan( $plan_id );
 
 		$this->assertTrue( $store->has_product_on_plans(), 'The mode decides; the warning may show early, never late.' );
+	}
+
+	public function test_subscription_only_products_on_a_plan_are_listed(): void {
+		$store    = new ApplicabilityStore();
+		$plan_id  = $this->plan_id();
+		$other_id = $this->plan_id();
+
+		$on_plan = $this->simple_product_id();
+		$store->set( $on_plan, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $other_id, $plan_id ], false ) );
+		$also_one_time = $this->simple_product_id();
+		$store->set( $also_one_time, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], true ) );
+		$on_other_plan = $this->simple_product_id();
+		$store->set( $on_other_plan, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $other_id ], false ) );
+		$draft = $this->simple_product_id();
+		$store->set( $draft, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+		wp_update_post(
+			[
+				'ID'          => $draft,
+				'post_status' => 'draft',
+			]
+		);
+		$external = $this->simple_product_id();
+		$store->set( $external, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+		( new WC_Product_External( $external ) )->save();
+		$on_all_plans = $this->simple_product_id();
+		$store->set( $on_all_plans, new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL, [], false ) );
+		$variable = new WC_Product_Variable();
+		$variable->set_name( 'Coffee box' );
+		$variable_id = (int) $variable->save();
+		$store->set( $variable_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ $plan_id ], false ) );
+
+		$this->assertSame( [ $on_plan, $variable_id ], $store->get_subscription_only_product_ids_on_plan( $plan_id, false ) );
+		$this->assertSame( [ $on_plan, $on_all_plans, $variable_id ], $store->get_subscription_only_product_ids_on_plan( $plan_id, true ), 'Products on all plans are added on request.' );
 	}
 }

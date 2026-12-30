@@ -57,7 +57,7 @@
 	</rule>
 
 	<!-- Minimum supported WordPress version. -->
-	<config name="minimum_wp_version" value="6.9"/>
+	<config name="minimum_wp_version" value="7.2"/>
 
 	<!--
 		Cross-version PHP compatibility (matches the package floor). The

@@ -28,11 +28,13 @@ export const config = {
 	orderPath:
 		window.wcSubscriptionsLitePlans?.orderPath ||
 		'/wc/v3/subscriptions-lite/plans/reorder',
+	offSaleProductsPath:
+		window.wcSubscriptionsLitePlans?.offSaleProductsPath ||
+		'/wc/v3/subscriptions-lite/plans/{id}/off-sale-products',
 	planOrder: Array.isArray( window.wcSubscriptionsLitePlans?.planOrder )
 		? window.wcSubscriptionsLitePlans.planOrder
 		: [],
 	definitions: window.wcSubscriptionsLitePlans?.definitions || {},
-	defaultStatus: window.wcSubscriptionsLitePlans?.defaultStatus || 'active',
 	extensionSlug:
 		window.wcSubscriptionsLitePlans?.extensionSlug ||
 		'woocommerce-subscriptions-lite',

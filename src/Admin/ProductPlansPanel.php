@@ -30,7 +30,7 @@ use RuntimeException;
 use WC_Admin_Meta_Boxes;
 use WC_Product;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
@@ -116,18 +116,36 @@ final class ProductPlansPanel {
 	}
 
 	/**
-	 * Add the Subscriptions tab to the product-data metabox. The `show_if_*`
-	 * classes make WooCommerce's product-type JS show the tab for simple and
-	 * variable products only - the two types that may carry applicability.
+	 * Add the Subscriptions tab to the product-data metabox, shown only for the
+	 * product types that may carry applicability. Every other registered type
+	 * gets a `hide_if_*` class: container plugins (Product Bundles, Composite
+	 * Products, Mix and Match) copy `show_if_simple` to their own type unless
+	 * the element already hides for it, and WooCommerce applies `hide_if_*` last.
 	 *
 	 * @param array<string, array<string, mixed>> $tabs Existing tab definitions.
 	 * @return array<string, array<string, mixed>> Tabs with the Subscriptions entry.
 	 */
 	public function add_tab( array $tabs ): array {
+		$unsupported = array_diff( array_keys( wc_get_product_types() ), ApplicabilityStore::SUPPORTED_PRODUCT_TYPES );
+		$classes     = array_merge(
+			array_map(
+				static function ( string $type ): string {
+					return 'show_if_' . $type;
+				},
+				ApplicabilityStore::SUPPORTED_PRODUCT_TYPES
+			),
+			array_map(
+				static function ( $type ): string {
+					return 'hide_if_' . $type;
+				},
+				$unsupported
+			)
+		);
+
 		$tabs[ self::TAB_ID ] = [
 			'label'    => __( 'Subscriptions', 'woocommerce-subscriptions-lite' ),
 			'target'   => self::PANEL_ID,
-			'class'    => [ 'show_if_simple', 'show_if_variable' ],
+			'class'    => $classes,
 			'priority' => 65,
 		];
 
@@ -149,13 +167,8 @@ final class ProductPlansPanel {
 		$plans         = [];
 		$plans_failed  = false;
 		try {
-			$active_plans = Plans::list(
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ACTIVE,
-				]
-			);
-			$plans        = ( new PlanOrder() )->sort( $active_plans );
+			$lite_plans = Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
+			$plans      = ( new PlanOrder() )->sort( $lite_plans );
 		} catch ( RuntimeException $e ) {
 			$plans_failed = true;
 			self::log_read_failure( sprintf( 'failed to read the plans for the panel of product %d', $product_id ), $e );
@@ -166,11 +179,6 @@ final class ProductPlansPanel {
 		$selected_ids  = $applicability->get_plan_ids();
 		$current_mode  = $is_plans_mode ? self::MODE_PLANS : self::MODE_ONE_TIME;
 		$mode_options  = self::mode_options();
-
-		// Base price for the Discount column; a variable product reports its
-		// minimum variation price, matching the PDP picker's seed price.
-		$product    = wc_get_product( $product_id );
-		$base_price = $product instanceof WC_Product ? (float) $product->get_price() : 0.0;
 
 		?>
 		<div id="<?php echo esc_attr( self::PANEL_ID ); ?>" class="panel woocommerce_options_panel hidden">
@@ -305,7 +313,7 @@ final class ProductPlansPanel {
 											</label>
 										</td>
 										<td><?php echo esc_html( PlanOptionFormatter::format_frequency( $plan ) ); ?></td>
-										<td><?php echo wp_kses_post( PlanOptionFormatter::format_discount( $plan, $base_price ) ); ?></td>
+										<td><?php echo wp_kses_post( PlanOptionFormatter::format_discount( $plan ) ); ?></td>
 									</tr>
 								<?php endforeach; ?>
 							</tbody>
@@ -360,8 +368,8 @@ final class ProductPlansPanel {
 	 * carry applicability (the panel markup renders for every type, so its
 	 * fields post even when the tab is hidden). Mode and scope pass an
 	 * allow-list with tampered values falling back to the defaults
-	 * (one-time, all). An empty select-scope submission keeps the previously
-	 * stored plan ids (mode and allow-one-time still save): clearing every
+	 * (one-time, all). An empty select-scope submission keeps the stored plans
+	 * that still exist (mode and allow-one-time still save): clearing every
 	 * checkbox is treated as "nothing chosen yet", not as detaching all
 	 * plans. Never throws: core fires
 	 * `woocommerce_admin_process_product_object` unwrapped, so an exception
@@ -411,15 +419,25 @@ final class ProductPlansPanel {
 			$plan_ids           = [];
 		} else {
 			$applicability_mode = ProductApplicability::MODE_INHERIT_SELECT;
-			if ( [] === $plan_ids ) {
-				// Empty select submission: reuse the stored selection instead of
-				// detaching every plan. The store's set() contract stays honest -
-				// the retain decision is this panel's save mapping.
-				$plan_ids = $store->get( $product->get_id() )->get_plan_ids();
-			}
 		}
 
 		try {
+			if ( ProductApplicability::MODE_INHERIT_SELECT === $applicability_mode && [] === $plan_ids ) {
+				// Empty select submission: reuse the stored selection instead of
+				// detaching every plan, minus deleted plans, whose ids stay in meta
+				// and which the panel no longer lists. The store's set() contract
+				// stays honest - the retain decision is this panel's save mapping.
+				$stored_ids = $store->get( $product->get_id() )->get_plan_ids();
+				$lite_plans = Plans::list( [ 'extension_slug' => Package::EXTENSION_SLUG ] );
+				$lite_ids   = array_map(
+					static function ( PlanView $plan ): int {
+						return $plan->get_id();
+					},
+					$lite_plans
+				);
+				$plan_ids   = array_values( array_intersect( $stored_ids, $lite_ids ) );
+			}
+
 			$store->set(
 				$product->get_id(),
 				new ProductApplicability( $applicability_mode, $plan_ids, $allow_one_time )
@@ -454,9 +472,8 @@ final class ProductPlansPanel {
 	}
 
 	/**
-	 * Enqueue the admin-php bundle on the product edit screens only. Same
-	 * handles as {@see PageController::enqueue_assets()} - one bundle, gated
-	 * per surface; the script self-gates on the panel's DOM marker.
+	 * Enqueue the admin-php bundle on the product edit screens only; the script
+	 * self-gates on the panel's DOM marker.
 	 *
 	 * @param string $hook_suffix Current admin page hook suffix.
 	 */
@@ -470,29 +487,7 @@ final class ProductPlansPanel {
 			return;
 		}
 
-		$asset_path = Package::get_path() . '/build/scripts/admin-php.asset.php';
-		$asset      = is_readable( $asset_path ) ? (array) include $asset_path : [];
-		$version    = isset( $asset['version'] ) ? (string) $asset['version'] : Package::get_version();
-
-		if ( ! wp_script_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) ) {
-			wp_enqueue_script(
-				'wc-subscriptions-lite-admin-php',
-				Package::get_url() . '/build/scripts/admin-php.js',
-				isset( $asset['dependencies'] ) ? (array) $asset['dependencies'] : [],
-				$version,
-				true
-			);
-		}
-
-		if ( ! wp_style_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) ) {
-			wp_enqueue_style(
-				'wc-subscriptions-lite-admin-php',
-				Package::get_url() . '/build/scripts/style-admin-php.css',
-				[ 'woocommerce_admin_styles' ],
-				$version
-			);
-			wp_style_add_data( 'wc-subscriptions-lite-admin-php', 'rtl', 'replace' );
-		}
+		PageController::enqueue_assets();
 	}
 
 	/**

@@ -33,31 +33,36 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\SnapshotView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Dispatch\DueDispatcher;
-use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\PlanRepository;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionController;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\RowActionResult;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanReadFailureLog;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Hold;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\Compatibility\ContainerProducts;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
 use Automattic\WooCommerce\SubscriptionsLite\Payments\RenewalGateways;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use DateTimeImmutable;
 use DateTimeZone;
+use Error;
 use RuntimeException;
+use WC_Cache_Helper;
 use WC_Order;
 use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
+use WC_Tax;
 use WP_Error;
 use WP_REST_Request;
 use WP_REST_Response;
@@ -118,6 +123,26 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * @var array<int, string>
 	 */
 	protected $logged_sources = [];
+
+	/**
+	 * The priority at which a method of a class is hooked to a hook, or null when none is.
+	 *
+	 * @param string $hook  Hook name.
+	 * @param string $class Class name of the callback's object or static class.
+	 */
+	protected function get_hook_priority( string $hook, string $class ): ?int {
+		global $wp_filter;
+
+		foreach ( $wp_filter[ $hook ]->callbacks ?? [] as $priority => $callbacks ) {
+			foreach ( $callbacks as $callback ) {
+				if ( is_array( $callback['function'] ) && is_a( $callback['function'][0], $class, true ) ) {
+					return (int) $priority;
+				}
+			}
+		}
+
+		return null;
+	}
 
 	/**
 	 * Record every message the WooCommerce logger receives from now on into
@@ -248,7 +273,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 * @param string               $period     Billing period (day / week / month / year).
 	 * @param int                  $interval   Billing interval.
 	 * @param int|null             $max_cycles Maximum billing cycles, or null for open-ended.
-	 * @param array<string, mixed> $overrides  Facade create keys (name, status, extension_slug, billing_policy, pricing_policy, delivery_policy).
+	 * @param array<string, mixed> $overrides  Facade create keys (name, extension_slug, billing_policy, pricing_policy, delivery_policy).
 	 */
 	protected function make_plan( string $period = 'month', int $interval = 1, ?int $max_cycles = null, array $overrides = [] ): PlanView {
 		return Plans::create(
@@ -326,29 +351,19 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Set a plan's status through the engine plan facade.
+	 * Delete a Lite plan through the engine plan facade, as the plan editor does.
 	 *
-	 * @param int    $id     Plan id.
-	 * @param string $status A registered plan status.
+	 * @param int $id Plan id.
 	 */
-	protected function set_plan_status( int $id, string $status ): void {
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				$id,
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => $status,
-				]
-			)
-		);
+	protected function delete_plan( int $id ): void {
+		$this->assertTrue( Plans::delete( $id, Package::EXTENSION_SLUG ) );
 	}
 
 	/**
 	 * Change a plan after a subscription was sold on it.
 	 *
 	 * @param int    $id     Plan id.
-	 * @param string $change `edited` (it bills every year, without a discount), `archived` or `deleted`.
+	 * @param string $change `edited` (it bills every year, without a discount) or `deleted`.
 	 */
 	protected function change_plan( int $id, string $change ): void {
 		switch ( $change ) {
@@ -366,11 +381,8 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				);
 				$this->assertInstanceOf( PlanView::class, $edited );
 				break;
-			case 'archived':
-				$this->set_plan_status( $id, PlanStatus::ARCHIVED );
-				break;
 			case 'deleted':
-				( new PlanRepository() )->delete( $id, Package::EXTENSION_SLUG );
+				$this->delete_plan( $id );
 				$this->assertNull( Plans::get( $id ) );
 				break;
 			default:
@@ -409,10 +421,10 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 
 	/**
 	 * Create a contract through the real checkout path and move it to the
-	 * requested status through Lite's lifecycle flows.
+	 * requested status, seeding stopped states without a renewal.
 	 *
 	 * @param int                  $customer_id Owning customer.
-	 * @param array<string, mixed> $args        status (active / on-hold / pending-cancellation / cancelled),
+	 * @param array<string, mixed> $args        status (active / suspended / past-due / pending-cancellation / cancelled),
 	 *                                          period, interval, max_cycles, plus the order args of
 	 *                                          {@see self::create_subscription_order()}.
 	 * @return int Contract id.
@@ -431,14 +443,29 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$this->assertInstanceOf( ContractView::class, $contract );
 		$contract_id = $contract->get_id();
 
-		switch ( (string) ( $args['status'] ?? 'active' ) ) {
-			case 'on-hold':
-				( new Hold() )->hold( $contract_id );
+		$status = (string) ( $args['status'] ?? ContractStatus::ACTIVE );
+		switch ( $status ) {
+			case ContractStatus::SUSPENDED:
+			case ContractStatus::PAST_DUE:
+				Contracts::update(
+					$contract_id,
+					[
+						'extension_slug'   => Package::EXTENSION_SLUG,
+						'status'           => $status,
+						'next_payment_gmt' => null,
+					]
+				);
 				break;
-			case 'pending-cancellation':
-				( new Cancellation() )->cancel_at_period_end( $contract_id );
+			case ContractStatus::PENDING_CANCELLATION:
+				$previous_user = get_current_user_id();
+				wp_set_current_user( $customer_id );
+				try {
+					( new Cancellation() )->cancel_for_customer( $contract_id );
+				} finally {
+					wp_set_current_user( $previous_user );
+				}
 				break;
-			case 'cancelled':
+			case ContractStatus::CANCELLED:
 				( new Cancellation() )->cancel( $contract_id );
 				break;
 			default:
@@ -660,7 +687,7 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$order->save();
 
 		$utc        = new DateTimeZone( 'UTC' );
-		$head       = Contracts::get_cycles( $contract_id, 1 )[0] ?? null;
+		$head       = Cycles::get_latest( $contract_id );
 		$starts_at  = null === $head ? new DateTimeImmutable( '2026-01-15 00:00:00', $utc ) : new DateTimeImmutable( $head->get_ends_at_gmt(), $utc );
 		$order_id   = $order->get_id();
 		$cycle_args = [
@@ -698,9 +725,10 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	/**
 	 * Place the current cart through the Store API checkout route.
 	 *
-	 * @param string $payment_method Gateway id.
+	 * @param string               $payment_method Gateway id.
+	 * @param array<string, mixed> $body           More body parameters.
 	 */
-	protected function place_store_api_order( string $payment_method ): WP_REST_Response {
+	protected function place_store_api_order( string $payment_method, array $body = [] ): WP_REST_Response {
 		$address = self::BILLING_ADDRESS + [
 			'company'   => '',
 			'address_2' => '',
@@ -714,10 +742,106 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 				'billing_address'  => (object) $address,
 				'shipping_address' => (object) array_diff_key( $address, [ 'email' => true ] ),
 				'payment_method'   => $payment_method,
-			]
+			] + $body
 		);
 	}
 
+	/**
+	 * Make a saved product virtual, so checkout needs no shipping.
+	 *
+	 * @param int $product_id Product id.
+	 */
+	protected function make_virtual( int $product_id ): void {
+		$product = wc_get_product( $product_id );
+		$product->set_virtual( true );
+		$product->save();
+	}
+
+	/**
+	 * Log in a new customer who can check out with cash on delivery, and make a virtual product on
+	 * a plan for them.
+	 *
+	 * @return array{0: int, 1: int} Product id, plan id.
+	 */
+	protected function prepare_checkout_on_plan(): array {
+		$this->enable_only_gateways( [ 'cod' ] );
+		$this->support_engine_charges( 'cod' );
+		wp_set_current_user( $this->create_customer() );
+
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		$this->make_virtual( $product_id );
+
+		return [ $product_id, $plan_id ];
+	}
+
+	/**
+	 * Submit the classic checkout form as its AJAX request does, paying by cash on delivery.
+	 *
+	 * @param array<string, mixed> $fields More posted fields.
+	 * @return array<string, mixed> The JSON response.
+	 */
+	protected function submit_classic_checkout( array $fields = [] ): array {
+		// WooCommerce keeps the fields an earlier test built, with that test's required state.
+		WC()->checkout()->checkout_fields = null;
+
+		// phpcs:disable WordPress.Security.NonceVerification -- The test builds the request; checkout verifies its nonce.
+		$post_before    = $_POST;
+		$request_before = $_REQUEST;
+		$_POST          = [
+			'payment_method'                     => 'cod',
+			'woocommerce-process-checkout-nonce' => wp_create_nonce( 'woocommerce-process_checkout' ),
+		] + $fields;
+		foreach ( self::BILLING_ADDRESS as $field => $value ) {
+			$_POST[ 'billing_' . $field ] = $value;
+		}
+		$_REQUEST = $_POST;
+		// phpcs:enable WordPress.Security.NonceVerification
+
+		// wp_send_json() ends the request through wp_die(). WooCommerce can catch the Error thrown here
+		// and answer again, so only the output of the first wp_die() is the response.
+		$response = null;
+		$stop     = static function () use ( &$response ): callable {
+			return static function () use ( &$response ): void {
+				$response = $response ?? (string) ob_get_contents();
+				throw new Error( 'wp_die' );
+			};
+		};
+		add_filter( 'wp_doing_ajax', '__return_true' );
+		add_filter( 'wp_die_ajax_handler', $stop );
+		ob_start();
+		try {
+			WC()->checkout()->process_checkout();
+			$this->fail( 'Checkout must answer with JSON.' );
+		} catch ( Error $e ) {
+			$this->assertSame( 'wp_die', $e->getMessage() );
+		} finally {
+			ob_end_clean();
+			remove_filter( 'wp_doing_ajax', '__return_true' );
+			remove_filter( 'wp_die_ajax_handler', $stop );
+			$_POST    = $post_before;
+			$_REQUEST = $request_before;
+		}
+
+		return (array) json_decode( (string) $response, true );
+	}
+	/**
+	 * A product with plans that apply to it, and the first plan's id. With one plan, a product sold
+	 * only on plans gets that plan on a plan-less add; with two, it is refused.
+	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
+	 * @param int  $plan_count     Plans the product is sold on: the first one at 10% off, then 20%.
+	 * @return array{0: int, 1: int} Product id, first plan id.
+	 */
+	protected function make_product_on_plan( bool $allow_one_time = true, int $plan_count = 1 ): array {
+		$product_id = $this->make_priced_product( '20.00' )->get_id();
+		$plan_ids   = [];
+		for ( $i = 1; $i <= $plan_count; $i++ ) {
+			$plan_ids[] = (int) $this->make_policy_plan( 'percentage', 10.0 * $i )->get_id();
+		}
+		( new ApplicabilityStore() )->set( $product_id, new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, $plan_ids, $allow_one_time ) );
+
+		return [ $product_id, $plan_ids[0] ];
+	}
 	/**
 	 * Create a saved variable product with one variation.
 	 *
@@ -733,6 +857,92 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 		$variation->set_regular_price( '30.00' );
 
 		return [ $parent_id, (int) $variation->save() ];
+	}
+
+	/**
+	 * Create a monthly plan with one discount, or none. Unvalidated, so a test can store a
+	 * discount the plan form would refuse (a zero value).
+	 *
+	 * @param string|null $type  Discount type, or null for no discount.
+	 * @param float       $value Discount value.
+	 */
+	protected function make_policy_plan( ?string $type, float $value = 0.0 ): PlanView {
+		return $this->make_unvalidated_plan(
+			'month',
+			1,
+			null,
+			[
+				'pricing_policy' => [
+					'discount' => null === $type ? null : [
+						'type'  => $type,
+						'value' => $value,
+					],
+				],
+			]
+		);
+	}
+
+	/**
+	 * Rendered HTML as readable text: tags stripped, entities decoded (`&#36;` to `$`) and
+	 * whitespace runs collapsed.
+	 *
+	 * @param string $html HTML.
+	 */
+	protected static function as_text( string $html ): string {
+		return trim( (string) preg_replace( '/\s+/', ' ', html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES ) ) );
+	}
+
+	/**
+	 * Create a saved simple product at a regular price, on sale when a sale price is given.
+	 *
+	 * @param string $regular_price Regular price.
+	 * @param string $sale_price    Sale price, or '' for none.
+	 */
+	protected function make_priced_product( string $regular_price, string $sale_price = '' ): WC_Product_Simple {
+		$product = new WC_Product_Simple();
+		$product->set_name( 'Coffee Box' );
+		$product->set_regular_price( $regular_price );
+		$product->set_sale_price( $sale_price );
+		$product->save();
+
+		return $product;
+	}
+
+	/**
+	 * Publish a simple product that sells on every Lite plan.
+	 */
+	protected function publish_product_on_plans(): void {
+		$product = $this->make_priced_product( '24.00' );
+
+		( new ApplicabilityStore() )->set( $product->get_id(), new ProductApplicability( ProductApplicability::MODE_INHERIT_ALL ) );
+	}
+
+	/**
+	 * Charge a tax rate on every country with prices entered without tax, and show shop
+	 * prices with or without it. The options and the rate roll back with the test.
+	 *
+	 * @param string $display Shop tax display, `incl` or `excl`.
+	 * @param string $rate    Tax rate percentage.
+	 */
+	protected function enable_taxes( string $display = 'incl', string $rate = '10.0000' ): void {
+		update_option( 'woocommerce_calc_taxes', 'yes' );
+		update_option( 'woocommerce_prices_include_tax', 'no' );
+		update_option( 'woocommerce_tax_display_shop', $display );
+		update_option( 'woocommerce_tax_display_cart', $display );
+		WC_Tax::_insert_tax_rate(
+			[
+				'tax_rate_country'  => '',
+				'tax_rate_state'    => '',
+				'tax_rate'          => $rate,
+				'tax_rate_name'     => 'Tax',
+				'tax_rate_priority' => '1',
+				'tax_rate_compound' => '0',
+				'tax_rate_shipping' => '1',
+				'tax_rate_order'    => '1',
+				'tax_rate_class'    => '',
+			]
+		);
+		WC_Cache_Helper::invalidate_cache_group( 'taxes' );
 	}
 
 	/**
@@ -908,7 +1118,17 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	protected function renew_now_as_admin( int $contract_id ): RowActionResult {
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 
-		return ( new RowActionController() )->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$head = Cycles::get_latest( $contract_id );
+
+		return ( new RowActionController() )->handle_renew_now(
+			[
+				'contract_id'           => $contract_id,
+				'expected_status'       => $this->get_contract( $contract_id )->get_status(),
+				'expected_cycle_id'     => null === $head ? 0 : $head->get_id(),
+				'expected_cycle_status' => null === $head ? '' : $head->get_status(),
+				'expected_attempt'      => RenewalProcessor::get_next_manual_attempt( $contract_id ),
+			]
+		);
 	}
 
 	/**
@@ -1074,21 +1294,6 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Seed a contract's hold anchor (or remove it when null) as an unlocked write.
-	 *
-	 * @param int         $contract_id Contract id.
-	 * @param string|null $anchor      GMT anchor, or null.
-	 */
-	protected function store_hold_anchor( int $contract_id, ?string $anchor ): void {
-		if ( null === $anchor ) {
-			Contracts::delete_meta( $contract_id, Package::EXTENSION_SLUG, HoldAnchor::META_KEY );
-			return;
-		}
-
-		Contracts::update_meta( $contract_id, Package::EXTENSION_SLUG, HoldAnchor::META_KEY, $anchor );
-	}
-
-	/**
 	 * The `enabled` value of each registered gateway before {@see self::enable_only_gateways()}
 	 * first changed it in this test.
 	 *
@@ -1184,12 +1389,15 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 
 	/**
 	 * Pin the store time zone to UTC, so date tests never depend on the site's setting, and start
-	 * each test as a fresh request for the once-per-request plan read failure log.
+	 * each test as a fresh request for the once-per-request plan read failure log, the
+	 * product plan lists cache and the open container item renders.
 	 */
 	public function set_up(): void {
 		parent::set_up();
 		$this->set_store_timezone( 'UTC' );
 		PlanReadFailureLog::reset();
+		ProductPlanResolver::reset();
+		ContainerProducts::reset();
 	}
 
 	/**
@@ -1252,6 +1460,23 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Count the engine's plan reads from now on.
+	 *
+	 * @param int $reads Counter, increased by each plan read.
+	 */
+	protected function count_plan_reads( int &$reads ): void {
+		add_filter(
+			'query',
+			static function ( $query ) use ( &$reads ) {
+				if ( is_string( $query ) && 1 === preg_match( self::plan_read(), $query ) ) {
+					++$reads;
+				}
+				return $query;
+			}
+		);
+	}
+
+	/**
 	 * Regex for the engine's snapshot reads, for {@see self::fail_next_query()}.
 	 */
 	protected static function snapshot_read(): string {
@@ -1263,6 +1488,16 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	 */
 	protected static function snapshot_insert(): string {
 		return self::insert_into( SchemaInstaller::TABLE_SNAPSHOTS );
+	}
+
+	/**
+	 * Regex for a write to the contract row that names `$text`, for {@see self::fail_next_query()}.
+	 * The backticks leave out the statements that take and release the lock, which have none.
+	 *
+	 * @param string $text Column or value in the statement; '' matches any write to the row.
+	 */
+	protected static function contract_update( string $text = '' ): string {
+		return '/^UPDATE `' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '` .*' . preg_quote( $text, '/' ) . '/s';
 	}
 
 	/**
@@ -1282,14 +1517,12 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
-	 * Build a cycle's renewal order from the items it bills, as the renewal does.
+	 * Build a cycle's renewal order from the contract's items, as the renewal does.
 	 *
 	 * @param ContractView $contract The contract (read with its items and addresses).
 	 * @param CycleView    $cycle    The cycle the order bills.
 	 */
 	protected function build_renewal_order( ContractView $contract, CycleView $cycle ): ?WC_Order {
-		$builder = new RenewalOrderBuilder();
-
-		return $builder->build( $contract, $cycle, $builder->get_billed_items( $contract, $cycle ) );
+		return ( new RenewalOrderBuilder() )->build( $contract, $cycle );
 	}
 }

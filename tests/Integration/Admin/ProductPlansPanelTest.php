@@ -15,7 +15,6 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\ProductPlansPanel;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanOrder;
@@ -132,6 +131,34 @@ final class ProductPlansPanelTest extends LiteIntegrationTestCase {
 		$this->assertSame( ProductPlansPanel::PANEL_ID, $tab['target'] );
 		$this->assertContains( 'show_if_simple', $tab['class'] );
 		$this->assertContains( 'show_if_variable', $tab['class'] );
+		$this->assertNotContains( 'hide_if_simple', $tab['class'] );
+		$this->assertNotContains( 'hide_if_variable', $tab['class'] );
+	}
+
+	public function test_add_tab_hides_the_tab_for_core_types_lite_does_not_support(): void {
+		$tab = ( new ProductPlansPanel() )->add_tab( [] )[ ProductPlansPanel::TAB_ID ];
+
+		$this->assertContains( 'hide_if_grouped', $tab['class'] );
+		$this->assertContains( 'hide_if_external', $tab['class'] );
+	}
+
+	/**
+	 * A container type (Product Bundles here) copies `show_if_simple` onto its own
+	 * type unless the tab already hides for it, so the tab must carry `hide_if_bundle`.
+	 */
+	public function test_add_tab_hides_the_tab_for_a_type_another_plugin_registers(): void {
+		add_filter(
+			'product_type_selector',
+			static function ( array $types ): array {
+				$types['bundle'] = 'Product bundle';
+				return $types;
+			}
+		);
+
+		$tab = ( new ProductPlansPanel() )->add_tab( [] )[ ProductPlansPanel::TAB_ID ];
+
+		$this->assertContains( 'hide_if_bundle', $tab['class'] );
+		$this->assertNotContains( 'show_if_bundle', $tab['class'] );
 	}
 
 	public function test_register_binds_the_tab_panel_save_and_asset_hooks(): void {
@@ -284,6 +311,67 @@ final class ProductPlansPanelTest extends LiteIntegrationTestCase {
 		);
 		$this->assertTrue( $applicability->allows_one_time(), 'The allow-one-time change still saves.' );
 		$this->assertSame( [], WC_Admin_Meta_Boxes::$meta_box_errors, 'Retaining the selection is not an error.' );
+	}
+
+	/**
+	 * A deleted plan's id stays in meta, but the panel no longer lists it: an empty select
+	 * submission keeps only the stored plans that still exist, so the save is not refused.
+	 *
+	 * @testWith [false]
+	 *           [true]
+	 *
+	 * @param bool $allow_one_time Whether the save also ticks allow one-time purchase.
+	 */
+	public function test_an_empty_select_submission_drops_deleted_plans_from_the_stored_selection( bool $allow_one_time ): void {
+		$product = $this->simple_product();
+		$monthly = $this->named_plan( 'Monthly' );
+		$yearly  = $this->named_plan( 'Yearly', 'year' );
+		( new ApplicabilityStore() )->set(
+			$product->get_id(),
+			new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ (int) $monthly->get_id(), (int) $yearly->get_id() ], false )
+		);
+		$this->delete_plan( (int) $monthly->get_id() );
+
+		$post = [
+			ProductPlansPanel::POST_PURCHASE_MODE => ProductPlansPanel::MODE_PLANS,
+			ProductPlansPanel::POST_PLANS_SCOPE   => ProductPlansPanel::SCOPE_SELECT,
+		];
+		if ( $allow_one_time ) {
+			$post[ ProductPlansPanel::POST_ALLOW_ONE_TIME ] = 'yes';
+		}
+		$this->seed_post( $post );
+
+		( new ProductPlansPanel() )->save( $product );
+
+		$applicability = ( new ApplicabilityStore() )->get( $product->get_id() );
+		$this->assertSame( [], WC_Admin_Meta_Boxes::$meta_box_errors, 'The save is not refused.' );
+		$this->assertSame( [ (int) $yearly->get_id() ], $applicability->get_plan_ids() );
+		$this->assertSame( $allow_one_time, $applicability->allows_one_time() );
+	}
+
+	public function test_an_empty_select_submission_with_only_deleted_plans_saves_an_empty_selection(): void {
+		$product = $this->simple_product();
+		$monthly = $this->named_plan( 'Monthly' );
+		( new ApplicabilityStore() )->set(
+			$product->get_id(),
+			new ProductApplicability( ProductApplicability::MODE_INHERIT_SELECT, [ (int) $monthly->get_id() ], false )
+		);
+		$this->delete_plan( (int) $monthly->get_id() );
+		$this->seed_post(
+			[
+				ProductPlansPanel::POST_PURCHASE_MODE  => ProductPlansPanel::MODE_PLANS,
+				ProductPlansPanel::POST_PLANS_SCOPE    => ProductPlansPanel::SCOPE_SELECT,
+				ProductPlansPanel::POST_ALLOW_ONE_TIME => 'yes',
+			]
+		);
+
+		( new ProductPlansPanel() )->save( $product );
+
+		$applicability = ( new ApplicabilityStore() )->get( $product->get_id() );
+		$this->assertSame( [], WC_Admin_Meta_Boxes::$meta_box_errors, 'The save is not refused.' );
+		$this->assertSame( ProductApplicability::MODE_INHERIT_SELECT, $applicability->get_mode() );
+		$this->assertSame( [], $applicability->get_plan_ids() );
+		$this->assertTrue( $applicability->allows_one_time(), 'The product can be put back on sale one-time.' );
 	}
 
 	/**
@@ -488,17 +576,17 @@ final class ProductPlansPanelTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'Every 1 week', $html );
 	}
 
-	public function test_selection_table_lists_active_plans_in_the_lite_plan_order(): void {
-		$product  = $this->simple_product();
-		$monthly  = $this->named_plan( 'Monthly' );
-		$yearly   = $this->named_plan( 'Yearly', 'year' );
-		$archived = $this->named_plan( 'Weekly', 'week' );
-		$this->set_plan_status( $archived->get_id(), PlanStatus::ARCHIVED );
-		( new PlanOrder() )->set( [ $yearly->get_id(), $monthly->get_id() ] );
+	public function test_selection_table_lists_the_plans_in_the_lite_plan_order(): void {
+		$product = $this->simple_product();
+		$monthly = $this->named_plan( 'Monthly' );
+		$yearly  = $this->named_plan( 'Yearly', 'year' );
+		$deleted = $this->named_plan( 'Weekly', 'week' );
+		( new PlanOrder() )->set( [ $yearly->get_id(), $deleted->get_id(), $monthly->get_id() ] );
+		$this->delete_plan( $deleted->get_id() );
 
 		$html = $this->render_panel_for( $product );
 
-		$this->assertStringNotContainsString( 'value="' . $archived->get_id() . '"', $html, 'Archived plans are not offered.' );
+		$this->assertStringNotContainsString( 'value="' . $deleted->get_id() . '"', $html, 'A deleted plan is not offered.' );
 		$yearly_at  = strpos( $html, 'value="' . $yearly->get_id() . '"' );
 		$monthly_at = strpos( $html, 'value="' . $monthly->get_id() . '"' );
 		$this->assertIsInt( $yearly_at );

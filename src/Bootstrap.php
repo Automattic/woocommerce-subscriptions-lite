@@ -59,41 +59,73 @@ final class Bootstrap {
 		}
 
 		// Product detail page: the plan picker on the add-to-cart form and the
-		// per-variation option HTML in variation payloads. Both register
+		// per-variation plan prices in variation payloads. Both register
 		// unconditionally - variation payloads are also assembled in admin
 		// contexts (product previews).
 		ProductPage\PlanPicker::register();
 		ProductPage\VariationPlanData::register();
 
-		// Shop and product grids: a subscription-only product's button opens its page.
-		ProductPage\CatalogButton::register();
+		// Add-to-cart buttons in lists and in the product form of a product sold only on plans.
+		ProductPage\AddToCartButton::register();
 
-		// Cart: carry the chosen plan through cart item data, price the line at
-		// the recurring amount, and write the plan onto the order line item.
-		Cart\CartPlanHooks::register();
+		// Product lists and other price HTML: a simple product with plans shows its plan prices,
+		// except where a supported container product renders its items (ContainerProducts).
+		ProductPage\CatalogPrice::register();
+		// The product's own page: the price under a simple product's name, marked for the picker.
+		ProductPage\ProductPagePrice::register();
+		Compatibility\ContainerProducts::register();
+
+		// Cart: add products on the chosen plan, price and show them on its terms, refuse a
+		// line without a valid plan and a subscription next to anything else, and update lines
+		// whose plan changed.
+		Cart\AddToCart::register();
+		Cart\CartItemPlanPrice::register();
+		Cart\CartItemDisplay::register();
+		Cart\ClassicRecurringTotals::register();
+		Cart\CartItemValidation::register();
+		Cart\SubscriptionAloneValidation::register();
+		Cart\OutdatedPlanTerms::register();
 
 		// Pricing: validate Lite's pricing terms on plan writes through
 		// the engine's plans REST route (REST requests are not is_admin()).
 		Pricing\PlanWriteValidation::register();
 
-		// Plans: the REST route that saves Lite's plan display order, used by
-		// the plans manager (REST requests are not is_admin()).
+		// Plans: the REST routes the plans manager uses, one that saves Lite's
+		// plan display order and one that lists the products a plan delete takes
+		// off sale (REST requests are not is_admin()).
 		Plans\PlanOrderController::register();
+		Plans\OffSaleProductsController::register();
 
 		// Cart/Checkout Blocks: expose per-item plan data on core's Store API and
-		// enqueue the checkout filters (frequency suffix + "Total due today").
-		// Guarded so Lite still loads on WooCommerce builds without Blocks.
+		// enqueue the checkout filters (frequency suffix + "Total due today"), and add the
+		// subscription terms to the Checkout block.
 		Cart\Blocks\StoreApiExtension::register();
 		Cart\Blocks\Integration::register();
+		Checkout\Blocks\TermsAgreementBlock::register();
+
+		// Checkout: refuse an order on terms that changed since the page showed them, or without a
+		// tick in the agreement checkbox the page showed, and save the terms on the order line.
+		Checkout\PlanTermsCheck::register();
+		Checkout\AgreementCheck::register();
+		Checkout\OrderItemPlan::register();
+
+		// Checkout: say on the classic page why a cart with a subscription cannot be checked out.
+		Checkout\CartErrorNotices::register();
 
 		// Checkout: on payment, turn the order into a subscription contract through
 		// the engine's contracts facade; require an account for subscription carts;
-		// tell gateways when a checkout must leave a reusable payment method; and show
-		// the new subscription on the order-received page.
+		// tell gateways when a checkout must leave a reusable payment method; show
+		// the new subscription on the order-received page; and show the subscription terms above
+		// the order button of the classic checkout, with the merchant's text on the button.
 		Checkout\ContractCreationHandler::register();
 		Checkout\AccountRequirement::register();
 		Checkout\PaymentRequirement::register();
 		Checkout\OrderReceived::register();
+		Checkout\ClassicTermsAgreement::register();
+		Checkout\OrderButtonText::register();
+
+		// Checkout: the recurring totals of the classic checkout page.
+		Checkout\ClassicRecurringTotals::register();
 
 		// Renewal: settle Lite renewal orders from their status. Gateways report charge
 		// outcomes from any request (Action Scheduler, webhooks), so this registers on
@@ -103,12 +135,7 @@ final class Bootstrap {
 		// History: an entry written inside any Action Scheduler action is the system's.
 		Lifecycle\History::register();
 
-		// Customer portal (My Account): the subscriptions list + single
-		// subscription detail, with the lifecycle actions (cancel / hold /
-		// reactivate) over the namespaced Interactivity API store. Endpoints
-		// register the My Account surfaces; Assets loads the iAPI store + styles
-		// on those endpoints; the customer actions are registered on the engine's
-		// contract action endpoint the store posts to.
+		// My Account renders subscriptions and posts cancellations to the engine.
 		CustomerPortal\Endpoints::register();
 		CustomerPortal\Assets::register();
 		CustomerPortal\OrderAgainButton::register();
@@ -121,16 +148,21 @@ final class Bootstrap {
 		Privacy\Exporter::register();
 		Privacy\Eraser::register();
 
+		// Settings: the form of the settings page and the REST route of its record. WordPress
+		// serves the form over REST too, and REST requests are not is_admin().
+		Settings\SettingsForm::register();
+		Settings\SettingsController::register();
+
 		// Admin (back office only): the WooCommerce > Subscriptions list + detail
-		// page, its Renew now / Cancel handlers (Lite's renewal and cancel flows)
-		// and its add-note handler.
+		// page, its Renew now / Suspend / Cancel handlers (Lite's renewal, suspension
+		// and cancel flows) and its add-note handler.
 		// Front-end requests never need this.
 		if ( is_admin() ) {
 			Admin\PageController::register();
 			Admin\RowActionController::register();
 			Admin\NoteController::register();
 
-			// Register the WooCommerce Settings > Subscriptions tab (plans manager).
+			// The settings page (plans manager) and the WooCommerce settings tab leading to it.
 			Admin\SettingsPage::register();
 
 			// Product edit screen: the Subscriptions product-data tab writing

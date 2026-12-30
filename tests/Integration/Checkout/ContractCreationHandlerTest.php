@@ -16,15 +16,14 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\SnapshotType;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
@@ -173,9 +172,9 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '2026-02-27 21:00:00', $contracts[0]->get_next_payment_gmt(), '28 Feb 08:00 in Sydney.' );
 	}
 
-	public function test_a_day_trial_ending_on_the_31st_makes_the_31st_the_billing_day(): void {
+	public function test_a_stored_trial_and_minimum_are_ignored_at_checkout(): void {
 		$customer_id = $this->create_customer();
-		$plan        = $this->make_plan(
+		$plan        = $this->make_unvalidated_plan(
 			'month',
 			1,
 			null,
@@ -187,6 +186,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 						'length' => 14,
 						'unit'   => 'day',
 					],
+					'min_cycles'     => 2,
 				],
 			]
 		);
@@ -197,8 +197,8 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 		$contracts = Contracts::find_by_origin_order( $order->get_id() );
 		$this->assertCount( 1, $contracts );
-		$this->assertSame( 31, BillingDay::read( $contracts[0]->get_id() ) );
-		$this->assertSame( '2026-01-31 10:00:00', $contracts[0]->get_next_payment_gmt() );
+		$this->assertSame( 17, BillingDay::read( $contracts[0]->get_id() ) );
+		$this->assertSame( '2026-02-17 10:00:00', $contracts[0]->get_next_payment_gmt() );
 	}
 
 	public function test_billing_total_excludes_a_fee_line(): void {
@@ -410,7 +410,7 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 	/**
 	 * A plan selected under 'inherit_select' at add-to-cart, then detached from the
-	 * product before the payment lands, still becomes the contract. Archiving has its
+	 * product before the payment lands, still becomes the contract. Deleting has its
 	 * own tests below.
 	 */
 	public function test_an_inherit_select_plan_detached_after_add_to_cart_still_creates_the_contract(): void {
@@ -441,7 +441,6 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 
 	/**
 	 * @testWith ["edited"]
-	 *           ["archived"]
 	 *           ["deleted"]
 	 *
 	 * @param string $change What happened to the plan.
@@ -464,8 +463,12 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 	 * @param PlanView $plan  The plan in the cart.
 	 */
 	private function check_out( WC_Order $order, PlanView $plan ): void {
+		$cart_item = [
+			CartItemPlan::SELLING_PLAN_ID_KEY => $plan->get_id(),
+			PlanSnapshot::CART_ITEM_DATA_KEY  => PlanSnapshot::from_plan( $plan )->to_array(),
+		];
 		foreach ( $order->get_items() as $item ) {
-			( new CartPlanHooks() )->copy_to_line_item_meta( $item, 'cart-key', [ CartPlanHooks::SELLING_PLAN_ID_KEY => $plan->get_id() ] );
+			( new OrderItemPlan() )->copy_to_line_item_meta( $item, 'cart-key', $cart_item );
 			$item->save();
 		}
 	}
@@ -529,22 +532,13 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		}
 	}
 
-	public function test_a_plan_archived_after_add_to_cart_still_creates_the_contract(): void {
+	public function test_a_plan_deleted_after_add_to_cart_still_creates_the_contract(): void {
 		$customer_id = $this->create_customer();
 		$plan        = $this->make_plan();
 		$order       = $this->create_subscription_order( $customer_id );
 		$this->apply_and_stamp( $order, $plan );
 
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				$plan->get_id(),
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ARCHIVED,
-				]
-			)
-		);
+		$this->delete_plan( $plan->get_id() );
 		$order->update_status( 'processing' );
 
 		$contracts = Contracts::list_for_customer( $customer_id );
@@ -553,28 +547,35 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( '', $this->deferral_reason( $order ) );
 	}
 
-	public function test_an_offline_order_confirmed_after_the_plan_is_archived_creates_the_contract(): void {
-		$customer_id = $this->create_customer();
-		$plan        = $this->make_plan();
-		$order       = $this->create_subscription_order( $customer_id );
-		$this->apply_and_stamp( $order, $plan );
-		$order->update_status( 'on-hold' ); // Awaiting the offline payment.
+	/**
+	 * An unpaid order whose plan is deleted before the payment stays payable, and paying
+	 * it creates the subscription on the terms the order was placed with: a pending
+	 * order the shopper pays, or an offline order the merchant confirms.
+	 *
+	 * @testWith ["pending", true]
+	 *           ["on-hold", false]
+	 *
+	 * @param string $unpaid_status Order status while the payment is awaited.
+	 * @param bool   $needs_payment Whether the shopper is asked to pay the order.
+	 */
+	public function test_an_unpaid_order_on_a_deleted_plan_stays_payable_and_creates_the_contract_from_its_terms( string $unpaid_status, bool $needs_payment ): void {
+		$plan  = $this->make_plan( 'month' );
+		$order = $this->create_subscription_order( $this->create_customer() );
+		$this->check_out( $order, $plan );
+		$order->update_status( $unpaid_status );
 
-		$this->assertInstanceOf(
-			PlanView::class,
-			Plans::update(
-				$plan->get_id(),
-				[
-					'extension_slug' => Package::EXTENSION_SLUG,
-					'status'         => PlanStatus::ARCHIVED,
-				]
-			)
-		);
-		$order->update_status( 'processing' ); // The merchant confirms the payment.
+		$this->delete_plan( $plan->get_id() );
 
-		$contracts = Contracts::list_for_customer( $customer_id );
-		$this->assertCount( 1, $contracts );
-		$this->assertSame( 'active', $contracts[0]->get_status() );
+		$order = wc_get_order( $order->get_id() );
+		$this->assertInstanceOf( WC_Order::class, $order );
+		$this->assertSame( $needs_payment, $order->needs_payment() );
+		foreach ( $order->get_items() as $item ) {
+			$this->assertEquals( PlanSnapshot::from_plan( $plan ), PlanSnapshot::from_order_item( $item ), 'The line keeps the terms it was placed with.' );
+		}
+
+		$order->update_status( OrderStatus::PROCESSING );
+
+		$this->assert_created_on_monthly_terms( $order, $plan );
 	}
 
 	public function test_an_order_that_never_reaches_a_paid_status_creates_nothing(): void {
@@ -1018,15 +1019,6 @@ final class ContractCreationHandlerTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::DRAFT, $drafts[0]->get_status() );
 
 		return $drafts[0]->get_id();
-	}
-
-	/**
-	 * Regex for a write to the contract that sets `$text`.
-	 *
-	 * @param string $text Column or value in the statement.
-	 */
-	private static function contract_update( string $text ): string {
-		return '/^UPDATE `?' . preg_quote( SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CONTRACTS ), '/' ) . '`? .*' . preg_quote( $text, '/' ) . '/s';
 	}
 
 	/**

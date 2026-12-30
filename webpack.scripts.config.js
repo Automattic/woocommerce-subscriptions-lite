@@ -1,9 +1,9 @@
 /**
- * Classic-scripts build (admin bundles).
+ * Classic-scripts build.
  *
- * Builds the classic admin script bundles - `admin-react.*` and `admin-php.*`
- * plus their extracted `style-admin-*.css` (and RTL variants) - into
- * `build/scripts/`.
+ * Builds the admin bundles, the classic cart's stylesheet and the scripts of the classic and block checkouts,
+ * plus their extracted `style-*.css` (and RTL variants), into `build/scripts/`.
+ * Blocks are built by `webpack.blocks.config.js`.
  *
  * This config owns `build/scripts/` outright: Interactivity API view modules
  * (ESM script modules) are NOT built here - ALL of them live in
@@ -43,6 +43,20 @@ module.exports = {
 			'client',
 			'frontend',
 			'checkout',
+			'index.js'
+		),
+		'classic-cart': path.resolve(
+			process.cwd(),
+			'client',
+			'frontend',
+			'classic-cart',
+			'index.js'
+		),
+		'classic-checkout': path.resolve(
+			process.cwd(),
+			'client',
+			'frontend',
+			'classic-checkout',
 			'index.js'
 		),
 	},

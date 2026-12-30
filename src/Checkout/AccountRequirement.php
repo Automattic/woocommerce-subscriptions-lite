@@ -15,7 +15,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
+use WC_Cart;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -25,10 +26,12 @@ defined( 'ABSPATH' ) || exit;
 final class AccountRequirement {
 
 	/**
-	 * Wire the registration-required filter. Called once from the bootstrap.
+	 * Wire the hooks. Called once from the bootstrap.
 	 */
 	public static function register(): void {
-		add_filter( 'woocommerce_checkout_registration_required', [ new self(), 'require_account_for_subscriptions' ] );
+		$instance = new self();
+		add_filter( 'woocommerce_checkout_registration_required', [ $instance, 'require_account_for_subscriptions' ] );
+		add_action( 'woocommerce_before_checkout_registration_form', [ $instance, 'print_reason' ] );
 	}
 
 	/**
@@ -39,28 +42,26 @@ final class AccountRequirement {
 	 * @return bool
 	 */
 	public function require_account_for_subscriptions( $required ): bool {
-		if ( ! is_user_logged_in() && $this->cart_contains_plan() ) {
-			return true;
-		}
-
-		return (bool) $required;
+		return $this->needs_account() || (bool) $required;
 	}
 
 	/**
-	 * Whether the current cart holds at least one plan line.
+	 * Tell a guest above the classic checkout's account fields why the account is required. The
+	 * block checkout shows the same text from its script.
 	 */
-	private function cart_contains_plan(): bool {
-		$cart = function_exists( 'WC' ) ? WC()->cart : null;
-		if ( null === $cart ) {
-			return false;
+	public function print_reason(): void {
+		if ( $this->needs_account() ) {
+			printf(
+				'<p class="wc-subscriptions-lite-account-reason">%s</p>',
+				esc_html__( 'You need an account to manage your subscription.', 'woocommerce-subscriptions-lite' )
+			);
 		}
+	}
 
-		foreach ( $cart->get_cart() as $cart_item ) {
-			if ( ! empty( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ) {
-				return true;
-			}
-		}
-
-		return false;
+	/**
+	 * Whether the shopper is a guest with a subscription in the cart.
+	 */
+	private function needs_account(): bool {
+		return ! is_user_logged_in() && WC()->cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( WC()->cart );
 	}
 }

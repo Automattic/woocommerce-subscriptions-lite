@@ -5,10 +5,9 @@
  * A thin, structured extension of WooCommerce *core's* Store API - the engine
  * exposes no Store API; the Blocks are consumer UI. Per-item data drives the
  * checkout filters (frequency suffix); a cart-level `has_subscriptions` flag
- * drives the "Total due today" relabel. The structured fields are the
- * forward-compatible contract: Premium adds trial/fee/divergence fields and a
- * recurring-totals panel additively on top of this, without Lite carrying any
- * recurring-carts machinery.
+ * drives the "Total due today" relabel, the terms agreement and the account text, and
+ * `recurring_totals` the recurring totals panel. It also corrects the price that the blocks
+ * cross out on a subscription line.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks
  */
@@ -17,15 +16,13 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks;
 
-use RuntimeException;
+use WC_Cart;
 use WC_Product;
-use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartPlanHooks;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\PlanReadFailureLog;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductPlanResolver;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlanPrice;
+use Automattic\WooCommerce\SubscriptionsLite\Cart\RecurringSummary;
+use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 
 defined( 'ABSPATH' ) || exit;
@@ -42,22 +39,14 @@ final class StoreApiExtension {
 	private const DATA_NAMESPACE = Package::EXTENSION_SLUG;
 
 	/**
-	 * Resolves a line's plan with the rule cart pricing uses.
+	 * Product of the subscription line whose Store API response is being built; null between lines.
 	 *
-	 * @var ProductPlanResolver
+	 * @var WC_Product|null
 	 */
-	private ProductPlanResolver $resolver;
+	private $current_product = null;
 
 	/**
-	 * Build the extension over the plan resolver.
-	 */
-	public function __construct() {
-		$this->resolver = new ProductPlanResolver();
-	}
-
-	/**
-	 * Register the per-item and cart-level endpoint data, if core's Store API is
-	 * present.
+	 * Register the per-item and cart-level endpoint data, if core's Store API is present.
 	 */
 	public static function register(): void {
 		if ( ! function_exists( 'woocommerce_store_api_register_endpoint_data' ) ) {
@@ -85,37 +74,81 @@ final class StoreApiExtension {
 				'schema_type'     => ARRAY_A,
 			]
 		);
+
+		add_filter( 'woocommerce_store_api_cart_item_images', [ $instance, 'remember_current_product' ], 10, 2 );
+		add_filter( 'woocommerce_product_get_regular_price', [ $instance, 'get_regular_price' ], PHP_INT_MAX, 2 );
+		add_filter( 'woocommerce_product_variation_get_regular_price', [ $instance, 'get_regular_price' ], PHP_INT_MAX, 2 );
 	}
 
 	/**
-	 * Build the per-item payload for a plan line; `[]` for one-time lines and for a line
-	 * whose plan cannot be read.
+	 * Remember the product of a subscription line until {@see self::get_item_data()}. The Store API
+	 * has no filter for a line's prices; it reads them between this filter and the line's extension
+	 * data.
+	 *
+	 * The arguments are untyped and checked here, because a filter guarantees no types.
+	 *
+	 * @param mixed $images    Line images, returned as they are.
+	 * @param mixed $cart_item Cart item row.
+	 * @return mixed
+	 */
+	public function remember_current_product( $images, $cart_item = [] ) {
+		$product               = $cart_item['data'] ?? null;
+		$is_subscription       = is_array( $cart_item ) && null !== PlanSnapshot::from_cart_item( $cart_item );
+		$this->current_product = $is_subscription && $product instanceof WC_Product ? $product : null;
+
+		return $images;
+	}
+
+	/**
+	 * Give the blocks the one-time price to cross out on a subscription line, the sale price during
+	 * a sale. Only while the line's response is built: whether a product is on sale, which coupons
+	 * depend on, is read from the regular price too.
+	 *
+	 * Runs last, as the one-time price already has the changes of other plugins, such as a currency
+	 * conversion. A price filter that reads the regular price gets it unchanged: its result would be
+	 * wrong otherwise, and the one-time price, read through the same filters, would never end.
+	 *
+	 * @param mixed $price   Regular price.
+	 * @param mixed $product Product whose price is read.
+	 * @return mixed
+	 */
+	public function get_regular_price( $price, $product = null ) {
+		if ( null === $this->current_product || $this->current_product !== $product ) {
+			return $price;
+		}
+		if ( doing_filter( 'woocommerce_product_get_price' ) || doing_filter( 'woocommerce_product_variation_get_price' ) ) {
+			return $price;
+		}
+
+		return CartItemPlanPrice::get_one_time_price( $product );
+	}
+
+	/**
+	 * Build the per-item payload from the terms saved on a plan line; `[]` for a line without
+	 * them.
 	 *
 	 * @param array<string, mixed> $cart_item Cart item row.
 	 * @return array<string, mixed>
 	 */
 	public function get_item_data( array $cart_item ): array {
-		try {
-			$plan = $this->resolve_line_plan( $cart_item );
-		} catch ( RuntimeException $e ) {
-			self::log_read_failure( $cart_item, $e );
-			return [];
-		}
-		$terms = null === $plan ? null : BillingTerms::from_plan( $plan );
-		if ( null === $plan || null === $terms ) {
+		$this->current_product = null;
+
+		$snapshot = PlanSnapshot::from_cart_item( $cart_item );
+		$terms    = null === $snapshot ? null : $snapshot->get_billing_terms();
+		if ( null === $snapshot || null === $terms ) {
 			return [];
 		}
 
+		// The cart item's product is priced on its plan (`Cart\CartItemPlanPrice`): the amount the cart charges.
 		$product = $cart_item['data'] ?? null;
-		$base    = $product instanceof WC_Product ? (float) $product->get_regular_price() : 0.0;
 
 		return [
-			'plan_id'          => (int) $plan->get_id(),
-			'plan_label'       => PlanOptionFormatter::plan_label( $plan ),
-			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $plan ),
+			'plan_id'          => $snapshot->get_selling_plan_id(),
+			'price_cadence'    => PlanOptionFormatter::cadence_suffix( $terms ),
 			'billing_period'   => $terms->get_period(),
 			'billing_interval' => $terms->get_interval(),
-			'recurring_amount' => PriceCalculator::for_plan( $plan )->unit_price( $base, 1 ),
+			'recurring_amount' => $product instanceof WC_Product ? (float) $product->get_price() : 0.0,
+			'terms_hash'       => $snapshot->get_terms_hash(),
 		];
 	}
 
@@ -129,12 +162,6 @@ final class StoreApiExtension {
 			'plan_id'          => [
 				'description' => __( 'Selling plan id applied to this line.', 'woocommerce-subscriptions-lite' ),
 				'type'        => 'integer',
-				'context'     => [ 'view', 'edit' ],
-				'readonly'    => true,
-			],
-			'plan_label'       => [
-				'description' => __( 'Display name of the applied selling plan.', 'woocommerce-subscriptions-lite' ),
-				'type'        => 'string',
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,
 			],
@@ -162,35 +189,47 @@ final class StoreApiExtension {
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,
 			],
+			'terms_hash'       => [
+				'description' => __( 'Hash of the subscription terms shown for this line. Send it back when placing the order.', 'woocommerce-subscriptions-lite' ),
+				'type'        => 'string',
+				'context'     => [ 'view', 'edit' ],
+				'readonly'    => true,
+			],
 		];
 	}
 
 	/**
-	 * Build the cart-level payload: whether any line is a subscription. The
-	 * "Total due today" relabel trigger. Not a recurring-totals array. A line whose plan
-	 * cannot be read does not count: the flag only changes a label.
+	 * Build the cart-level payload: whether any line is a subscription, and what it renews for.
 	 *
 	 * @return array<string, mixed>
 	 */
 	public function get_cart_data(): array {
-		$has  = false;
-		$cart = function_exists( 'WC' ) && WC()->cart ? WC()->cart->get_cart() : [];
-		foreach ( $cart as $cart_item ) {
-			// Resolve the plan (not just the raw meta) so the flag agrees with
-			// pricing: a line whose plan no longer resolves is priced as one-time
-			// and must not read as a subscription here.
-			try {
-				$plan = $this->resolve_line_plan( $cart_item );
-			} catch ( RuntimeException $e ) {
-				self::log_read_failure( $cart_item, $e );
-				continue;
-			}
-			if ( $plan instanceof PlanView ) {
-				$has = true;
-				break;
-			}
+		$cart = WC()->cart;
+
+		return [
+			'has_subscriptions' => $cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( $cart ),
+			'recurring_totals'  => $cart instanceof WC_Cart ? $this->get_recurring_totals( $cart ) : null,
+		];
+	}
+
+	/**
+	 * What the cart's subscription renews for; null when the cart has no recurring totals.
+	 *
+	 * @param WC_Cart $cart Cart.
+	 * @return array<string, string>|null
+	 */
+	private function get_recurring_totals( WC_Cart $cart ): ?array {
+		$summary = RecurringSummary::from_cart( $cart );
+		if ( null === $summary ) {
+			return null;
 		}
-		return [ 'has_subscriptions' => $has ];
+
+		return [
+			'label'              => $summary->get_label(),
+			'total'              => (string) woocommerce_store_api_get_formatter( 'money' )->format( $summary->get_total() ),
+			'first_renewal_date' => $summary->get_first_renewal_date(),
+			'length_text'        => $summary->get_length_text(),
+		];
 	}
 
 	/**
@@ -201,35 +240,43 @@ final class StoreApiExtension {
 	public function get_cart_schema(): array {
 		return [
 			'has_subscriptions' => [
-				'description' => __( 'Whether the cart contains at least one subscription line.', 'woocommerce-subscriptions-lite' ),
+				'description' => __( 'Whether the cart contains at least one item on a subscription plan.', 'woocommerce-subscriptions-lite' ),
 				'type'        => 'boolean',
 				'context'     => [ 'view', 'edit' ],
 				'readonly'    => true,
 			],
+			'recurring_totals'  => [
+				'description' => __( 'What the subscription in the cart renews for, or null when there is none to show.', 'woocommerce-subscriptions-lite' ),
+				'type'        => [ 'object', 'null' ],
+				'context'     => [ 'view', 'edit' ],
+				'readonly'    => true,
+				'properties'  => [
+					'label'              => [
+						'description' => __( 'Name of the total (e.g. "Monthly recurring total").', 'woocommerce-subscriptions-lite' ),
+						'type'        => 'string',
+						'context'     => [ 'view', 'edit' ],
+						'readonly'    => true,
+					],
+					'total'              => [
+						'description' => __( 'Amount of each renewal, in the smallest unit of the cart currency.', 'woocommerce-subscriptions-lite' ),
+						'type'        => 'string',
+						'context'     => [ 'view', 'edit' ],
+						'readonly'    => true,
+					],
+					'first_renewal_date' => [
+						'description' => __( 'Date of the first renewal, in the store date format.', 'woocommerce-subscriptions-lite' ),
+						'type'        => 'string',
+						'context'     => [ 'view', 'edit' ],
+						'readonly'    => true,
+					],
+					'length_text'        => [
+						'description' => __( 'Number of payments and date of the last one; empty when the subscription has no end.', 'woocommerce-subscriptions-lite' ),
+						'type'        => 'string',
+						'context'     => [ 'view', 'edit' ],
+						'readonly'    => true,
+					],
+				],
+			],
 		];
-	}
-
-	/**
-	 * Log a failed plan read for a cart line, once per cart item per request.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @param RuntimeException     $error     The read failure.
-	 */
-	private static function log_read_failure( array $cart_item, RuntimeException $error ): void {
-		$cart_item_key = isset( $cart_item['key'] ) && is_string( $cart_item['key'] ) ? $cart_item['key'] : '';
-		PlanReadFailureLog::log( $cart_item_key, sprintf( 'StoreApiExtension: failed to read the plan of cart item %s', $cart_item_key ), $error );
-	}
-
-	/**
-	 * Resolve the plan for a cart item ({@see ProductPlanResolver::get_line_plan()}),
-	 * or null for a one-time line.
-	 *
-	 * @param array<string, mixed> $cart_item Cart item row.
-	 * @throws RuntimeException When the plan cannot be read.
-	 */
-	private function resolve_line_plan( array $cart_item ): ?PlanView {
-		$plan_id = isset( $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] ) ? (int) $cart_item[ CartPlanHooks::SELLING_PLAN_ID_KEY ] : 0;
-
-		return $plan_id > 0 ? $this->resolver->get_line_plan( $plan_id ) : null;
 	}
 }

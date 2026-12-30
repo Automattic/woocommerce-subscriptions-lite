@@ -1,24 +1,23 @@
 <?php
 /**
- * RowActionController - the admin-post handlers behind the Renew now and Cancel
- * actions on the subscriptions list and detail page.
+ * RowActionController - the admin-post handlers behind the Renew now, Suspend and
+ * Cancel actions on the subscriptions list and detail page.
  *
  * Each action POSTs to `admin-post.php`; the request entry point authenticates
  * the request (capability and a POST nonce verified with `check_admin_referer()`),
- * runs Lite's renewal ({@see RenewalProcessor::renew_now()}) or cancel
- * ({@see Cancellation}), queues a flash notice, and redirects back to the page the
- * action was triggered from (the detail page or the list), not a fixed destination. An
- * action refused because another operation holds the subscription's lock gets an
- * "operation in progress" notice.
+ * runs Lite's renewal ({@see RenewalProcessor::renew_now()}), suspension
+ * ({@see Suspension}) or cancel ({@see Cancellation}), queues a flash notice, and
+ * redirects back to the page the action was triggered from (the detail page or the
+ * list), not a fixed destination. An action refused because another operation holds the
+ * subscription's lock gets an "operation in progress" notice.
  *
- * The decision logic ({@see self::handle_renew_now()}, {@see self::handle_cancel()})
- * is separated from the request plumbing ({@see self::renew_now_request()},
- * {@see self::cancel_request()}) so its branches are testable without a request:
- * the `handle_*` methods take a plain params array and return a
- * {@see RowActionResult}; the `*_request` methods read `$_POST`,
- * verify the nonce, run the decision, flash, and redirect. The nonce is enforced at
- * the request boundary (a hard `check_admin_referer()` gate) rather than in the
- * decision method, so it never rides in a URL.
+ * The decision logic (the `handle_*` methods) is separated from the request plumbing
+ * (the `*_request` methods) so its branches are testable without a request: the
+ * `handle_*` methods take a plain params array and return a {@see RowActionResult}; the
+ * `*_request` methods read `$_POST`, verify the nonce, run the decision, flash, and
+ * redirect. The nonce is enforced at the request boundary (a hard
+ * `check_admin_referer()` gate) rather than in the decision method, so it never rides
+ * in a URL.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Admin
  */
@@ -33,9 +32,12 @@ use WP_Error;
 use Automattic\WooCommerce\Enums\OrderStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLockedException;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Suspension;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 
@@ -53,6 +55,7 @@ final class RowActionController {
 	public static function register(): void {
 		$instance = new self();
 		add_action( 'admin_post_' . PageController::ACTION_RENEW_NOW, [ $instance, 'renew_now_request' ] );
+		add_action( 'admin_post_' . PageController::ACTION_SUSPEND, [ $instance, 'suspend_request' ] );
 		add_action( 'admin_post_' . PageController::ACTION_CANCEL, [ $instance, 'cancel_request' ] );
 	}
 
@@ -61,10 +64,32 @@ final class RowActionController {
 	 * flash, redirect.
 	 */
 	public function renew_now_request(): void {
-		$contract_id = $this->read_contract_id();
-		check_admin_referer( PageController::ACTION_RENEW_NOW . '_' . $contract_id );
+		$params = [
+			'contract_id'           => $this->get_posted_id( 'contract_id' ),
+			'expected_status'       => $this->get_posted_status( 'expected_status' ),
+			'expected_cycle_id'     => $this->get_posted_id( 'expected_cycle_id' ),
+			'expected_cycle_status' => $this->get_posted_status( 'expected_cycle_status' ),
+			'expected_attempt'      => $this->get_posted_id( 'expected_attempt' ),
+		];
+		check_admin_referer( PageController::get_renewal_nonce_action( $params ) );
 
-		$result = $this->handle_renew_now( [ 'contract_id' => $contract_id ] );
+		$result = $this->handle_renew_now( $params );
+
+		$this->guard_or_flash( $result );
+
+		wp_safe_redirect( $this->redirect_target( wp_get_referer() ) );
+		exit;
+	}
+
+	/**
+	 * Request entry point for "Suspend": read POST, verify the nonce, run, flash,
+	 * redirect.
+	 */
+	public function suspend_request(): void {
+		$contract_id = $this->get_posted_id( 'contract_id' );
+		check_admin_referer( PageController::ACTION_SUSPEND . '_' . $contract_id );
+
+		$result = $this->handle_suspend( [ 'contract_id' => $contract_id ] );
 
 		$this->guard_or_flash( $result );
 
@@ -77,7 +102,7 @@ final class RowActionController {
 	 * redirect.
 	 */
 	public function cancel_request(): void {
-		$contract_id = $this->read_contract_id();
+		$contract_id = $this->get_posted_id( 'contract_id' );
 		check_admin_referer( PageController::ACTION_CANCEL . '_' . $contract_id );
 
 		$result = $this->handle_cancel( [ 'contract_id' => $contract_id ] );
@@ -89,14 +114,27 @@ final class RowActionController {
 	}
 
 	/**
-	 * Read the target contract id from the POST body.
+	 * Accept only a positive decimal id that round-trips without truncation.
 	 *
-	 * The nonce that authenticates this value is checked by `check_admin_referer()`
-	 * immediately after, in the request methods.
+	 * @param string $field POST field name.
 	 */
-	private function read_contract_id(): int {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- the caller verifies the nonce via check_admin_referer() right after reading the id.
-		return isset( $_POST['contract_id'] ) ? absint( wp_unslash( $_POST['contract_id'] ) ) : 0;
+	private function get_posted_id( string $field ): int {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- exact integer check below, then nonce verification.
+		$value = isset( $_POST[ $field ] ) ? wp_unslash( $_POST[ $field ] ) : '';
+
+		return is_string( $value ) && (int) $value > 0 && (string) (int) $value === $value ? (int) $value : 0;
+	}
+
+	/**
+	 * Reject a malformed status instead of changing the value bound to the nonce.
+	 *
+	 * @param string $field POST field name.
+	 */
+	private function get_posted_status( string $field ): string {
+		// phpcs:ignore WordPress.Security.NonceVerification.Missing, WordPress.Security.ValidatedSanitizedInput.InputNotSanitized -- exact key check below, then nonce verification.
+		$value = isset( $_POST[ $field ] ) ? wp_unslash( $_POST[ $field ] ) : '';
+
+		return is_string( $value ) && sanitize_key( $value ) === $value ? $value : '';
 	}
 
 	/**
@@ -108,19 +146,30 @@ final class RowActionController {
 	 * an error. A throwable is logged in full and surfaced as a generic error outcome
 	 * rather than a fatal or a leaked internal message.
 	 *
-	 * @param array<string, mixed> $params Request params: `contract_id`.
+	 * @param array<string, mixed> $params Contract id, expected status, cycle id, cycle status and manual attempt.
 	 * @return RowActionResult The outcome.
 	 */
 	public function handle_renew_now( array $params ): RowActionResult {
-		$contract_id = isset( $params['contract_id'] ) ? (int) $params['contract_id'] : 0;
+		$contract_id = is_int( $params['contract_id'] ?? null ) ? $params['contract_id'] : 0;
 
 		$denied = $this->authorize( $contract_id );
 		if ( null !== $denied ) {
 			return $denied;
 		}
 
+		$status       = $params['expected_status'] ?? null;
+		$cycle_id     = $params['expected_cycle_id'] ?? null;
+		$cycle_status = $params['expected_cycle_status'] ?? null;
+		$attempt      = $params['expected_attempt'] ?? null;
+		if ( ! is_string( $status ) || ! isset( SubscriptionStatuses::get_labels()[ $status ] )
+			|| ! is_int( $attempt ) || $attempt <= 0
+			|| ! is_int( $cycle_id ) || $cycle_id <= 0
+			|| ! is_string( $cycle_status ) || ! CycleStatus::is_registered( $cycle_status ) ) {
+			return RowActionResult::invalid_input( __( 'Invalid renewal details. Reload the subscription and try again.', 'woocommerce-subscriptions-lite' ) );
+		}
+
 		try {
-			$order = ( new RenewalProcessor() )->renew_now( $contract_id );
+			$order = ( new RenewalProcessor() )->renew_now( $contract_id, $status, $cycle_id, $cycle_status, $attempt );
 		} catch ( ContractLockedException $e ) {
 			$order = HeldLocks::get_refused_conflict( $e );
 		} catch ( Throwable $e ) {
@@ -138,7 +187,7 @@ final class RowActionController {
 			return RowActionResult::failed(
 				sprintf(
 					/* translators: %d: subscription number. */
-					__( 'The renewal order for subscription #%d could not be built. The subscription is on hold; check the WooCommerce logs, fix the cause and renew it again.', 'woocommerce-subscriptions-lite' ),
+					__( 'The renewal order for subscription #%d could not be built. The subscription is past due. Check the WooCommerce logs, fix the cause and renew it again.', 'woocommerce-subscriptions-lite' ),
 					$contract_id
 				)
 			);
@@ -148,7 +197,7 @@ final class RowActionController {
 			return RowActionResult::info(
 				sprintf(
 					/* translators: %d: subscription number. */
-					__( 'Renewal skipped for subscription #%d - it is not currently renewable (it may be awaiting a payment confirmation or no longer active).', 'woocommerce-subscriptions-lite' ),
+					__( 'Renewal skipped for subscription #%d. Reload the subscription to check its current status.', 'woocommerce-subscriptions-lite' ),
 					$contract_id
 				)
 			);
@@ -189,7 +238,7 @@ final class RowActionController {
 		if ( $order->has_status( OrderStatus::FAILED ) ) {
 			return RowActionResult::failed(
 				/* translators: 1: renewal order number, 2: subscription number. */
-				sprintf( __( 'Renewal order #%1$d for subscription #%2$d could not be charged. The subscription is on hold until the order is paid.', 'woocommerce-subscriptions-lite' ), $order_id, $contract_id )
+				sprintf( __( 'Renewal order #%1$d for subscription #%2$d could not be charged. The subscription is past due.', 'woocommerce-subscriptions-lite' ), $order_id, $contract_id )
 			);
 		}
 
@@ -207,6 +256,55 @@ final class RowActionController {
 	}
 
 	/**
+	 * Decide and perform an immediate "Suspend".
+	 *
+	 * Guard order: capability, then a valid contract id, then the suspension. A status
+	 * it does not allow (the subscription changed since the page was loaded) is a notice,
+	 * not a logged failure. Any other throwable is logged in full and surfaced as a
+	 * generic error outcome.
+	 *
+	 * @param array<string, mixed> $params Request params: `contract_id`.
+	 * @return RowActionResult The outcome.
+	 */
+	public function handle_suspend( array $params ): RowActionResult {
+		$contract_id = is_int( $params['contract_id'] ?? null ) ? $params['contract_id'] : 0;
+
+		$denied = $this->authorize( $contract_id );
+		if ( null !== $denied ) {
+			return $denied;
+		}
+
+		try {
+			$suspended = ( new Suspension() )->suspend( $contract_id );
+		} catch ( LifecycleNotAllowedException $e ) {
+			return RowActionResult::failed( __( 'Only an active subscription can be suspended.', 'woocommerce-subscriptions-lite' ) );
+		} catch ( ContractLockedException $e ) {
+			$suspended = HeldLocks::get_refused_conflict( $e );
+		} catch ( Throwable $e ) {
+			$this->log_failure( 'suspend', $contract_id, $e );
+			return RowActionResult::failed(
+				__( 'The subscription could not be suspended. Check the WooCommerce logs for details.', 'woocommerce-subscriptions-lite' )
+			);
+		}
+
+		if ( $suspended instanceof WP_Error ) {
+			return self::get_lock_conflict_result( $suspended );
+		}
+
+		if ( null === $suspended ) {
+			return RowActionResult::failed( __( 'Subscription not found.', 'woocommerce-subscriptions-lite' ) );
+		}
+
+		return RowActionResult::success(
+			sprintf(
+				/* translators: %d: subscription number. */
+				__( 'Subscription #%d suspended.', 'woocommerce-subscriptions-lite' ),
+				$contract_id
+			)
+		);
+	}
+
+	/**
 	 * Decide and perform an immediate "Cancel".
 	 *
 	 * Guard order: capability, then a valid contract id, then the cancel. A null
@@ -218,7 +316,7 @@ final class RowActionController {
 	 * @return RowActionResult The outcome.
 	 */
 	public function handle_cancel( array $params ): RowActionResult {
-		$contract_id = isset( $params['contract_id'] ) ? (int) $params['contract_id'] : 0;
+		$contract_id = is_int( $params['contract_id'] ?? null ) ? $params['contract_id'] : 0;
 
 		$denied = $this->authorize( $contract_id );
 		if ( null !== $denied ) {
@@ -286,7 +384,7 @@ final class RowActionController {
 	/**
 	 * Log a failed action with its full exception for the merchant to inspect.
 	 *
-	 * @param string    $action      `renew` or `cancel`.
+	 * @param string    $action      `renew`, `suspend` or `cancel`.
 	 * @param int       $contract_id Target contract id.
 	 * @param Throwable $e           The caught exception.
 	 */
@@ -318,7 +416,7 @@ final class RowActionController {
 
 	/**
 	 * Where to send the merchant back after an action: the page the action was
-	 * triggered from - the detail page or the list - so a Renew now / Cancel on the
+	 * triggered from - the detail page or the list - so an action on the
 	 * detail page returns there instead of bouncing to the list. The origin is the
 	 * `_wp_http_referer` the action form carries (added by `wp_nonce_field()`), read
 	 * via `wp_get_referer()`; it falls back to the list when no local referer is

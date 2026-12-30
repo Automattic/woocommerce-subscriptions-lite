@@ -29,6 +29,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\Items;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\Schedule;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\SubscriptionData;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
 
@@ -141,7 +142,7 @@ final class DetailRenderer {
 		}
 
 		// Side column: actions on top (always registered - it carries the back-to-list
-		// link and the status-gated Renew now / Cancel controls), then the schedule and
+		// link and the status-gated Renew now / Suspend / Cancel controls), then the schedule and
 		// the customer.
 		add_meta_box(
 			'wc-subs-lite-actions',
@@ -245,7 +246,7 @@ final class DetailRenderer {
 
 	/**
 	 * Inline notice while another operation holds the contract's lock (state as of the read).
-	 * Renew now / Cancel stay offered: the lock may lapse before the merchant acts, and a
+	 * The actions stay offered: the lock may lapse before the merchant acts, and a
 	 * refused action already returns the conflict notice.
 	 *
 	 * @param ContractView $contract The contract being viewed.
@@ -334,6 +335,10 @@ final class DetailRenderer {
 					'exception'   => $e,
 				]
 			);
+			$contract = null;
+		}
+
+		if ( null !== $contract && ! isset( SubscriptionStatuses::get_labels()[ $contract->get_status() ] ) ) {
 			$contract = null;
 		}
 

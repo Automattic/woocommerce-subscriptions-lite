@@ -22,7 +22,6 @@ jest.mock( '../config', () => ( {
 	config: {
 		restBase: '/wc/v3/subscriptions-engine/plans',
 		extensionSlug: 'woocommerce-subscriptions-lite',
-		defaultStatus: 'active',
 		currency: {
 			code: 'USD',
 			symbol: '$',
@@ -37,6 +36,7 @@ jest.mock( '../config', () => ( {
 describe( 'PlanForm validation errors', () => {
 	let container;
 	let root;
+	let onSave;
 
 	const registry = buildFieldRegistry( {
 		definitions: normalizeDefinitions( {} ),
@@ -46,6 +46,7 @@ describe( 'PlanForm validation errors', () => {
 	beforeEach( () => {
 		container = document.createElement( 'div' );
 		document.body.appendChild( container );
+		onSave = jest.fn();
 	} );
 
 	afterEach( () => {
@@ -62,7 +63,7 @@ describe( 'PlanForm validation errors', () => {
 					definitions={ normalizeDefinitions( {} ) }
 					plan={ null }
 					onCancel={ () => {} }
-					onSave={ () => {} }
+					onSave={ onSave }
 				/>
 			);
 		} );
@@ -98,13 +99,14 @@ describe( 'PlanForm validation errors', () => {
 			checkbox.click();
 		} );
 
-		// Total payments defaults to 1 when the toggle is enabled.
+		// Total payments defaults to 2 when the toggle is enabled.
 		const paymentsInput = container.querySelector(
 			'.wc-subscriptions-lite-plans__total-payments input[type="number"]'
 		);
 		expect( paymentsInput ).not.toBeNull();
+		expect( paymentsInput.value ).toBe( '2' );
 
-		change( paymentsInput, '0' );
+		change( paymentsInput, '1' );
 		submit();
 
 		const error = container.querySelector(
@@ -112,7 +114,7 @@ describe( 'PlanForm validation errors', () => {
 		);
 		expect( error ).not.toBeNull();
 		expect( error.textContent ).toBe(
-			'Total payments must be at least 1.'
+			'Total payments must be at least 2.'
 		);
 
 		const input = container.querySelector(
@@ -123,7 +125,7 @@ describe( 'PlanForm validation errors', () => {
 		expect( describedby ).toContain( error.id );
 	} );
 
-	it( 'renders the discount error on invalid percentage', () => {
+	it( 'renders the discount error on invalid percentage and does not save', () => {
 		renderForm();
 
 		const discountInput = container.querySelector(
@@ -140,6 +142,7 @@ describe( 'PlanForm validation errors', () => {
 			),
 		].map( ( el ) => el.textContent );
 		expect( errors ).toContain( 'Percentage discount cannot exceed 100%.' );
+		expect( onSave ).not.toHaveBeenCalled();
 		expect( discountInput.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
 	} );
 	it( 'renders the discount error on blur, before any submit', () => {
@@ -162,5 +165,14 @@ describe( 'PlanForm validation errors', () => {
 		].map( ( el ) => el.textContent );
 		expect( errors ).toContain( 'Discount cannot be negative.' );
 		expect( discountInput.getAttribute( 'aria-invalid' ) ).toBe( 'true' );
+		const saveButton = container.querySelector( 'button[type="submit"]' );
+		expect( saveButton.disabled ).toBe( true );
+
+		// Any edit clears the error until the next blur or submit.
+		change( discountInput, '10' );
+		expect(
+			container.querySelector( '.wc-subscriptions-lite-plans__error' )
+		).toBeNull();
+		expect( saveButton.disabled ).toBe( false );
 	} );
 } );

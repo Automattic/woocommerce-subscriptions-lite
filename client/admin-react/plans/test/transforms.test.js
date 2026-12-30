@@ -3,6 +3,7 @@
  */
 
 import { addFilter, removeFilter } from '@wordpress/hooks';
+import { normalizeDefinitions } from '../definitions';
 import { buildFieldRegistry, PLAN_FIELDS_FILTER } from '../fields';
 import {
 	formDataToPayload,
@@ -18,19 +19,8 @@ const samplePlan = {
 	description: 'A monthly plan',
 	billing_policy: { period: 'month', interval: 2, max_cycles: 6 },
 	pricing_policy: {
-		policies: [
-			{
-				field: 'discount',
-				type: 'percentage',
-				value: 10,
-				duration_cycles: 3,
-			},
-		],
-		one_time_fees: [
-			{ kind: 'signup_fee', amount: 5, taxable: false, tax_class: null },
-		],
+		discount: { type: 'percentage', value: 10 },
 	},
-	status: 'active',
 };
 
 describe( 'registry transforms', () => {
@@ -42,26 +32,38 @@ describe( 'registry transforms', () => {
 			period: 'month',
 			expires: false,
 			pricingType: 'percentage',
-			pricingScope: 'all',
+			pricingValue: '',
 		} );
-		// A new plan has no name yet: the form suggests one from the frequency.
-		expect( defaults.name ).toBeNull();
+		// The name is built on save, never held by the form.
+		expect( defaults ).not.toHaveProperty( 'name' );
 		expect( defaults ).not.toHaveProperty( 'description' );
+	} );
+
+	it( 'refuses a limit of one payment, which would never renew', () => {
+		const registry = buildFieldRegistry();
+		const withPayments = ( maxCycles ) => ( {
+			...makeDefaultFormData( registry ),
+			expires: true,
+			maxCycles,
+		} );
+		expect( formErrors( registry, withPayments( '1' ) ).maxCycles ).toBe(
+			'Total payments must be at least 2.'
+		);
+		expect(
+			formErrors( registry, withPayments( '2' ) )
+		).not.toHaveProperty( 'maxCycles' );
 	} );
 
 	it( 'maps a plan to form data', () => {
 		const registry = buildFieldRegistry();
 		const formData = planToFormData( registry, samplePlan );
 		expect( formData ).toMatchObject( {
-			name: 'Monthly',
 			interval: 2,
 			period: 'month',
 			expires: true,
 			maxCycles: 6,
 			pricingType: 'percentage',
 			pricingValue: 10,
-			pricingScope: 'n_cycles',
-			durationCycles: 3,
 		} );
 	} );
 
@@ -70,81 +72,56 @@ describe( 'registry transforms', () => {
 		const formData = planToFormData( registry, samplePlan );
 		const payload = formDataToPayload( registry, formData, samplePlan );
 
-		// The stored name is sent back as is, never a derived label.
-		expect( payload.name ).toBe( 'Monthly' );
+		// The stored name is replaced with the one built from the settings.
+		expect( payload.name ).toBe( 'Every 2 months for 6 payments, 10% off' );
 		expect( payload ).not.toHaveProperty( 'description' );
 		expect( payload.billing_policy ).toMatchObject( {
 			period: 'month',
 			interval: 2,
 			max_cycles: 6,
 		} );
-		expect( payload.pricing_policy.policies ).toEqual(
-			samplePlan.pricing_policy.policies
-		);
+		expect( payload.pricing_policy ).toEqual( samplePlan.pricing_policy );
 		// No status key when editing.
 		expect( payload.status ).toBeUndefined();
 	} );
 
-	it( 'preserves engine data the registry does not own (one_time_fees)', () => {
-		const registry = buildFieldRegistry();
-		const formData = planToFormData( registry, samplePlan );
-		const payload = formDataToPayload( registry, formData, samplePlan );
-		expect( payload.pricing_policy.one_time_fees ).toEqual(
-			samplePlan.pricing_policy.one_time_fees
-		);
-	} );
-
-	it( 'keeps billing keys the form does not edit when editing', () => {
-		const registry = buildFieldRegistry();
-		const plan = {
-			...samplePlan,
-			billing_policy: {
-				...samplePlan.billing_policy,
-				trial_duration: { length: 7, unit: 'day' },
-				min_cycles: 2,
-			},
-		};
-		const formData = {
-			...planToFormData( registry, plan ),
-			interval: 3,
-			expires: false,
-		};
-
-		expect(
-			formDataToPayload( registry, formData, plan ).billing_policy
-		).toEqual( {
-			period: 'month',
-			interval: 3,
-			max_cycles: null,
-			trial_duration: { length: 7, unit: 'day' },
-			min_cycles: 2,
-		} );
-	} );
-
-	it( 'keeps pricing keys the form does not own when editing', () => {
-		const registry = buildFieldRegistry();
-		const plan = {
-			...samplePlan,
-			pricing_policy: {
-				...samplePlan.pricing_policy,
+	it.each( [
+		[
+			'pricing',
+			'pricing_policy',
+			{
+				one_time_fees: [ { kind: 'setup', amount: 5 } ],
 				custom_key: { kept: true },
 			},
-		};
-		const formData = planToFormData( registry, plan );
+		],
+		[ 'billing', 'billing_policy', { custom_key: { kept: true } } ],
+		[
+			'trial and minimum',
+			'billing_policy',
+			{ trial_duration: { length: 7, unit: 'day' }, min_cycles: 2 },
+		],
+	] )(
+		'does not send back stored %s keys the shape does not define',
+		( _label, key, extra ) => {
+			const registry = buildFieldRegistry();
+			const plan = {
+				...samplePlan,
+				[ key ]: { ...samplePlan[ key ], ...extra },
+			};
+			const formData = planToFormData( registry, plan );
 
-		const pricing = formDataToPayload(
-			registry,
-			formData,
-			plan
-		).pricing_policy;
+			expect(
+				formDataToPayload( registry, formData, plan )[ key ]
+			).toEqual( samplePlan[ key ] );
+		}
+	);
 
-		expect( pricing.custom_key ).toEqual( { kept: true } );
-		expect( pricing.policies ).toEqual(
-			samplePlan.pricing_policy.policies
-		);
-		expect( pricing.one_time_fees ).toEqual(
-			samplePlan.pricing_policy.one_time_fees
-		);
+	it( 'offers only the percentage and fixed amount discount types by default', () => {
+		expect(
+			normalizeDefinitions( {} ).pricingTypes.map(
+				( type ) => type.value
+			)
+		).toEqual( [ 'percentage', 'fixed_amount' ] );
 	} );
 
 	it( 'sends only the edited billing keys for a new plan', () => {
@@ -168,11 +145,11 @@ describe( 'registry transforms', () => {
 		} );
 	} );
 
-	it( 'sets the default status when creating', () => {
+	it( 'sends no status when creating', () => {
 		const registry = buildFieldRegistry();
 		const formData = makeDefaultFormData( registry );
 		const payload = formDataToPayload( registry, formData, null );
-		expect( payload.status ).toBe( 'active' );
+		expect( payload.status ).toBeUndefined();
 	} );
 
 	it( 'reports validation errors from descriptors', () => {
@@ -185,394 +162,157 @@ describe( 'registry transforms', () => {
 		} );
 		expect( errors.interval ).toBeTruthy();
 		expect( errors.pricingValue ).toBeTruthy();
-		expect( errors.name ).toBeUndefined();
 	} );
 
 	describe( 'plan name', () => {
-		it( 'leaves an unnamed new plan for the form to name', () => {
-			// The form fills in the suggested name (see plan-form-name.test.js);
-			// the descriptor reads only its own key.
+		it( 'names a new plan after its settings', () => {
 			const registry = buildFieldRegistry();
 			const payload = formDataToPayload(
 				registry,
-				makeDefaultFormData( registry ),
-				null
+				makeDefaultFormData( registry )
 			);
-			expect( payload ).not.toHaveProperty( 'name' );
+			expect( payload.name ).toBe( 'Every month' );
 		} );
 
-		it( 'keeps the stored name when the cadence changes', () => {
+		it( 'names an edited plan after its new settings', () => {
 			const registry = buildFieldRegistry();
 			const formData = {
 				...planToFormData( registry, samplePlan ),
 				interval: 1,
 				period: 'year',
+				expires: false,
 			};
 			const payload = formDataToPayload( registry, formData, samplePlan );
-			expect( payload.name ).toBe( 'Monthly' );
+			expect( payload.name ).toBe( 'Every year, 10% off' );
 		} );
 
-		it( 'sends a renamed plan with surrounding whitespace trimmed', () => {
+		it( 'uses the store currency for an amount off', () => {
 			const registry = buildFieldRegistry();
-			const formData = {
-				...planToFormData( registry, samplePlan ),
-				name: '  Coffee refill  ',
-			};
-			const payload = formDataToPayload( registry, formData, samplePlan );
-			expect( payload.name ).toBe( 'Coffee refill' );
+			const payload = formDataToPayload( registry, {
+				...makeDefaultFormData( registry ),
+				pricingType: 'fixed_amount',
+				pricingValue: 5,
+			} );
+			expect( payload.name ).toBe( 'Every month, $5 off' );
 		} );
 
-		it.each( [
-			[ 'an empty string', '' ],
-			[ 'whitespace only', '   ' ],
-		] )(
-			'requires a name when it is %s, without falling back',
-			( _description, name ) => {
-				const registry = buildFieldRegistry();
-				const formData = {
-					...planToFormData( registry, samplePlan ),
-					name,
-				};
-				expect( formErrors( registry, formData ).name ).toBe(
-					'Name is required.'
-				);
-			}
-		);
+		it( 'follows the saved billing policy, not the frequency form keys', () => {
+			// A frequency field with its own form keys that writes the same
+			// billing_policy shape.
+			const customFrequency = {
+				id: 'frequency',
+				default: { every: 2, unit: 'week' },
+				toPayload: ( formData, payload ) => ( {
+					...payload,
+					billing_policy: {
+						interval: formData.every,
+						period: formData.unit,
+					},
+				} ),
+			};
+			const registry = buildFieldRegistry().map( ( field ) =>
+				field.id === 'frequency' ? customFrequency : field
+			);
+			const payload = formDataToPayload(
+				registry,
+				makeDefaultFormData( registry )
+			);
+			expect( payload.name ).toBe( 'Every 2 weeks' );
+		} );
 	} );
 
-	describe( 'pricing entry keys the form does not edit', () => {
-		const planWithEntry = ( entry, ...others ) => ( {
-			...samplePlan,
-			pricing_policy: {
-				...samplePlan.pricing_policy,
-				policies: [ entry, ...others ],
-			},
-		} );
-
+	describe( 'discount', () => {
 		const payloadFor = ( plan, patch = {} ) => {
 			const registry = buildFieldRegistry();
 			const formData = {
 				...planToFormData( registry, plan ),
 				...patch,
 			};
-			return formDataToPayload( registry, formData, plan ).pricing_policy
-				.policies;
+			return formDataToPayload( registry, formData, plan );
 		};
 
-		it( 'keeps starting_cycle and unknown keys through an edit', () => {
-			const plan = planWithEntry( {
-				field: 'discount',
-				type: 'percentage',
-				value: 10,
-				starting_cycle: 3,
-				duration_cycles: 3,
-				custom_key: 'kept',
-			} );
-
+		it( 'writes an emptied value as no discount', () => {
 			expect(
-				payloadFor( plan, { pricingValue: 15, interval: 1 } )
-			).toEqual( [
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 15,
-					starting_cycle: 3,
-					duration_cycles: 3,
-					custom_key: 'kept',
-				},
-			] );
+				payloadFor( samplePlan, { pricingValue: '' } ).pricing_policy
+			).toEqual( { discount: null } );
 		} );
 
-		it( 'keeps starting_cycle when the scope drops duration_cycles', () => {
-			const plan = planWithEntry( {
-				field: 'discount',
-				type: 'percentage',
-				value: 10,
-				starting_cycle: 2,
-				duration_cycles: 3,
-			} );
-
-			expect( payloadFor( plan, { pricingScope: 'all' } ) ).toEqual( [
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 10,
-					starting_cycle: 2,
-				},
-			] );
-		} );
-
-		it( 'keeps starting_cycle and drops the value when switching to BOGO', () => {
-			const plan = planWithEntry( {
-				field: 'discount',
-				type: 'fixed_amount',
-				value: 5,
-				starting_cycle: 2,
-			} );
-
+		it( 'writes an edited discount', () => {
 			expect(
-				payloadFor( plan, { pricingType: 'bogo', pricingValue: '' } )
-			).toEqual( [
-				{ field: 'discount', type: 'bogo', starting_cycle: 2 },
-			] );
+				payloadFor( samplePlan, {
+					pricingType: 'fixed_amount',
+					pricingValue: '2.5',
+				} ).pricing_policy
+			).toEqual( {
+				discount: { type: 'fixed_amount', value: 2.5 },
+			} );
 		} );
 
-		it( 'keeps the entries after the discount, which the form does not show', () => {
-			const second = {
-				type: 'fixed_amount',
-				value: 2,
-				starting_cycle: 6,
-			};
-			const plan = planWithEntry(
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 10,
-					duration_cycles: 3,
-				},
-				second
-			);
-
-			expect( payloadFor( plan, { pricingValue: 20 } ) ).toEqual( [
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 20,
-					duration_cycles: 3,
-				},
-				second,
-			] );
-		} );
-
-		it( 'does not show an unmarked entry at index 0 as the discount', () => {
+		it( 'reads a plan with no discount as an empty value', () => {
 			const registry = buildFieldRegistry();
-			const unmarked = { type: 'percentage', value: 10 };
-			const plan = planWithEntry( unmarked );
+			const plan = {
+				...samplePlan,
+				pricing_policy: { discount: null },
+			};
 
 			expect( planToFormData( registry, plan ) ).toMatchObject( {
 				pricingType: 'percentage',
 				pricingValue: '',
-				pricingScope: 'all',
+			} );
+			expect( payloadFor( plan ).pricing_policy ).toEqual(
+				plan.pricing_policy
+			);
+		} );
+
+		it( 'writes a discount for a plan without stored pricing', () => {
+			const plan = { ...samplePlan, pricing_policy: null };
+
+			expect(
+				payloadFor( plan, { pricingValue: '5' } ).pricing_policy
+			).toEqual( {
+				discount: { type: 'percentage', value: 5 },
 			} );
 		} );
 
-		it( 'finds a marked discount that is not the first entry', () => {
-			const registry = buildFieldRegistry();
-			const plan = planWithEntry(
-				{ type: 'fixed_amount', value: 2 },
-				{ field: 'discount', type: 'percentage', value: 15 }
-			);
+		it( 'sends numbers, never numeric strings', () => {
+			const payload = payloadFor( samplePlan, {
+				interval: '3',
+				expires: true,
+				maxCycles: '12',
+				pricingValue: '10',
+			} );
 
-			expect( planToFormData( registry, plan ) ).toMatchObject( {
-				pricingType: 'percentage',
-				pricingValue: 15,
+			expect( typeof payload.billing_policy.interval ).toBe( 'number' );
+			expect( typeof payload.billing_policy.max_cycles ).toBe( 'number' );
+			expect( payload.pricing_policy.discount ).toEqual( {
+				type: 'percentage',
+				value: 10,
 			} );
 		} );
 
-		it( 'keeps an edited discount at its stored position', () => {
-			const first = { type: 'fixed_amount', value: 2 };
-			const last = { type: 'price', value: 8, starting_cycle: 4 };
-			const plan = planWithEntry(
-				first,
-				{ field: 'discount', type: 'percentage', value: 15 },
-				last
-			);
-
-			expect( payloadFor( plan, { pricingValue: 25 } ) ).toEqual( [
-				first,
-				{ field: 'discount', type: 'percentage', value: 25 },
-				last,
-			] );
-		} );
-
-		it( 'inserts a new discount before the stored entries', () => {
-			const unmarked = { type: 'fixed_amount', value: 2 };
-			const plan = planWithEntry( unmarked );
-
-			expect( payloadFor( plan, { pricingValue: 10 } ) ).toEqual( [
-				{ field: 'discount', type: 'percentage', value: 10 },
-				unmarked,
-			] );
-		} );
-
-		it( 'removes only the discount entry when it is cleared, and reloads with none', () => {
-			const registry = buildFieldRegistry();
-			const other = { type: 'fixed_amount', value: 2, starting_cycle: 6 };
-			const plan = planWithEntry(
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 10,
-					starting_cycle: 2,
-				},
-				other
-			);
-			const formData = {
-				...planToFormData( registry, plan ),
-				pricingValue: '',
-			};
-			const saved = {
-				...plan,
-				...formDataToPayload( registry, formData, plan ),
-			};
-
-			expect( saved.pricing_policy.policies ).toEqual( [ other ] );
-			expect( saved.pricing_policy.one_time_fees ).toEqual(
-				samplePlan.pricing_policy.one_time_fees
-			);
-			expect( planToFormData( registry, saved ).pricingValue ).toBe( '' );
-		} );
-
-		it( 'keeps the other entries in order when a discount between them is cleared', () => {
-			const first = { type: 'fixed_amount', value: 2 };
-			const last = { type: 'percentage', value: 5, starting_cycle: 3 };
-			const plan = planWithEntry(
-				first,
-				{ field: 'discount', type: 'percentage', value: 10 },
-				last
-			);
-
-			expect( payloadFor( plan, { pricingValue: '' } ) ).toEqual( [
-				first,
-				last,
-			] );
-		} );
-
-		it( 'keeps every entry of a plan with no discount when the discount stays empty', () => {
-			const entries = [
-				{ type: 'percentage', value: 10, starting_cycle: 2 },
-				{ type: 'fixed_amount', value: 2, starting_cycle: 6 },
-			];
-			const plan = planWithEntry( ...entries );
-
-			expect( payloadFor( plan, { interval: 3 } ) ).toEqual( entries );
-		} );
-
-		it( 'keeps the hidden entries across a save and reload', () => {
-			const registry = buildFieldRegistry();
-			const second = {
-				type: 'fixed_amount',
-				value: 2,
-				starting_cycle: 6,
-			};
-			const plan = planWithEntry(
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 10,
-					starting_cycle: 2,
-				},
-				second
-			);
-			const saved = {
-				...plan,
-				...formDataToPayload(
-					registry,
-					{ ...planToFormData( registry, plan ), pricingValue: 20 },
-					plan
-				),
-			};
-			const resaved = formDataToPayload(
-				registry,
-				planToFormData( registry, saved ),
-				saved
-			);
-
-			expect( resaved.pricing_policy.policies ).toEqual( [
-				{
-					field: 'discount',
-					type: 'percentage',
-					value: 20,
-					starting_cycle: 2,
-				},
-				second,
-			] );
-		} );
-	} );
-
-	describe( 'BOGO pricing', () => {
-		const bogoPlan = {
-			id: 7,
-			name: 'Monthly BOGO',
-			billing_policy: { period: 'month', interval: 1 },
-			pricing_policy: {
-				// BOGO entries are value-less; a stored value is ignored.
-				policies: [
-					{
-						field: 'discount',
-						type: 'bogo',
-						value: 0,
-						duration_cycles: 1,
-					},
-				],
-				one_time_fees: [],
-			},
-			status: 'active',
-		};
-
-		it( 'maps a value-less BOGO plan to empty form value', () => {
-			const registry = buildFieldRegistry();
-			const formData = planToFormData( registry, bogoPlan );
-			expect( formData ).toMatchObject( {
-				pricingType: 'bogo',
-				pricingValue: '',
-				pricingScope: 'first',
-			} );
-		} );
-
-		it( 'writes a value-less BOGO entry with its cycle scope', () => {
-			const registry = buildFieldRegistry();
-			const formData = planToFormData( registry, bogoPlan );
-			const payload = formDataToPayload( registry, formData, bogoPlan );
-			expect( payload.pricing_policy.policies ).toEqual( [
-				{ field: 'discount', type: 'bogo', duration_cycles: 1 },
-			] );
-			// BOGO carries no numeric amount.
-			expect( payload.pricing_policy.policies[ 0 ] ).not.toHaveProperty(
-				'value'
-			);
-		} );
-
-		it( 'writes BOGO even though the amount field is empty', () => {
-			const registry = buildFieldRegistry();
-			const payload = formDataToPayload(
-				registry,
-				{
-					...makeDefaultFormData( registry ),
-					pricingType: 'bogo',
-					pricingValue: '',
-					pricingScope: 'all',
-				},
-				null
-			);
-			expect( payload.pricing_policy.policies ).toEqual( [
-				{ field: 'discount', type: 'bogo' },
-			] );
+		it( 'writes a zero value as a zero discount, not as none', () => {
+			expect(
+				payloadFor( samplePlan, { pricingValue: '0' } ).pricing_policy
+					.discount
+			).toEqual( { type: 'percentage', value: 0 } );
 		} );
 	} );
 
 	describe( 'injected fields', () => {
-		const NAMESPACE = 'test/min-cycles';
+		const NAMESPACE = 'test/description';
 
 		beforeEach( () => {
 			addFilter( PLAN_FIELDS_FILTER, NAMESPACE, ( fields ) => [
 				...fields,
 				{
-					id: 'minCycles',
-					group: 'billing',
-					default: { minCycles: '' },
+					id: 'description',
+					default: { description: '' },
 					fromPlan: ( plan ) => ( {
-						minCycles: plan.billing_policy?.min_cycles || '',
+						description: plan.description || '',
 					} ),
 					toPayload: ( formData, payload ) => ( {
 						...payload,
-						billing_policy: {
-							...( payload.billing_policy || {} ),
-							min_cycles:
-								formData.minCycles === ''
-									? null
-									: Number( formData.minCycles ),
-						},
+						description: formData.description,
 					} ),
 				},
 			] );
@@ -584,249 +324,11 @@ describe( 'registry transforms', () => {
 
 		it( 'round-trips an injected field with no Lite core changes', () => {
 			const registry = buildFieldRegistry();
-			const plan = {
-				...samplePlan,
-				billing_policy: {
-					...samplePlan.billing_policy,
-					min_cycles: 2,
-				},
-			};
-			const formData = planToFormData( registry, plan );
-			expect( formData.minCycles ).toBe( 2 );
+			const formData = planToFormData( registry, samplePlan );
+			expect( formData.description ).toBe( 'A monthly plan' );
 
-			const payload = formDataToPayload( registry, formData, plan );
-			expect( payload.billing_policy.min_cycles ).toBe( 2 );
-		} );
-	} );
-
-	describe( 'injected pricing field', () => {
-		const NAMESPACE = 'test/loyalty-entry';
-		const isLoyalty = ( entry ) => entry.source === 'loyalty';
-		const loyaltyEntry = {
-			type: 'percentage',
-			value: 5,
-			source: 'loyalty',
-		};
-		let seen;
-
-		beforeEach( () => {
-			seen = [];
-			// Registered after discount, as the contract requires. Updates its
-			// entry in place (appending only when absent), so a duplicate the
-			// discount field passed on would stay visible rather than be
-			// filtered away.
-			addFilter( PLAN_FIELDS_FILTER, NAMESPACE, ( fields ) => [
-				...fields,
-				{
-					id: 'loyalty',
-					toPayload: ( formData, payload ) => {
-						const policies = payload.pricing_policy.policies;
-						seen.push( policies );
-						return {
-							...payload,
-							pricing_policy: {
-								...payload.pricing_policy,
-								policies: policies.some( isLoyalty )
-									? policies.map( ( entry ) =>
-											isLoyalty( entry )
-												? loyaltyEntry
-												: entry
-									  )
-									: [ ...policies, loyaltyEntry ],
-							},
-						};
-					},
-				},
-			] );
-		} );
-
-		afterEach( () => {
-			removeFilter( PLAN_FIELDS_FILTER, NAMESPACE );
-		} );
-
-		it( 'sees its stored entry once, with the hidden entries, across two saves', () => {
-			const registry = buildFieldRegistry();
-			const discount = {
-				field: 'discount',
-				type: 'percentage',
-				value: 10,
-				duration_cycles: 3,
-			};
-			const hidden = {
-				type: 'fixed_amount',
-				value: 2,
-				starting_cycle: 6,
-			};
-			const plan = {
-				...samplePlan,
-				pricing_policy: {
-					...samplePlan.pricing_policy,
-					policies: [
-						discount,
-						hidden,
-						{ ...loyaltyEntry, value: 4 },
-					],
-				},
-			};
-			const save = ( stored ) => ( {
-				...stored,
-				...formDataToPayload(
-					registry,
-					planToFormData( registry, stored ),
-					stored
-				),
-			} );
-			const once = save( plan );
-			const twice = save( once );
-
-			const expected = [ discount, hidden, loyaltyEntry ];
-			expect( once.pricing_policy.policies ).toEqual( expected );
-			expect( twice.pricing_policy.policies ).toEqual( expected );
-			seen.forEach( ( policies ) =>
-				expect( policies.filter( isLoyalty ) ).toHaveLength( 1 )
-			);
-		} );
-
-		it( 'keeps its entry when a discount is set on a plan with none', () => {
-			const registry = buildFieldRegistry();
-			const storedLoyalty = { ...loyaltyEntry, value: 4 };
-			const plan = {
-				...samplePlan,
-				pricing_policy: {
-					...samplePlan.pricing_policy,
-					policies: [ storedLoyalty ],
-				},
-			};
-
-			expect( planToFormData( registry, plan ).pricingValue ).toBe( '' );
-
-			const saved = {
-				...plan,
-				...formDataToPayload(
-					registry,
-					{
-						...planToFormData( registry, plan ),
-						pricingType: 'percentage',
-						pricingValue: 10,
-						pricingScope: 'all',
-					},
-					plan
-				),
-			};
-			const discount = {
-				field: 'discount',
-				type: 'percentage',
-				value: 10,
-			};
-
-			// The discount field passes the stored entry on untouched.
-			expect( seen[ 0 ] ).toEqual( [ discount, storedLoyalty ] );
-			expect( saved.pricing_policy.policies ).toEqual( [
-				discount,
-				loyaltyEntry,
-			] );
-			expect( planToFormData( registry, saved ) ).toMatchObject( {
-				pricingType: 'percentage',
-				pricingValue: 10,
-			} );
-			expect( saved.pricing_policy.policies[ 1 ] ).not.toHaveProperty(
-				'field'
-			);
-		} );
-
-		it( 'keeps every entry of a plan with no discount on a frequency-only save', () => {
-			const registry = buildFieldRegistry();
-			const hidden = {
-				type: 'fixed_amount',
-				value: 2,
-				starting_cycle: 6,
-			};
-			const plan = {
-				...samplePlan,
-				pricing_policy: {
-					...samplePlan.pricing_policy,
-					policies: [ loyaltyEntry, hidden ],
-				},
-			};
-			const payload = formDataToPayload(
-				registry,
-				{ ...planToFormData( registry, plan ), interval: 3 },
-				plan
-			);
-
-			expect( payload.billing_policy.interval ).toBe( 3 );
-			expect( payload.pricing_policy.policies ).toEqual( [
-				loyaltyEntry,
-				hidden,
-			] );
-		} );
-	} );
-
-	describe( 'injected field registered before discount', () => {
-		const NAMESPACE = 'test/loyalty-before-discount';
-		const loyaltyEntry = {
-			type: 'fixed_amount',
-			value: 3,
-			source: 'loyalty',
-		};
-
-		beforeEach( () => {
-			// Shows its stored entry and writes no pricing, so the discount
-			// field passes the entry on.
-			addFilter( PLAN_FIELDS_FILTER, NAMESPACE, ( fields ) => [
-				{
-					id: 'loyalty',
-					fromPlan: ( plan ) => ( {
-						loyaltyValue:
-							plan.pricing_policy?.policies?.find(
-								( entry ) => entry.source === 'loyalty'
-							)?.value ?? '',
-					} ),
-					toPayload: ( formData, payload ) => payload,
-				},
-				...fields,
-			] );
-		} );
-
-		afterEach( () => {
-			removeFilter( PLAN_FIELDS_FILTER, NAMESPACE );
-		} );
-
-		it( 'still finds the discount and keeps its position across two saves', () => {
-			const registry = buildFieldRegistry();
-			const plan = {
-				...samplePlan,
-				pricing_policy: {
-					...samplePlan.pricing_policy,
-					policies: [
-						loyaltyEntry,
-						{ field: 'discount', type: 'percentage', value: 10 },
-					],
-				},
-			};
-
-			expect( planToFormData( registry, plan ) ).toMatchObject( {
-				loyaltyValue: 3,
-				pricingValue: 10,
-			} );
-
-			const save = ( stored, patch ) => ( {
-				...stored,
-				...formDataToPayload(
-					registry,
-					{ ...planToFormData( registry, stored ), ...patch },
-					stored
-				),
-			} );
-			const once = save( plan, { pricingValue: 12 } );
-			const twice = save( once, { interval: 4 } );
-
-			const expected = [
-				loyaltyEntry,
-				{ field: 'discount', type: 'percentage', value: 12 },
-			];
-			expect( once.pricing_policy.policies ).toEqual( expected );
-			expect( twice.pricing_policy.policies ).toEqual( expected );
+			const payload = formDataToPayload( registry, formData, samplePlan );
+			expect( payload.description ).toBe( 'A monthly plan' );
 		} );
 	} );
 
@@ -837,7 +339,7 @@ describe( 'registry transforms', () => {
 			removeFilter( PLAN_FIELDS_FILTER, NAMESPACE );
 		} );
 
-		it( 'wins over the built-in name when registered after it', () => {
+		it( 'wins over the generated name', () => {
 			addFilter( PLAN_FIELDS_FILTER, NAMESPACE, ( fields ) => [
 				...fields,
 				{

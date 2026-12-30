@@ -26,6 +26,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Admin;
 
 use Throwable;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 
@@ -128,8 +129,7 @@ final class NoteController {
 		}
 
 		// Refused, not repaired: stripping the invalid bytes would change the text silently.
-		// A regex with the u modifier fails on invalid UTF-8 whatever the site's charset option says.
-		if ( 1 !== preg_match( '//u', $text ) ) {
+		if ( ! wp_is_valid_utf8( $text ) ) {
 			return RowActionResult::invalid_input( __( 'The note contains characters that could not be read. Remove them and try again.', 'woocommerce-subscriptions-lite' ) );
 		}
 
@@ -153,7 +153,7 @@ final class NoteController {
 			$this->keep_draft( $contract_id, $text );
 			return RowActionResult::failed( __( 'The note could not be added. Check the WooCommerce logs for details.', 'woocommerce-subscriptions-lite' ) );
 		}
-		if ( null === $contract ) {
+		if ( null === $contract || ! isset( SubscriptionStatuses::get_labels()[ $contract->get_status() ] ) ) {
 			return RowActionResult::not_found( __( 'Subscription not found.', 'woocommerce-subscriptions-lite' ) );
 		}
 

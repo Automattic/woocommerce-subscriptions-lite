@@ -27,19 +27,18 @@ defined( 'ABSPATH' ) || exit;
 final class BilledItems {
 
 	/**
-	 * The snapshot of `$items` and the contract's totals: its newest items snapshot when that one
+	 * The snapshot of the contract's item rows and totals: its newest items snapshot when that one
 	 * is equal, whether or not a cycle links to it, else a new one.
 	 *
-	 * @param ContractLock                     $lock     The caller's lock on the contract.
-	 * @param ContractView                     $contract The locked contract.
-	 * @param array<int, array<string, mixed>> $items    Contract item rows, with the billed quantities.
+	 * @param ContractLock $lock     The caller's lock on the contract.
+	 * @param ContractView $contract The locked contract (read with its items).
 	 * @return int Snapshot id.
 	 * @throws ContractLockedException If the lock was lost.
 	 * @throws RuntimeException If the snapshots could not be read or written.
 	 */
-	public static function store_or_reuse( ContractLock $lock, ContractView $contract, array $items ): int {
+	public static function store_or_reuse( ContractLock $lock, ContractView $contract ): int {
 		$contract_id = $contract->get_id();
-		$snapshot    = ItemsSnapshot::from_contract( $contract, $items );
+		$snapshot    = ItemsSnapshot::from_contract( $contract );
 		$snapshots   = Contracts::get_snapshots(
 			$contract_id,
 			[

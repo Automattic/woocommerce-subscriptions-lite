@@ -4,16 +4,11 @@
  * Iterates the field registry in order; each field renders via its own Edit
  * component (built-in or injected). Field errors surface on blur, clear as
  * the value changes, and the whole form re-validates on submit.
- *
- * A new plan the merchant has not named yet (`name: null`) is named after the
- * billing frequency of the payload it would save, so the suggestion follows
- * whichever fields build the billing policy.
  */
 
 import { useMemo, useRef, useState } from '@wordpress/element';
 import { Button } from '@wordpress/components';
 import { __ } from '@wordpress/i18n';
-import { formatFrequency } from '../format';
 import {
 	formDataToPayload,
 	makeDefaultFormData,
@@ -25,7 +20,8 @@ import {
  * @param {Array<Object>} props.registry      Field descriptors.
  * @param {Object}        props.definitions   Normalized engine definitions.
  * @param {Object|null}   props.plan          Plan being edited, or null for create.
- * @param {boolean}       props.isDisabled    Whether the form is disabled.
+ * @param {boolean}       props.isSaving      Whether a save is in progress.
+ * @param {boolean}       props.isDisabled    Whether saving is disabled.
  * @param {Function}      props.onCancel      Cancel callback.
  * @param {Function}      props.onSave        Save callback, receives (payload, formData).
  * @param {Function}      props.onFieldChange Optional per-change callback.
@@ -35,6 +31,7 @@ export function PlanForm( {
 	registry,
 	definitions,
 	plan,
+	isSaving = false,
 	isDisabled = false,
 	onCancel,
 	onSave,
@@ -60,22 +57,6 @@ export function PlanForm( {
 		[ errorsByField ]
 	);
 	const hasErrors = Object.keys( errors ).length > 0;
-
-	// The data the fields show and the form saves: an unnamed new plan carries
-	// its suggested name.
-	const shownData = useMemo(
-		() =>
-			formData.name === null
-				? {
-						...formData,
-						name: formatFrequency(
-							formDataToPayload( registry, formData, plan ),
-							definitions
-						),
-				  }
-				: formData,
-		[ formData, registry, plan, definitions ]
-	);
 
 	const handleChange = ( patch ) => {
 		setFormData( ( current ) => {
@@ -130,7 +111,7 @@ export function PlanForm( {
 		if ( failing ) {
 			return;
 		}
-		onSave( formDataToPayload( registry, shownData, plan ), shownData );
+		onSave( formDataToPayload( registry, formData, plan ), formData );
 	};
 
 	return (
@@ -146,7 +127,7 @@ export function PlanForm( {
 				return (
 					<Edit
 						key={ field.id }
-						data={ shownData }
+						data={ formData }
 						onChange={ handleChange }
 						onBlur={ () => validateField( field ) }
 						errors={ errors }
@@ -167,7 +148,7 @@ export function PlanForm( {
 					__next40pxDefaultSize
 					variant="primary"
 					type="submit"
-					isBusy={ isDisabled }
+					isBusy={ isSaving }
 					disabled={ isDisabled || hasErrors }
 				>
 					{ __( 'Save', 'woocommerce-subscriptions-lite' ) }

@@ -26,11 +26,11 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract( [ 'customer_id' => $customer_id ] );
 		wp_set_current_user( $customer_id );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$entries = $this->get_history( $contract_id );
 		$this->assertCount( 1, $entries );
-		$this->assertSame( History::TYPE_HELD, $entries[0]->get_type() );
+		$this->assertSame( History::TYPE_PAST_DUE, $entries[0]->get_type() );
 		$this->assertSame(
 			[
 				'actor' => [
@@ -63,7 +63,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$contract_id = $this->seed_contract( [ 'customer_id' => $manager_id ] );
 		wp_set_current_user( $manager_id );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame( History::ROLE_CUSTOMER, $this->get_history( $contract_id )[0]->get_payload()['actor']['role'] );
 	}
@@ -74,7 +74,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $manager_id );
 		set_current_screen( 'subscriptions_page_wc-subscriptions-lite' );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame(
 			[
@@ -92,7 +92,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		set_current_screen( 'subscriptions_page_wc-subscriptions-lite' );
 		add_filter( 'wp_doing_ajax', '__return_true' );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame( History::ROLE_CUSTOMER, $this->get_history( $contract_id )[0]->get_payload()['actor']['role'] );
 	}
@@ -103,7 +103,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		wp_set_current_user( $customer_id );
 		set_current_screen( 'profile' );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame( History::ROLE_CUSTOMER, $this->get_history( $contract_id )[0]->get_payload()['actor']['role'] );
 	}
@@ -115,7 +115,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		set_current_screen( 'subscriptions_page_wc-subscriptions-lite' );
 		add_filter( 'wp_doing_cron', '__return_true' );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame(
 			[
@@ -163,7 +163,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$other_id    = $this->create_customer();
 		wp_set_current_user( $other_id );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame(
 			[
@@ -179,7 +179,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		wp_set_current_user( self::factory()->user->create( [ 'role' => 'administrator' ] ) );
 		add_filter( 'wp_doing_cron', '__return_true' );
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame(
 			[
@@ -227,7 +227,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		set_current_screen( 'tools_page_action-scheduler' );
 
 		do_action( 'action_scheduler_begin_execute', 1, 'WP Admin' );
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 		$end_args = [
 			'action_scheduler_after_execute'             => [ 1, new \ActionScheduler_NullAction(), 'WP Admin' ],
 			'action_scheduler_failed_execution'          => [ 1, new \Exception( 'Failed.' ), 'WP Admin' ],
@@ -241,7 +241,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 				'role'    => History::ROLE_SYSTEM,
 				'user_id' => null,
 			],
-			$this->get_history( $contract_id, History::TYPE_HELD )[0]->get_payload()['actor']
+			$this->get_history( $contract_id, History::TYPE_PAST_DUE )[0]->get_payload()['actor']
 		);
 		$this->assertSame( History::ROLE_MERCHANT, $this->get_history( $contract_id, History::TYPE_REACTIVATED )[0]->get_payload()['actor']['role'], 'The flag clears when the action ends.' );
 	}
@@ -257,7 +257,7 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		);
 		$this->capture_log();
 
-		History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+		History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 
 		$this->assertSame( [], $this->get_history( $contract_id ) );
 		$this->assertTrue( $this->has_logged( 'A capability filter failed.' ) );
@@ -308,12 +308,12 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$this->assertNotNull( $lock );
 
 		try {
-			History::add_system( $contract_id, History::TYPE_HELD );
+			History::add_system( $contract_id, History::TYPE_PAST_DUE );
 		} finally {
 			HeldLocks::release( $lock );
 		}
 
-		$this->assertSame( [ History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( [ History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
 	}
 
 	public function test_a_lost_held_lock_records_nothing_and_logs_an_error(): void {
@@ -325,14 +325,14 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$this->capture_log();
 
 		try {
-			History::add_system( $contract_id, History::TYPE_HELD );
+			History::add_system( $contract_id, History::TYPE_PAST_DUE );
 		} finally {
 			HeldLocks::unregister( $stale );
 			$holder->release();
 		}
 
 		$this->assertSame( [], $this->get_history( $contract_id ), 'A lost lock writes nothing.' );
-		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( sprintf( 'History: the held entry of contract %d could not be recorded', $contract_id ) ) );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( sprintf( 'History: the past-due entry of contract %d could not be recorded', $contract_id ) ) );
 	}
 
 	public function test_an_unlocked_entry_is_written_while_another_request_holds_the_lock(): void {
@@ -340,12 +340,12 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$lock        = $this->hold_lock( $contract_id, 'renewal' );
 
 		try {
-			History::add( $this->get_contract( $contract_id ), History::TYPE_HELD );
+			History::add( $this->get_contract( $contract_id ), History::TYPE_PAST_DUE );
 		} finally {
 			$lock->release();
 		}
 
-		$this->assertSame( [ History::TYPE_HELD ], $this->get_history_types( $contract_id ) );
+		$this->assertSame( [ History::TYPE_PAST_DUE ], $this->get_history_types( $contract_id ) );
 	}
 
 	public function test_a_storage_failure_is_logged_and_not_thrown(): void {
@@ -353,19 +353,19 @@ final class HistoryTest extends LiteIntegrationTestCase {
 		$this->capture_log();
 		$this->fail_next_query( self::history_insert() );
 
-		History::add_system( $contract_id, History::TYPE_HELD );
+		History::add_system( $contract_id, History::TYPE_PAST_DUE );
 
 		$this->assertSame( [], $this->get_history( $contract_id ) );
-		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( sprintf( 'History: the held entry of contract %d could not be recorded', $contract_id ) ) );
+		$this->assertSame( [ Package::EXTENSION_SLUG ], $this->logged_sources_of( sprintf( 'History: the past-due entry of contract %d could not be recorded', $contract_id ) ) );
 	}
 
 	public function test_an_entry_on_another_extensions_contract_is_logged_and_not_thrown(): void {
 		$contract_id = $this->seed_foreign_contract( $this->create_customer() );
 		$this->capture_log();
 
-		History::add_system( $contract_id, History::TYPE_HELD );
+		History::add_system( $contract_id, History::TYPE_PAST_DUE );
 
 		$this->assertSame( [], $this->get_history( $contract_id ) );
-		$this->assertTrue( $this->has_logged( sprintf( 'History: the held entry of contract %d could not be recorded', $contract_id ) ) );
+		$this->assertTrue( $this->has_logged( sprintf( 'History: the past-due entry of contract %d could not be recorded', $contract_id ) ) );
 	}
 }

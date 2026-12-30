@@ -49,11 +49,15 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 	public function test_known_types_show_their_label_and_an_unknown_type_its_slug(): void {
 		$contract_id = $this->seed_contract();
 		$this->add_entry( $contract_id, LifecycleHistory::TYPE_RENEWAL_FAILED );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_PAST_DUE );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_REACTIVATED );
 		$this->add_entry( $contract_id, 'gift-card-applied' );
 
 		$html = $this->render_box( $contract_id );
 
 		$this->assertStringContainsString( 'Renewal failed', $html );
+		$this->assertStringContainsString( 'Subscription became past due', $html );
+		$this->assertStringContainsString( 'Subscription reactivated', $html );
 		$this->assertStringContainsString( 'gift-card-applied', $html );
 	}
 
@@ -70,7 +74,7 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 
 	public function test_a_text_on_an_entry_that_is_not_a_note_is_not_shown(): void {
 		$contract_id = $this->seed_contract();
-		$this->add_entry( $contract_id, LifecycleHistory::TYPE_HELD, [ 'text' => 'Not a note' ] );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_PAST_DUE, [ 'text' => 'Not a note' ] );
 
 		$this->assertStringNotContainsString( 'Not a note', $this->render_box( $contract_id ) );
 	}
@@ -83,7 +87,7 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 				'display_name' => 'Morgan Manager',
 			]
 		);
-		$this->add_entry( $contract_id, LifecycleHistory::TYPE_HELD, [], LifecycleHistory::ROLE_CUSTOMER, 1 );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_CANCELLED, [], LifecycleHistory::ROLE_CUSTOMER, 1 );
 		$this->add_entry( $contract_id, LifecycleHistory::TYPE_CANCELLED, [], LifecycleHistory::ROLE_MERCHANT, $manager_id );
 		$this->add_entry( $contract_id, LifecycleHistory::TYPE_RENEWAL_PAID, [], LifecycleHistory::ROLE_SYSTEM, null );
 		$this->add_entry( $contract_id, LifecycleHistory::TYPE_REACTIVATED, [], LifecycleHistory::ROLE_MERCHANT, 999999 );
@@ -101,7 +105,7 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 		update_option( 'date_format', 'Y-m-d' );
 		update_option( 'time_format', 'H:i' );
 		$contract_id = $this->seed_contract();
-		$this->add_entry( $contract_id, LifecycleHistory::TYPE_HELD );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_PAST_DUE );
 		$gmt       = Contracts::get_history( $contract_id )[0]->get_date_created_gmt();
 		$timestamp = (int) strtotime( $gmt . ' UTC' );
 
@@ -269,7 +273,7 @@ final class HistoryMetaBoxTest extends LiteIntegrationTestCase {
 
 	public function test_dates_use_woocommerces_date_and_time_formats(): void {
 		$contract_id = $this->seed_contract();
-		$this->add_entry( $contract_id, LifecycleHistory::TYPE_HELD );
+		$this->add_entry( $contract_id, LifecycleHistory::TYPE_PAST_DUE );
 		add_filter(
 			'woocommerce_date_format',
 			static function (): string {

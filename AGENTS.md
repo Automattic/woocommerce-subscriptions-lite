@@ -32,7 +32,7 @@ The repository root serves as both the composer package (Packagist reads the roo
 
 - **Consume the engine only through its public API.** No reliance on engine internals; if a feature cannot be built on the public surface, that is engine feedback, not a reason to reach inside. The public surface is the engine's `Api\` namespace, its `Package` entry point and the status, type and error code constants the facades take and return; `composer lint` fails when shipped code (`src/`, `templates/`, the root PHP files) names any other engine class (`.github/scripts/check-engine-boundary.sh` holds the list).
 - **This package owns no database schema.** Subscription data structures belong to the engine; Lite stores only its own data, through standard WordPress options or engine contract meta.
-- **Render engine-provided definitions instead of hardcoding them** (fields, policies, statuses), so an older Lite renders newer engine data correctly.
+- **Render engine-provided field and policy definitions.** Subscription screens show only the statuses in `SubscriptionStatuses::get_labels()`. Privacy exports use `SubscriptionStatuses::get_label()` to label hidden statuses too.
 - **The engine dependency is exact-pinned**, and the engine's version-register shim must be loaded with an explicit `require` from the plugin bootstrap - never via composer `files` autoload (composer deduplicates identical `files` entries across installed copies, which silently skips registration).
 - **Runtime guard**: the plugin verifies at runtime that the resolved engine version satisfies its floor, and stands down with an admin notice instead of fataling when it does not.
 
@@ -55,7 +55,7 @@ Do not add a `wc_subscriptions_lite_` (underscore) middle form - it duplicates t
 
 ## Styling and UI
 
-All UI work follows [`docs/styling.md`](docs/styling.md). In short: author SCSS, never raw `.css`; use `@wordpress/base-styles` design tokens (no hardcoded colours/spacing); reuse WordPress-admin and WooCommerce styles instead of re-deriving them; and match the surface - wp-admin screens render native to wp-admin (`WP_List_Table` / `form-table`, or `@wordpress/components` for rich editors), while storefront screens are theme-native (server-rendered + the Interactivity API, **not** `@wordpress/components`). The build (`@wordpress/scripts`) compiles SCSS and handles prefixing + RTL; `npm run lint:css` and `npm run lint:js` must pass.
+All UI work follows [`docs/styling.md`](docs/styling.md). In short: author SCSS, never raw `.css`; use `@wordpress/base-styles` design tokens (no hardcoded colours/spacing); reuse WordPress-admin and WooCommerce styles instead of re-deriving them; and match the surface - wp-admin screens render native to wp-admin (`WP_List_Table` / `form-table`, or `@wordpress/components` for rich editors), while storefront screens are theme-native (server-rendered + the Interactivity API, or React for content inside the Cart and Checkout blocks; **not** `@wordpress/components`). The build (`@wordpress/scripts`) compiles SCSS and handles prefixing + RTL; `npm run lint:css` and `npm run lint:js` must pass.
 
 ## When reviewing code
 

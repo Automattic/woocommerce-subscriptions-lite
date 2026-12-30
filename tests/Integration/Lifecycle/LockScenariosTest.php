@@ -21,7 +21,7 @@ use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstall
 use Automattic\WooCommerce\SubscriptionsEngine\Api\ContractLock;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\ContractCreationHandler;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HeldLocks;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
@@ -117,18 +117,17 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * POST a customer action as the portal does.
+	 * POST a customer cancellation as the portal does.
 	 *
-	 * @param int    $contract_id Contract id.
-	 * @param string $action      Action slug.
+	 * @param int $contract_id Contract id.
 	 */
-	private function post_action( int $contract_id, string $action ): WP_REST_Response {
+	private function post_cancel( int $contract_id ): WP_REST_Response {
 		$request = new WP_REST_Request( 'POST', '/wc/v3/subscriptions-engine/contracts/' . $contract_id . '/action' );
 		$request->set_header( 'Content-Type', 'application/json' );
 		$request->set_body(
 			(string) wp_json_encode(
 				[
-					'action'         => $action,
+					'action'         => 'cancel',
 					'extension_slug' => Package::EXTENSION_SLUG,
 					'action_args'    => [],
 				]
@@ -160,10 +159,10 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * (b) A customer hold arriving while a renewal holds the lock is refused with the retry
+	 * (b) A customer cancellation arriving while a renewal holds the lock is refused with the retry
 	 * conflict, and the renewal completes.
 	 */
-	public function test_a_customer_hold_during_a_renewal_is_refused_and_the_renewal_completes(): void {
+	public function test_a_customer_cancellation_during_a_renewal_is_refused_and_the_renewal_completes(): void {
 		$this->support_engine_charges( 'cod' );
 		$customer_id = $this->create_customer();
 		$contract_id = $this->make_due_contract( $customer_id );
@@ -175,7 +174,7 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 					wp_set_current_user( $customer_id );
 					$response = $this->as_another_request(
 						function () use ( $contract_id ): WP_REST_Response {
-							return $this->post_action( $contract_id, 'hold' );
+							return $this->post_cancel( $contract_id );
 						}
 					);
 					wp_set_current_user( 0 );
@@ -197,29 +196,24 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * (c) A reactivation while the due handler clears a held contract's due moment is
-	 * refused, so nothing re-arms behind the dispatcher; after the release it succeeds.
+	 * (c) A cancellation must wait for the due handler to finish clearing the schedule.
 	 */
-	public function test_a_reactivation_during_the_due_handler_is_refused_and_nothing_re_arms_behind_it(): void {
+	public function test_cancellation_during_due_handling_succeeds_only_after_release(): void {
 		$this->support_engine_charges( 'cod' );
-		$plan        = $this->make_plan();
 		$contract_id = $this->seed_contract(
 			[
-				'status'           => ContractStatus::ON_HOLD,
+				'status'           => ContractStatus::SUSPENDED,
 				'next_payment_gmt' => $this->now()->modify( '-1 day' )->format( 'Y-m-d H:i:s' ),
-				'selling_plan_id'  => $plan->get_id(),
 			]
 		);
-		$this->store_terms( $contract_id, $plan );
-		$this->store_hold_anchor( $contract_id, $this->now()->modify( '+10 days' )->format( 'Y-m-d H:i:s' ) );
-		$conflict = null;
+		$conflict    = null;
 		add_filter(
 			'woocommerce_logger_log_message',
 			function ( $message ) use ( $contract_id, &$conflict ) {
 				if ( null === $conflict && false !== strpos( (string) $message, 'only active contracts renew' ) ) {
 					$conflict = $this->as_another_request(
 						static function () use ( $contract_id ) {
-							return ( new Reactivation() )->reactivate( $contract_id );
+							return ( new Cancellation() )->cancel( $contract_id );
 						}
 					);
 				}
@@ -231,13 +225,11 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 
 		$this->assert_lock_conflict( $conflict, $contract_id, 'engine_due_dispatch' );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
-		$this->assertNull( $contract->get_next_payment_gmt(), 'The handler cleared the due moment and nothing re-armed it.' );
+		$this->assertSame( ContractStatus::SUSPENDED, $contract->get_status() );
+		$this->assertNull( $contract->get_next_payment_gmt() );
 
-		$reactivated = ( new Reactivation() )->reactivate( $contract_id );
-		$this->assertNotNull( $reactivated );
-		$this->assertSame( ContractStatus::ACTIVE, $reactivated->get_status() );
-		$this->assertNotNull( $reactivated->get_next_payment_gmt() );
+		$cancelled = ( new Cancellation() )->cancel( $contract_id );
+		$this->assertSame( ContractStatus::CANCELLED, $cancelled->get_status() );
 		$this->assertSame( 0, $this->charge_count() );
 	}
 
@@ -343,7 +335,7 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
 		$order = $this->renewal_orders()[0];
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
 
 		$lock = $this->hold_lock( $contract_id, 'cancel' );
 		$order->payment_complete();
@@ -375,7 +367,8 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 		$lock   = $this->hold_lock( $contract_id, RenewalProcessor::OPERATION );
 		try {
 			HeldLocks::register( $lock );
-			( new RenewalProcessor() )->renew_now( $contract_id );
+			$head = $this->head( $contract_id );
+			( new RenewalProcessor() )->renew_now( $contract_id, $this->get_contract( $contract_id )->get_status(), $head->get_id(), $head->get_status(), RenewalProcessor::get_next_manual_attempt( $contract_id ) );
 			$this->fail( 'Expected the request to die.' );
 		} catch ( RuntimeException $e ) {
 			$this->assertSame( 'The request died.', $e->getMessage() );
@@ -411,14 +404,14 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 	}
 
 	/**
-	 * A Renew now charge on a held contract (no due moment) whose request dies after the
+	 * A Renew now charge on a past due contract (no due moment) whose request dies after the
 	 * gateway marked the order paid is settled by the settlement scheduled before the charge.
 	 */
-	public function test_a_charge_cut_short_on_a_held_contract_is_settled_by_its_scheduled_settlement(): void {
+	public function test_a_charge_cut_short_on_a_past_due_contract_is_settled_by_its_scheduled_settlement(): void {
 		$this->support_engine_charges( 'cod', 'none' );
 		$contract_id = $this->make_due_contract( $this->create_customer() );
 		$this->assertSame( 1, $this->run_due_dispatch( $this->now() ) );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status(), 'Left for payment.' );
 		$order = $this->renewal_orders()[0];
 
 		$this->support_engine_charges( 'cod', 'paid' );
@@ -428,7 +421,7 @@ final class LockScenariosTest extends LiteIntegrationTestCase {
 		$this->assertTrue( wc_get_order( $order->get_id() )->is_paid(), 'Charged but not recorded.' );
 		$this->assertSame( CycleStatus::PENDING, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt(), 'No due moment: the due scan never repairs it.' );
 		$scheduled = $this->pending_settlements( $order->get_id() );
 		$this->assertCount( 1, $scheduled );

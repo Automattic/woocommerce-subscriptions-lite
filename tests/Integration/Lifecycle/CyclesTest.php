@@ -97,6 +97,8 @@ final class CyclesTest extends LiteIntegrationTestCase {
 			'pending order'                  => [ CycleStatus::PENDING, 'pending', true ],
 			'failed order'                   => [ CycleStatus::FAILED, 'failed', true ],
 			'on-hold order'                  => [ CycleStatus::PROCESSING, 'on-hold', false ],
+			'pending order in flight'        => [ CycleStatus::PROCESSING, 'pending', false ],
+			'interrupted cancellation'       => [ CycleStatus::CANCELLED, 'pending', true ],
 			'paid order'                     => [ CycleStatus::BILLED, 'completed', false ],
 			'billed cycle, order set failed' => [ CycleStatus::BILLED, 'failed', false ],
 		];

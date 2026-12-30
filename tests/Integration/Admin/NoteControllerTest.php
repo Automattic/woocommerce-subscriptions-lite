@@ -14,6 +14,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\DetailRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\MetaBoxes\History;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\NoteController;
@@ -159,6 +160,19 @@ final class NoteControllerTest extends LiteIntegrationTestCase {
 		$this->assertTrue( $result->is_not_found() );
 		$this->assertSame( 'Subscription not found.', $result->message() );
 		$this->assertSame( '', NoteController::consume_draft( 999999 ) );
+	}
+
+	public function test_hidden_subscriptions_refuse_direct_note_submissions(): void {
+		$custom = $this->seed_contract();
+		$this->store_raw_status( $custom, 'extra-status' );
+		$draft = $this->seed_contract( [ 'status' => ContractStatus::DRAFT ] );
+
+		foreach ( [ $draft, $custom ] as $contract_id ) {
+			$result = $this->add_note( $contract_id, 'Hidden note.' );
+			$this->assertTrue( $result->is_not_found() );
+			$this->assertSame( [], $this->get_history( $contract_id ) );
+			$this->assertSame( '', NoteController::consume_draft( $contract_id ) );
+		}
 	}
 
 	public function test_a_note_on_another_extensions_subscription_is_refused_up_front(): void {

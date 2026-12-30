@@ -28,19 +28,16 @@ try {
 	$woocommerce_subscriptions_lite_monthly = Plans::create(
 		[
 			'extension_slug' => Package::EXTENSION_SLUG,
-			'name'           => 'Monthly',
+			'name'           => 'Every month, 10% off',
 			'billing_policy' => [
 				'period'     => 'month',
 				'interval'   => 1,
 				'max_cycles' => null,
 			],
 			'pricing_policy' => [
-				'policies' => [
-					[
-						'field' => 'discount',
-						'type'  => 'percentage',
-						'value' => 10,
-					],
+				'discount' => [
+					'type'  => 'percentage',
+					'value' => 10,
 				],
 			],
 		]

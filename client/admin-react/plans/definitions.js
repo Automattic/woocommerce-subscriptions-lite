@@ -9,16 +9,6 @@
 import { __ } from '@wordpress/i18n';
 
 export const DEFAULT_DEFINITIONS = {
-	statuses: [
-		{
-			value: 'active',
-			label: __( 'Active', 'woocommerce-subscriptions-lite' ),
-		},
-		{
-			value: 'archived',
-			label: __( 'Archived', 'woocommerce-subscriptions-lite' ),
-		},
-	],
 	billingUnits: [
 		{
 			value: 'day',
@@ -54,28 +44,6 @@ export const DEFAULT_DEFINITIONS = {
 			value: 'fixed_amount',
 			label: __( 'Fixed amount', 'woocommerce-subscriptions-lite' ),
 		},
-		{
-			value: 'price',
-			label: __( 'Fixed price', 'woocommerce-subscriptions-lite' ),
-		},
-		{
-			value: 'bogo',
-			label: __( 'Buy one, get one', 'woocommerce-subscriptions-lite' ),
-		},
-	],
-	pricingScopes: [
-		{
-			value: 'all',
-			label: __( 'All cycles', 'woocommerce-subscriptions-lite' ),
-		},
-		{
-			value: 'first',
-			label: __( 'First cycle', 'woocommerce-subscriptions-lite' ),
-		},
-		{
-			value: 'n_cycles',
-			label: __( 'First N cycles', 'woocommerce-subscriptions-lite' ),
-		},
 	],
 };
 
@@ -87,12 +55,9 @@ export const DEFAULT_DEFINITIONS = {
  */
 export function normalizeDefinitions( definitions ) {
 	return {
-		statuses: definitions?.statuses || DEFAULT_DEFINITIONS.statuses,
 		billingUnits:
 			definitions?.billing_units || DEFAULT_DEFINITIONS.billingUnits,
 		pricingTypes:
 			definitions?.pricing_types || DEFAULT_DEFINITIONS.pricingTypes,
-		pricingScopes:
-			definitions?.pricing_scopes || DEFAULT_DEFINITIONS.pricingScopes,
 	};
 }

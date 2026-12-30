@@ -18,12 +18,16 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\ProductPage
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ApplicabilityStore;
 use Automattic\WooCommerce\SubscriptionsLite\Plans\ProductApplicability;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
+use DOMDocument;
+use DOMXPath;
 use WC_Product;
 use WC_Product_External;
 use WC_Product_Simple;
 use WC_Product_Variable;
 use WC_Product_Variation;
+use WP_HTML_Tag_Processor;
 
 /**
  * @covers \Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanPicker
@@ -42,6 +46,8 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 			wp_delete_file( $this->override_template );
 			$this->override_template = null;
 		}
+		wp_dequeue_script_module( PlanPicker::MODULE_ID );
+		wp_dequeue_style( PlanPicker::STYLE_HANDLE );
 		parent::tear_down();
 	}
 
@@ -107,12 +113,183 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 			$html,
 			'The subscribe radio is server-painted disabled: the no-JS fallback stays on one-time; the view module enables it on hydration.'
 		);
-		$this->assertMatchesRegularExpression( '/^\s*hidden\s*$/m', $html, 'The plans block starts server-painted hidden.' );
-		$this->assertStringContainsString(
-			'$24.00 / month',
-			html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES ),
-			'The option text carries the plan price at the product price.'
+		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html, 'The plans block starts server-painted hidden.' );
+	}
+
+	/**
+	 * The picker's Interactivity API context, decoded.
+	 *
+	 * @param string $html Picker HTML.
+	 * @return array<string, mixed>
+	 */
+	private static function context_of( string $html ): array {
+		preg_match( '/data-wp-context="([^"]*)"/', $html, $matches );
+
+		return (array) json_decode( html_entity_decode( $matches[1] ?? '', ENT_QUOTES ), true );
+	}
+
+	/**
+	 * The text a sighted shopper reads: as_text() without WooCommerce's screen reader text.
+	 *
+	 * @param string $html Price HTML.
+	 */
+	private static function shown_text( string $html ): string {
+		return self::as_text( (string) preg_replace( '#<span class="screen-reader-text">.*?</span>#s', '', $html ) );
+	}
+
+	public function test_options_show_the_plan_names_without_a_price(): void {
+		$monthly   = $this->make_plan( 'month', 1, null, [ 'name' => 'Monthly coffee' ] );
+		$quarterly = $this->make_plan( 'month', 3, null, [ 'name' => 'Every quarter, a long name that stays whole' ] );
+		$product   = $this->subscribable_product();
+
+		$html = ( new PlanPicker() )->render( $product );
+
+		preg_match_all( '#<option value="(\d+)">\s*(.*?)\s*</option>#s', $html, $options );
+		$this->assertSame( [ (string) $monthly->get_id(), (string) $quarterly->get_id() ], $options[1] );
+		$this->assertSame( [ 'Monthly coffee', 'Every quarter, a long name that stays whole' ], $options[2] );
+		$this->assertStringNotContainsString( '$', implode( ' ', $options[2] ) );
+	}
+
+	public function test_the_context_carries_the_plan_choices_the_first_plan_and_the_labels(): void {
+		$ten     = $this->make_policy_plan( 'percentage', 10 );
+		$none    = $this->make_policy_plan( null );
+		$product = $this->subscribable_product();
+
+		$context = self::context_of( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertSame( [ (string) $ten->get_id(), (string) $none->get_id() ], array_map( 'strval', array_keys( $context['plans'] ) ) );
+		$this->assertSame( '$24.00 $21.60', self::shown_text( $context['plans'][ $ten->get_id() ]['price_html'] ) );
+		$this->assertTrue( $context['plans'][ $ten->get_id() ]['saves'] );
+		$this->assertSame( '$24.00', self::shown_text( $context['plans'][ $none->get_id() ]['price_html'] ) );
+		$this->assertFalse( $context['plans'][ $none->get_id() ]['saves'] );
+		$this->assertSame( (string) $ten->get_id(), $context['planId'] );
+		$this->assertSame(
+			[
+				'subscribe'        => 'Subscribe',
+				'subscribeAndSave' => 'Subscribe & save',
+			],
+			$context['labels']
 		);
+	}
+
+	public function test_a_simple_product_s_hidden_price_leaves_its_plans_without_a_price(): void {
+		$plan    = $this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+		add_filter( 'woocommerce_get_price_html', '__return_empty_string' );
+
+		$context = self::context_of( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertSame( '', $context['plans'][ $plan->get_id() ]['price_html'] );
+	}
+
+	public function test_a_simple_product_on_sale_prices_its_plans_on_the_sale_price(): void {
+		$plan    = $this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+		$product->set_sale_price( '12.00' );
+		$product->save();
+
+		$context = self::context_of( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertSame( '$12.00 $10.80', self::shown_text( $context['plans'][ $plan->get_id() ]['price_html'] ) );
+	}
+
+	public function test_plan_prices_show_the_taxed_price_when_prices_display_with_tax(): void {
+		$this->enable_taxes( 'incl' );
+		$plan    = $this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+
+		$context = self::context_of( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertSame( '$26.40 $23.76', self::shown_text( $context['plans'][ $plan->get_id() ]['price_html'] ) );
+	}
+
+	public function test_the_label_reads_subscribe_and_save_when_the_first_plan_saves(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe &amp; save</span>#', $html );
+	}
+
+	public function test_the_label_reads_subscribe_when_the_first_plan_does_not_save(): void {
+		$this->make_policy_plan( null );
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe</span>#', $html );
+	}
+
+	/**
+	 * The `autocomplete` value of every mode radio and plan select, in document order.
+	 *
+	 * @param string $html Picker HTML.
+	 * @return array<int, string|true|null>
+	 */
+	private static function autocomplete_of_controls( string $html ): array {
+		$values = [];
+		$tags   = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag() ) {
+			if ( in_array( $tags->get_tag(), [ 'INPUT', 'SELECT' ], true ) ) {
+				$values[] = $tags->get_attribute( 'autocomplete' );
+			}
+		}
+
+		return $values;
+	}
+
+	/**
+	 * The browser must not restore the controls on a reload: the context always starts on the
+	 * default mode and the first plan, so restored controls would show and post another choice.
+	 */
+	public function test_the_mode_radios_and_the_plan_select_are_not_restored_on_reload(): void {
+		$this->make_plan();
+
+		$html = ( new PlanPicker() )->render( $this->subscribable_product() );
+
+		$this->assertSame( [ 'off', 'off', 'off' ], self::autocomplete_of_controls( $html ), 'Two radios and the select.' );
+	}
+
+	public function test_a_subscription_only_product_s_plan_select_is_not_restored_on_reload(): void {
+		$this->make_plan();
+
+		$html = ( new PlanPicker() )->render( $this->subscribable_product( WC_Product_Simple::class, false ) );
+
+		$this->assertSame( [ 'off' ], self::autocomplete_of_controls( $html ) );
+	}
+
+	public function test_a_subscription_only_product_shows_the_label_without_radios(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product( WC_Product_Simple::class, false );
+
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertStringNotContainsString( 'type="radio"', $html );
+		$this->assertMatchesRegularExpression( '#<p class="wc-subscriptions-lite-plan-picker__mode-label" data-wp-text="state.subscribeLabel">Subscribe &amp; save</p>#', $html );
+	}
+
+	public function test_a_product_sold_both_ways_shows_two_radios(): void {
+		$this->make_plan();
+		$product = $this->subscribable_product();
+
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertSame( 2, substr_count( $html, 'type="radio"' ) );
+		$this->assertStringNotContainsString( 'wc-subscriptions-lite-plan-picker__mode-label', $html );
+		$this->assertStringContainsString( 'data-wp-init="callbacks.initPriceBridge"', $html );
+		$this->assertStringContainsString( sprintf( 'data-wcsl-product-id="%d"', $product->get_id() ), $html, 'The script finds the product\'s price markers by its id.' );
+	}
+
+	public function test_a_variable_product_starts_with_no_plan_prices_and_the_subscribe_label(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product( WC_Product_Variable::class );
+
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertStringContainsString( '&quot;plans&quot;:{}', $html );
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe</span>#', $html );
 	}
 
 	public function test_render_paints_subscribe_only_when_one_time_is_disallowed(): void {
@@ -125,7 +302,7 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( 'wc-subscriptions-lite-plan-picker__modes', $html, 'No mode radios without a one-time option.' );
 		$this->assertStringNotContainsString( "disabled='disabled'", $html, 'The plan select starts enabled.' );
 		$this->assertStringNotContainsString( 'disabled="disabled"', $html );
-		$this->assertDoesNotMatchRegularExpression( '/^\s*hidden\s*$/m', $html, 'The plans block starts visible.' );
+		$this->assertDoesNotMatchRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html, 'The plans block starts visible.' );
 	}
 
 	public function test_render_marks_variable_products(): void {
@@ -146,7 +323,7 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 
 		// The body wrapper binds its visibility to the variation-chosen state,
 		// is server-painted hidden, and seeds variationChosen false; the view
-		// module reveals it on found_variation. The `\s+hidden\s*>` guard
+		// module reveals it on show_variation. The `\s+hidden\s*>` guard
 		// matches only the standalone boolean attribute, not the "hidden" inside
 		// data-wp-bind--hidden.
 		$this->assertStringContainsString( 'data-wp-bind--hidden="state.isPickerHidden"', $html );
@@ -279,6 +456,33 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 		$this->assertStringContainsString( 'name="_wcsl_selling_plan_id"', $html );
 	}
 
+	/**
+	 * A `[product_page]` shortcode or a Single Product block renders the picker on a page that is
+	 * not the product's, after `wp_enqueue_scripts` ran: rendering enqueues the assets.
+	 */
+	public function test_rendering_the_picker_outside_a_product_page_enqueues_its_assets(): void {
+		$this->make_plan();
+		$product = $this->subscribable_product();
+		$this->assertFalse( is_product() );
+
+		( new PlanPicker() )->render( $product );
+
+		$this->assertContains( PlanPicker::MODULE_ID, wp_script_modules()->get_queue() );
+		$this->assertTrue( wp_style_is( PlanPicker::STYLE_HANDLE, 'enqueued' ) );
+	}
+
+	public function test_nothing_is_enqueued_when_the_picker_does_not_render(): void {
+		$this->make_plan();
+		$product = new WC_Product_Simple();
+		$product->set_regular_price( '24.00' );
+		$product->save();
+
+		( new PlanPicker() )->render( $product );
+
+		$this->assertNotContains( PlanPicker::MODULE_ID, wp_script_modules()->get_queue() );
+		$this->assertFalse( wp_style_is( PlanPicker::STYLE_HANDLE, 'enqueued' ) );
+	}
+
 	public function test_render_returns_empty_and_logs_when_the_plans_cannot_be_read(): void {
 		$this->make_plan();
 		$product = $this->subscribable_product();
@@ -288,5 +492,115 @@ final class PlanPickerTest extends LiteIntegrationTestCase {
 
 		$this->assertSame( '', ( new PlanPicker() )->render( $product ) );
 		$this->assertTrue( $this->has_logged( 'table_that_does_not_exist' ), 'The engine message is logged.' );
+	}
+
+	public function test_server_directive_processing_keeps_the_painted_state_of_a_product_sold_both_ways(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product();
+
+		$html = wp_interactivity_process_directives( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe &amp; save</span>#', $html );
+		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html, 'The plans block stays hidden on the one-time option.' );
+		$this->assertMatchesRegularExpression( '/<select[^>]*\sdisabled/s', $html, 'The plan select stays disabled on the one-time option.' );
+	}
+
+	public function test_server_directive_processing_keeps_the_painted_state_of_a_subscription_only_product(): void {
+		$this->make_policy_plan( null );
+		$product = $this->subscribable_product( WC_Product_Simple::class, false );
+
+		$html = wp_interactivity_process_directives( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertMatchesRegularExpression( '#data-wp-text="state.subscribeLabel">Subscribe</p>#', $html );
+		$this->assertDoesNotMatchRegularExpression( '/class="wc-subscriptions-lite-plan-picker__plans"[^>]*\shidden/s', $html );
+		$this->assertDoesNotMatchRegularExpression( '/<select[^>]*\sdisabled/s', $html );
+	}
+
+	public function test_server_directive_processing_keeps_a_variable_product_s_picker_hidden(): void {
+		$this->make_policy_plan( 'percentage', 10 );
+		$product = $this->subscribable_product( WC_Product_Variable::class );
+
+		$html = wp_interactivity_process_directives( ( new PlanPicker() )->render( $product ) );
+
+		$this->assertMatchesRegularExpression( '/class="wc-subscriptions-lite-plan-picker__body"[^>]*\shidden/s', $html );
+		$this->assertMatchesRegularExpression( '#<span data-wp-text="state.subscribeLabel">Subscribe</span>#', $html );
+	}
+
+	public function test_the_renewal_line_shows_the_merchant_s_text_with_its_placeholders_filled_in(): void {
+		$this->make_plan();
+		$product = $this->subscribable_product();
+		$this->assertStringContainsString( 'Renews automatically. Cancel anytime.', ( new PlanPicker() )->render( $product ) );
+
+		TermsAgreementTexts::set( TermsAgreementTexts::RENEWAL_LINE, 'It renews. <a href="https://example.com/policy">Policy</a>. [cancellation_instructions]' );
+		$html = ( new PlanPicker() )->render( $product );
+
+		$this->assertStringContainsString( 'It renews. <a href="https://example.com/policy">Policy</a>. You can cancel any time from ', $html );
+		$this->assertStringNotContainsString( 'Renews automatically.', $html );
+	}
+
+	/**
+	 * The plans block is hidden on the one-time option, so the line inside it is hidden too.
+	 *
+	 * @testWith [true]
+	 *           [false]
+	 *
+	 * @param bool $allow_one_time Whether the product also sells one-time.
+	 */
+	public function test_the_renewal_line_sits_inside_the_plans_block( bool $allow_one_time ): void {
+		$this->make_plan();
+
+		$document = new DOMDocument();
+		$document->loadHTML( ( new PlanPicker() )->render( $this->subscribable_product( WC_Product_Simple::class, $allow_one_time ) ) );
+		$lines = ( new DOMXPath( $document ) )->query( '//div[@class="wc-subscriptions-lite-plan-picker__plans"]//div[@class="wc-subscriptions-lite-plan-picker__renewal-line"]' );
+
+		$this->assertCount( 1, $lines );
+	}
+
+	/**
+	 * @dataProvider provide_first_plan_lengths
+	 *
+	 * @param int|null $first_length  Number of payments of the first plan.
+	 * @param int|null $second_length Number of payments of the second plan.
+	 */
+	public function test_the_fixed_length_sentence_follows_the_first_plan( ?int $first_length, ?int $second_length ): void {
+		$first   = $this->make_plan( 'month', 1, $first_length );
+		$second  = $this->make_plan( 'week', 1, $second_length );
+		$product = $this->subscribable_product();
+
+		$html       = ( new PlanPicker() )->render( $product );
+		$fixed_plan = null !== $first_length ? $first : $second;
+
+		$this->assertSame( [ (string) $fixed_plan->get_id() ], self::context_of( $html )['fixedLengthPlanIds'] );
+		// Block themes process the directives on the server; the painted state is the same.
+		foreach ( [ $html, wp_interactivity_process_directives( $html ) ] as $page ) {
+			$this->assertSame( null !== $first_length, $this->is_fixed_length_sentence_shown( $page ) );
+		}
+	}
+
+	/**
+	 * @return array<string, array{0: int|null, 1: int|null}>
+	 */
+	public function provide_first_plan_lengths(): array {
+		return [
+			'fixed length first' => [ 12, null ],
+			'open-ended first'   => [ null, 12 ],
+		];
+	}
+
+	/**
+	 * Whether the element with the fixed-length sentence has no `hidden` attribute of its own.
+	 *
+	 * @param string $html Picker HTML.
+	 */
+	private function is_fixed_length_sentence_shown( string $html ): bool {
+		$this->assertStringContainsString( 'The subscription ends after the last payment.', $html );
+		$tags = new WP_HTML_Tag_Processor( $html );
+		while ( $tags->next_tag( 'span' ) ) {
+			if ( '!state.isFixedLength' === $tags->get_attribute( 'data-wp-bind--hidden' ) ) {
+				return null === $tags->get_attribute( 'hidden' );
+			}
+		}
+
+		$this->fail( 'The sentence has no binding.' );
 	}
 }

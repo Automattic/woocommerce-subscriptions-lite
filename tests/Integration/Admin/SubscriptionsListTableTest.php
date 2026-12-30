@@ -13,7 +13,14 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Admin;
 
+use Automattic\WooCommerce\Enums\OrderStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
+use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\StatusRegistry;
+use Automattic\WooCommerce\SubscriptionsLite\Admin\Formatting;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\PageController;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
+use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cycles;
 use Automattic\WooCommerce\SubscriptionsLite\Admin\SubscriptionsListTable;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -38,47 +45,95 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		parent::tear_down();
 	}
 
-	public function test_real_pagination_reports_the_true_total(): void {
-		$customer = $this->create_customer();
-		$total    = PageController::PER_PAGE + 1; // One row onto a second page.
-		for ( $i = 0; $i < $total; $i++ ) {
-			$this->create_contract( $customer );
+	public function test_sorted_active_pages_include_scheduled_ends_and_skip_hidden_rows(): void {
+		$this->seed_contract( [ 'status' => ContractStatus::DRAFT ] );
+		for ( $i = 0; $i < PageController::PER_PAGE; $i++ ) {
+			$this->seed_contract();
 		}
+		$this->seed_contract( [ 'status' => ContractStatus::SUSPENDED ] );
+		$last = $this->seed_contract( [ 'status' => ContractStatus::PENDING_CANCELLATION ] );
 
-		$this->set_request( [ 'paged' => '2' ] );
+		$this->set_request(
+			[
+				'status'  => ContractStatus::ACTIVE,
+				'orderby' => 'id',
+				'order'   => 'asc',
+				'paged'   => '2',
+			]
+		);
 		$table = $this->prepared_table();
 
-		$this->assertSame( $total, (int) $table->get_pagination_arg( 'total_items' ) );
+		$this->assertSame( PageController::PER_PAGE + 1, (int) $table->get_pagination_arg( 'total_items' ) );
 		$this->assertSame( 2, (int) $table->get_pagination_arg( 'total_pages' ) );
-		$this->assertCount( 1, $table->items, 'The second page holds the single overflow row.' );
+		$this->assertCount( 1, $table->items );
+		$this->assertSame( $last, $table->items[0]->get_id() );
 	}
 
-	public function test_status_views_carry_per_status_counts(): void {
-		$customer = $this->create_customer();
-		$this->create_contract( $customer );                              // Active.
-		$this->create_contract( $customer );                              // Active.
-		$this->create_contract( $customer, [ 'status' => 'on-hold' ] );   // On hold.
-		$this->create_contract( $customer, [ 'status' => 'cancelled' ] ); // Cancelled.
+	public function test_views_share_membership_with_rows_and_pagination(): void {
+		StatusRegistry::register( StatusRegistry::KIND_CONTRACT, 'extra-status' );
+		try {
+			$this->seed_contract( [ 'status' => 'extra-status' ] );
+			$this->seed_contract( [ 'status' => ContractStatus::DRAFT ] );
+			$this->seed_foreign_contract( $this->create_customer() );
+			$counts = [ 'all' => 7 ];
+			foreach ( SubscriptionStatuses::get_labels() as $status => $label ) {
+				$this->seed_contract( [ 'status' => $status ] );
+				$counts[ $status ] = ContractStatus::ACTIVE === $status ? 3 : 1;
+			}
 
-		$views = $this->call_get_views( $this->prepared_table() );
+			$views = $this->call_get_views( $this->prepared_table() );
+			$this->assertSame( array_keys( $counts ), array_keys( $views ) );
 
-		$this->assertStringContainsString( '(4)', $views['all'] );
-		$this->assertStringContainsString( '(2)', $views['active'] );
-		$this->assertStringContainsString( '(1)', $views['on-hold'] );
-		$this->assertStringContainsString( '(1)', $views['cancelled'] );
-		$this->assertStringContainsString( '(0)', $views['expired'] );
+			foreach ( $counts as $status => $count ) {
+				$this->assertStringContainsString( '(' . $count . ')', $views[ $status ] );
+				$this->set_request( [ 'status' => $status ] );
+				$table = $this->prepared_table();
+				$this->assertCount( $count, $table->items );
+				$this->assertSame( $count, (int) $table->get_pagination_arg( 'total_items' ) );
+				if ( 1 === $count ) {
+					$this->assertSame( $status, $table->items[0]->get_status() );
+				}
+			}
+
+			foreach ( [ ContractStatus::DRAFT, 'extra-status', 'unknown' ] as $hidden ) {
+				$this->set_request( [ 'status' => $hidden ] );
+				$table = $this->prepared_table();
+				$this->assertSame( '', $table->current_status() );
+				$this->assertCount( 7, $table->items );
+				foreach ( $table->items as $item ) {
+					$this->assertArrayHasKey( $item->get_status(), SubscriptionStatuses::get_labels() );
+				}
+			}
+		} finally {
+			StatusRegistry::reset();
+		}
 	}
 
-	public function test_status_view_filters_the_list(): void {
-		$customer = $this->create_customer();
-		$this->create_contract( $customer );                            // Active.
-		$this->create_contract( $customer, [ 'status' => 'on-hold' ] ); // On hold.
+	public function test_active_search_can_match_only_a_scheduled_end_without_changing_global_counts(): void {
+		$this->seed_contract();
+		$customer = $this->create_customer( [ 'user_email' => 'ending@example.com' ] );
+		$this->seed_contract(
+			[
+				'customer_id' => $customer,
+				'status'      => ContractStatus::PENDING_CANCELLATION,
+			]
+		);
+		$this->seed_foreign_contract( $customer, [ 'status' => ContractStatus::SUSPENDED ] );
 
-		$this->set_request( [ 'status' => 'on-hold' ] );
+		$this->set_request(
+			[
+				'status' => ContractStatus::ACTIVE,
+				's'      => 'ending@example.com',
+			]
+		);
 		$table = $this->prepared_table();
+		$views = $this->call_get_views( $table );
 
 		$this->assertCount( 1, $table->items );
-		$this->assertSame( 'on-hold', $table->items[0]->get_status() );
+		$this->assertSame( ContractStatus::PENDING_CANCELLATION, $table->items[0]->get_status() );
+		$this->assertSame( 1, (int) $table->get_pagination_arg( 'total_items' ) );
+		$this->assertStringContainsString( '(2)', $views[ ContractStatus::ACTIVE ] );
+		$this->assertStringContainsString( '(0)', $views[ ContractStatus::EXPIRED ] );
 	}
 
 	public function test_sorting_by_total_orders_rows(): void {
@@ -152,9 +207,9 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 
 	public function test_search_form_does_not_nest_the_row_action_forms(): void {
 		$customer = $this->create_customer();
-		$this->create_contract( $customer ); // Active -> renders Renew now / Cancel POST forms.
+		$this->create_contract( $customer ); // Active renders the Cancel POST form.
 
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 
 		$this->assertStringContainsString( 'wc-subs-lite-search-form', $html );
 		$search_open  = strpos( $html, 'wc-subs-lite-search-form' );
@@ -174,7 +229,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 		$this->create_contract( $customer ); // Active only.
 
 		$this->set_request( [ 'status' => 'expired' ] ); // Zero expired rows, no search term.
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 
 		// No empty search form on a view that has nothing to search and no active term.
 		$this->assertStringNotContainsString( 'wc-subs-lite-search-form', $html );
@@ -199,15 +254,105 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 
 	public function test_active_row_renders_native_row_actions_not_an_actions_column(): void {
 		$customer = $this->create_customer();
-		$this->create_contract( $customer ); // Active -> renewable + cancellable.
+		$this->create_contract( $customer ); // Active renewal is only available on details.
 
-		$html = $this->render_list_page();
+		$html = $this->render_page();
 
 		$this->assertStringContainsString( 'row-actions', $html );
-		$this->assertStringContainsString( 'Renew now', $html );
+		$this->assertStringNotContainsString( 'Renew now', $html );
+		$this->assertStringContainsString( PageController::ACTION_CANCEL, $html );
 		$this->assertStringContainsString( 'column-items', $html );
 		// The dedicated Actions column is gone (actions are hover row-actions now).
 		$this->assertStringNotContainsString( 'column-actions', $html );
+	}
+
+	public function test_only_lite_s_active_rows_offer_suspend(): void {
+		$active = $this->seed_contract();
+		$this->seed_foreign_contract( $this->create_customer() );
+		foreach ( [ ContractStatus::SUSPENDED, ContractStatus::PAST_DUE, ContractStatus::PENDING_CANCELLATION, ContractStatus::CANCELLED, ContractStatus::EXPIRED ] as $status ) {
+			$this->seed_contract( [ 'status' => $status ] );
+		}
+
+		$html = $this->render_page();
+
+		$this->assertSame( 1, substr_count( $html, 'value="' . PageController::ACTION_SUSPEND . '"' ) );
+		$this->assertStringContainsString( PageController::ACTION_SUSPEND . '" /><input type="hidden" name="contract_id" value="' . $active . '"', $html );
+		$this->assertSame( 4, substr_count( $html, 'value="' . PageController::ACTION_CANCEL . '"' ), 'Active, Suspended, Past due and Cancels soon offer Cancel.' );
+	}
+
+	/**
+	 * The markers are the ones `client/admin-php/confirm-dialog.js` looks up.
+	 *
+	 * @testWith [false]
+	 *           [true]
+	 *
+	 * @param bool $is_detail Whether to render the details page instead of the list.
+	 */
+	public function test_both_views_print_the_one_dialog_the_script_needs( bool $is_detail ): void {
+		$this->seed_contract();
+		$contract_id = $this->seed_contract();
+		if ( $is_detail ) {
+			$this->set_request(
+				[
+					'action' => 'view',
+					'id'     => (string) $contract_id,
+				]
+			);
+			PageController::on_load();
+		}
+
+		$html = $this->render_page();
+
+		$this->assertStringContainsString( ' data-wcsl-confirm="', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-button="Suspend subscription"', $html );
+		$this->assertSame( 1, substr_count( $html, '<dialog' ) );
+		$this->assertStringContainsString( '<dialog class="wc-subs-lite-confirm-dialog"', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-message></p>', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-back>Go back</button>', $html );
+		$this->assertStringContainsString( ' data-wcsl-confirm-submit></button>', $html );
+		$this->assertStringNotContainsString( 'window.confirm', $html );
+	}
+
+	public function test_the_page_enqueues_the_script_that_opens_the_dialog(): void {
+		PageController::enqueue_assets();
+
+		$this->assertTrue( wp_script_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) );
+		$this->assertStringEndsWith( '/build/scripts/admin-php.js', wp_scripts()->registered['wc-subscriptions-lite-admin-php']->src );
+		$this->assertTrue( wp_style_is( 'wc-subscriptions-lite-admin-php', 'enqueued' ) );
+	}
+
+	public function test_only_an_eligible_past_due_row_offers_renew_now(): void {
+		$customer = $this->create_customer();
+		$this->seed_contract( [ 'status' => ContractStatus::PAST_DUE ] );
+		$this->seed_foreign_contract( $customer, [ 'status' => ContractStatus::PAST_DUE ] );
+		$this->create_contract( $customer, [ 'status' => ContractStatus::PAST_DUE ] );
+		$pending = $this->create_contract( $customer, [ 'status' => ContractStatus::PAST_DUE ] );
+		$this->create_renewal_order(
+			$pending,
+			$customer,
+			[
+				'status'       => OrderStatus::ON_HOLD,
+				'cycle_status' => CycleStatus::PROCESSING,
+			]
+		);
+		$id = $this->create_contract( $customer, [ 'status' => ContractStatus::PAST_DUE ] );
+		$this->create_renewal_order(
+			$id,
+			$customer,
+			[
+				'status'       => OrderStatus::PENDING,
+				'cycle_status' => CycleStatus::PENDING,
+			]
+		);
+
+		$html = $this->render_page();
+		$head = Cycles::get_latest( $id );
+		$this->assertSame( 1, substr_count( $html, PageController::ACTION_RENEW_NOW ) );
+		$this->assertStringContainsString( 'name="expected_status" value="past-due"', $html );
+		$this->assertStringContainsString( 'name="expected_cycle_id" value="' . $head->get_id() . '"', $html );
+		$this->assertStringContainsString( 'name="expected_cycle_status" value="pending"', $html );
+		$this->assertStringContainsString( 'name="expected_attempt" value="1"', $html );
+		$this->assertStringNotContainsString( Formatting::date( '2099-01-01 00:00:00' ), $html );
 	}
 
 	/**
@@ -247,7 +392,7 @@ final class SubscriptionsListTableTest extends LiteIntegrationTestCase {
 	/**
 	 * Render the full list page through the page controller.
 	 */
-	private function render_list_page(): string {
+	private function render_page(): string {
 		ob_start();
 		PageController::render_page();
 		return (string) ob_get_clean();

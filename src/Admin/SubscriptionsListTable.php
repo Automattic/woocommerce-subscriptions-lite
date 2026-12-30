@@ -5,8 +5,8 @@
  * An Orders-like `WP_List_Table` reading subscriptions through the engine's
  * public {@see \Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts}
  * facade. Columns (Subscription, Customer, Items, Status, Next payment, Total)
- * follow the design order, with the Renew now / Cancel actions as native hover
- * row-actions under the Subscription column. Status views with counts, sortable
+ * follow the design order, with the Renew now / Suspend / Cancel actions as native
+ * hover row-actions under the Subscription column. Status views with counts, sortable
  * columns, and a search box round out the merchant inbox modelled on the
  * WooCommerce orders list. Paging, filtering, ordering and search are all resolved
  * by the facade's `list()`/`count()`/`count_by_status()`, and the per-row items
@@ -25,9 +25,8 @@ use WP_User;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\Contracts;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\ContractStatus;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Cancellation;
+use Automattic\WooCommerce\SubscriptionsLite\Contracts\SubscriptionStatuses;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalProcessor;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -85,7 +84,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 
 	/**
 	 * Make the Subscription column primary - the responsive "show details" anchor
-	 * and the column the Renew now / Cancel row-actions hang under.
+	 * and the column the row-actions hang under.
 	 */
 	protected function get_default_primary_column_name(): string {
 		return 'id';
@@ -106,7 +105,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 		$page     = max( 1, (int) $this->get_pagenum() );
 		$offset   = ( $page - 1 ) * $per_page;
 
-		$status = $this->current_status();
+		$status = self::get_view_statuses( $this->current_status() );
 		$search = $this->current_search();
 		$sort   = $this->current_sort();
 
@@ -174,7 +173,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	}
 
 	/**
-	 * Status views (All + one per contract status) with counts, modelled on the
+	 * Status views (All + one per visible status) with counts, modelled on the
 	 * orders list. Counts come from the facade's `count_by_status()` in a single
 	 * read and are global (independent of the active search), so a view link
 	 * resets the search and paging and filters by status alone.
@@ -196,20 +195,35 @@ final class SubscriptionsListTable extends WP_List_Table {
 		}
 
 		$current = $this->current_status();
-		$views   = [
-			'all' => $this->view_link( '', __( 'All', 'woocommerce-subscriptions-lite' ), (int) array_sum( $counts ), '' === $current ),
-		];
+		$labels  = [ '' => __( 'All', 'woocommerce-subscriptions-lite' ) ] + SubscriptionStatuses::get_labels();
+		$views   = [];
 
-		foreach ( ContractStatus::get_all() as $status ) {
-			$views[ $status ] = $this->view_link(
-				$status,
-				StatusLabels::contract_label( $status ),
-				isset( $counts[ $status ] ) ? (int) $counts[ $status ] : 0,
-				$status === $current
-			);
+		foreach ( $labels as $view => $label ) {
+			$statuses = self::get_view_statuses( $view );
+			$count    = array_sum( array_intersect_key( $counts, array_flip( $statuses ) ) );
+
+			$views[ '' === $view ? 'all' : $view ] = $this->view_link( $view, $label, $count, $view === $current );
 		}
 
 		return $views;
+	}
+
+	/**
+	 * The same statuses filter the rows, pagination total and global view count.
+	 *
+	 * @param string $view Visible view key, or an empty string for All.
+	 * @return string[]
+	 */
+	private static function get_view_statuses( string $view ): array {
+		if ( '' === $view ) {
+			return array_keys( SubscriptionStatuses::get_labels() );
+		}
+
+		if ( ContractStatus::ACTIVE === $view ) {
+			return [ ContractStatus::ACTIVE, ContractStatus::PENDING_CANCELLATION ];
+		}
+
+		return [ $view ];
 	}
 
 	/**
@@ -233,9 +247,9 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 */
 	public function current_status(): string {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- read-only list filter.
-		$status = isset( $_GET['status'] ) ? sanitize_key( wp_unslash( (string) $_GET['status'] ) ) : '';
+		$status = isset( $_GET['status'] ) && is_string( $_GET['status'] ) ? sanitize_key( wp_unslash( $_GET['status'] ) ) : '';
 
-		return ContractStatus::is_registered( $status ) ? $status : '';
+		return isset( SubscriptionStatuses::get_labels()[ $status ] ) ? $status : '';
 	}
 
 	/**
@@ -407,7 +421,7 @@ final class SubscriptionsListTable extends WP_List_Table {
 	 * @param ContractView $item Current row.
 	 */
 	public function column_next_payment( $item ): string {
-		return esc_html( Formatting::date( $item->get_next_payment_gmt() ) );
+		return esc_html( Formatting::get_next_payment_date( $item ) );
 	}
 
 	/**
@@ -421,12 +435,13 @@ final class SubscriptionsListTable extends WP_List_Table {
 
 	/**
 	 * Native hover row-actions under the primary (Subscription) column: Renew now /
-	 * Cancel where the status allows. The subscription number itself links to the
-	 * detail view, so there is no separate "View" action - matching the orders list.
+	 * Suspend / Cancel where the status allows. The subscription number itself links
+	 * to the detail view, so there is no separate "View" action - matching the orders
+	 * list.
 	 *
-	 * The state-mutating actions are POST forms (see {@see PageController::action_form()})
-	 * so no nonce rides in the URL; they render inside the table cell, never inside
-	 * the search GET form, which sits above and closes before the table.
+	 * The state-mutating actions are POST forms (see {@see PageController}) so no nonce
+	 * rides in the URL; they render inside the table cell, never inside the search GET
+	 * form, which sits above and closes before the table.
 	 *
 	 * @param ContractView $item        Current row.
 	 * @param string       $column_name Column being rendered.
@@ -442,35 +457,20 @@ final class SubscriptionsListTable extends WP_List_Table {
 
 	/**
 	 * The status-gated row actions for a subscription, keyed by action slug so
-	 * `WP_List_Table::row_actions()` renders them "Renew now | Cancel".
+	 * `WP_List_Table::row_actions()` renders them "Suspend | Cancel".
 	 *
 	 * @param ContractView $item Current row.
 	 * @return array<string, string> Action slug => markup.
 	 */
 	private function row_action_links( $item ): array {
-		$id      = (int) $item->get_id();
-		$status  = $item->get_status();
-		$actions = [];
+		$actions = [
+			'renew'   => ContractStatus::PAST_DUE === $item->get_status() ? PageController::get_renewal_form( $item ) : '',
+			'suspend' => PageController::get_suspend_form( $item ),
+			'cancel'  => PageController::get_cancel_form( $item ),
+		];
 
-		if ( RenewalProcessor::can_renew_now( $item ) ) {
-			$actions['renew'] = PageController::action_form(
-				PageController::ACTION_RENEW_NOW,
-				$id,
-				__( 'Renew now', 'woocommerce-subscriptions-lite' )
-			);
-		}
-
-		if ( Package::EXTENSION_SLUG === $item->get_extension_slug() && Cancellation::can_cancel( $status ) ) {
-			$actions['cancel'] = PageController::action_form(
-				PageController::ACTION_CANCEL,
-				$id,
-				__( 'Cancel', 'woocommerce-subscriptions-lite' ),
-				'button-link wc-subs-lite-cancel-link',
-				__( 'Cancel this subscription immediately? This cannot be undone.', 'woocommerce-subscriptions-lite' )
-			);
-		}
-
-		return $actions;
+		// A form is '' when its action is not offered.
+		return array_filter( $actions );
 	}
 
 	/**

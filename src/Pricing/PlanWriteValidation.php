@@ -6,13 +6,10 @@
  * Hooks the engine's plan validation action, which fires before every plan
  * create and update (PHP facade or REST) with an error collector and a view of
  * the would-be plan. Only Lite-owned plans are checked: the billing payload must be
- * billable ({@see BillingTerms::validate()}), and the pricing terms (`policies`,
- * `one_time_fees`; other keys are ignored) are validated. Billing is checked on
- * every create, on every write that leaves the plan active, and on any write that
- * changes the stored billing payload, whatever the status (an archived plan still
- * prices the carts that carry it). Only a write to a plan that is not
- * active and keeps its stored billing skips it, so a plan with unusable stored
- * billing can still be archived; restoring it checks billing again. Each problem is
+ * valid ({@see BillingTerms::validate()}), and the pricing terms (`discount`) must
+ * have the canonical shape ({@see PricingTerms::validate()}): in both, keys the shape
+ * does not define are refused. Billing is checked on
+ * every create and update. Each problem is
  * added to the collector with an engine error code, a translated field-free message
  * and `field` (dot path, such as `billing_policy.max_cycles`) / `params` data, so the
  * engine's plans route reports it under that field and its request arg. The engine
@@ -26,9 +23,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Pricing;
 
-use Automattic\WooCommerce\SubscriptionsEngine\Api\Plans;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\PlanView;
-use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\PlanStatus;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use WP_Error;
 
@@ -58,9 +53,7 @@ final class PlanWriteValidation {
 			return;
 		}
 
-		if ( $this->billing_needs_validation( $plan ) ) {
-			$errors->merge_from( BillingTerms::validate( $plan->get_billing_policy() ) );
-		}
+		$errors->merge_from( BillingTerms::validate( $plan->get_billing_policy() ) );
 
 		$pricing_policy = $plan->get_pricing_policy();
 		if ( null === $pricing_policy ) {
@@ -68,21 +61,5 @@ final class PlanWriteValidation {
 		}
 
 		$errors->merge_from( PricingTerms::validate( $pricing_policy ) );
-	}
-
-	/**
-	 * Whether the write must pass the billing check: a create, an active plan, or a
-	 * billing payload that differs from the stored one.
-	 *
-	 * @param PlanView $plan View of the plan about to be written.
-	 */
-	private function billing_needs_validation( PlanView $plan ): bool {
-		if ( 0 === $plan->get_id() || PlanStatus::ACTIVE === $plan->get_status() ) {
-			return true;
-		}
-
-		$stored = Plans::get( $plan->get_id() );
-
-		return null === $stored || $stored->get_billing_policy() !== $plan->get_billing_policy();
 	}
 }

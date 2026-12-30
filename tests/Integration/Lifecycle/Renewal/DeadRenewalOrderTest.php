@@ -18,9 +18,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Core\Entity\CycleStatus;
 use Automattic\WooCommerce\SubscriptionsEngine\Integration\Storage\SchemaInstaller;
 use Automattic\WooCommerce\SubscriptionsLite\CustomerPortal\EngineDataProvider;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\History;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\HoldAnchor;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\LifecycleNotAllowedException;
-use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Reactivation;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\Settlement;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use Automattic\WooCommerce\Utilities\OrderUtil;
@@ -69,31 +66,21 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 				'cycle_status' => $cycle_status,
 			]
 		);
-		if ( ContractStatus::ON_HOLD === $status ) {
-			// Held for the renewal payment, not by the customer: no hold anchor.
-			$this->store_hold_anchor( $contract_id, null );
-		}
 
 		return [ $contract_id, $customer_id, $order ];
 	}
 
-	public function test_a_cancelled_failed_renewal_order_keeps_the_contract_on_hold_and_renew_now_replaces_it(): void {
-		[ $contract_id, $customer_id, $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
+	public function test_a_cancelled_failed_renewal_order_keeps_the_contract_past_due_and_renew_now_replaces_it(): void {
+		[ $contract_id, $customer_id, $order ] = $this->seed( ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED );
 
 		$order->update_status( 'cancelled' );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 		$detail = ( new EngineDataProvider() )->get_contract( $contract_id, $customer_id );
 		$this->assertNotNull( $detail );
 		$this->assertTrue( $detail['has_unpaid_renewal'], 'The renewal is still owed.' );
 		$this->assertSame( '', $detail['unpaid_order_pay_url'], 'A cancelled order offers no pay link.' );
-		try {
-			( new Reactivation() )->reactivate( $contract_id );
-			$this->fail( 'A dead order must not reactivate the contract for free.' );
-		} catch ( LifecycleNotAllowedException $e ) {
-			$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
-		}
 
 		$this->support_engine_charges( 'cod' );
 		$result = $this->renew_now_as_admin( $contract_id );
@@ -115,7 +102,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	 * @return array{0: int, 1: WC_Order, 2: int} Contract id, replaced order, replacement order id.
 	 */
 	private function replace_a_cancelled_renewal( string $outcome ): array {
-		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED );
 		$order->update_status( 'cancelled' );
 		$this->support_engine_charges( 'cod', $outcome );
 		$this->renew_now_as_admin( $contract_id );
@@ -130,7 +117,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	 * still has the dead order, so a late payment of it settles the renewal.
 	 */
 	public function test_a_dead_order_whose_replacement_lost_the_link_still_bills_its_cycle(): void {
-		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED );
 		$order->update_status( OrderStatus::CANCELLED );
 		$this->support_engine_charges( 'cod' );
 		$cycles = SchemaInstaller::get_table_name( SchemaInstaller::TABLE_CYCLES );
@@ -175,7 +162,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 
 		$this->assertEquals( $before, $this->head( $contract_id ), 'The renewal is untouched.' );
 		$this->assertSame( $status, wc_get_order( $replacement_id )->get_status(), 'The replacement is untouched.' );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 		$this->assert_flagged_once( $order, sprintf( 'Refund this payment, or keep it and mark order #%d as paid.', $replacement_id ) );
 		$this->assert_lock_released( $contract_id );
 
@@ -264,7 +251,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_customers_cannot_cancel_a_renewal_order_from_my_account(): void {
-		[ , $customer_id, $order ] = $this->seed( ContractStatus::ON_HOLD, OrderStatus::FAILED, CycleStatus::FAILED );
+		[ , $customer_id, $order ] = $this->seed( ContractStatus::PAST_DUE, OrderStatus::FAILED, CycleStatus::FAILED );
 		$plain                     = wc_create_order( [ 'customer_id' => $customer_id ] );
 		$plain->set_total( '10' );
 		$plain->save();
@@ -296,7 +283,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_a_trashed_manual_renewal_order_fails_its_cycle(): void {
-		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, 'pending', CycleStatus::PENDING );
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::PAST_DUE, 'pending', CycleStatus::PENDING );
 
 		$order_id = $order->get_id();
 		$order->delete();
@@ -306,7 +293,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$this->assertSame( Settlement::REASON_ORDER_CANCELLED, $head->get_reason() );
 		$this->assertSame( $order_id, $head->get_order_id() );
 		$this->assertSame( 'trash', wc_get_order( $order_id )->get_status(), 'The order was trashed, not deleted.' );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 		$this->assert_lock_released( $contract_id );
 	}
 
@@ -318,7 +305,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$head = $this->head( $contract_id );
 		$this->assertSame( CycleStatus::FAILED, $head->get_status() );
 		$this->assertSame( Settlement::REASON_ORDER_CANCELLED, $head->get_reason() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_an_unpaid_renewal_order_trashed_from_the_legacy_posts_screen_fails_its_cycle(): void {
@@ -330,7 +317,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		wp_trash_post( $order->get_id() );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_a_deleted_paid_renewal_order_changes_nothing(): void {
@@ -342,14 +329,41 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
 	}
 
-	public function test_a_cancelled_async_renewal_order_holds_an_active_contract(): void {
+	public function test_deleting_an_older_order_does_not_stop_the_current_schedule(): void {
+		[ $contract_id, $customer_id, $order ] = $this->seed( ContractStatus::ACTIVE, OrderStatus::PENDING, CycleStatus::PENDING );
+		$before                                = $this->get_contract( $contract_id );
+		$this->create_renewal_order( $contract_id, $customer_id );
+
+		$order->delete( true );
+
+		$cycles = Contracts::get_cycles( $contract_id );
+		$this->assertSame( CycleStatus::BILLED, $cycles[0]->get_status() );
+		$this->assertSame( CycleStatus::FAILED, $cycles[1]->get_status() );
+		$contract = $this->get_contract( $contract_id );
+		$this->assertSame( ContractStatus::ACTIVE, $contract->get_status() );
+		$this->assertSame( $before->get_next_payment_gmt(), $contract->get_next_payment_gmt() );
+		$this->assertSame( $before->get_last_attempt_gmt(), $contract->get_last_attempt_gmt() );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_PAST_DUE ) );
+	}
+
+	public function test_removing_the_current_order_does_not_override_suspension(): void {
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::SUSPENDED, OrderStatus::PENDING, CycleStatus::PENDING );
+
+		$order->delete( true );
+
+		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::SUSPENDED, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( [], $this->get_history( $contract_id, History::TYPE_PAST_DUE ) );
+	}
+
+	public function test_a_cancelled_async_renewal_order_makes_an_active_contract_past_due(): void {
 		[ $contract_id, , $order ] = $this->seed( ContractStatus::ACTIVE, 'on-hold', CycleStatus::PROCESSING );
 
 		$order->update_status( 'cancelled' );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 		$contract = $this->get_contract( $contract_id );
-		$this->assertSame( ContractStatus::ON_HOLD, $contract->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $contract->get_status() );
 		$this->assertNull( $contract->get_next_payment_gmt() );
 	}
 
@@ -363,7 +377,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_paying_a_restored_order_settles_the_failed_cycle(): void {
-		[ $contract_id, , $order ] = $this->seed( ContractStatus::ON_HOLD, 'pending', CycleStatus::PENDING );
+		[ $contract_id, , $order ] = $this->seed( ContractStatus::PAST_DUE, 'pending', CycleStatus::PENDING );
 		$order->update_status( 'cancelled' );
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
 
@@ -493,7 +507,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		do_action( 'woocommerce_subscriptions_lite_settle_order', $order_id, false );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_a_deleted_renewal_order_whose_lookup_fails_fails_its_cycle_on_the_retry(): void {
@@ -510,7 +524,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		$head = $this->head( $contract_id );
 		$this->assertSame( CycleStatus::FAILED, $head->get_status() );
 		$this->assertSame( Settlement::REASON_ORDER_CANCELLED, $head->get_reason() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_a_deleted_renewal_order_whose_retry_fails_too_is_given_up_with_an_error(): void {
@@ -545,7 +559,7 @@ final class DeadRenewalOrderTest extends LiteIntegrationTestCase {
 		do_action( 'woocommerce_subscriptions_lite_settle_order', $order->get_id(), false );
 
 		$this->assertSame( CycleStatus::FAILED, $this->head( $contract_id )->get_status() );
-		$this->assertSame( ContractStatus::ON_HOLD, $this->get_contract( $contract_id )->get_status() );
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status() );
 	}
 
 	public function test_a_removed_renewal_order_whose_retry_cannot_be_scheduled_is_logged_and_noted(): void {

@@ -4,9 +4,9 @@
  *
  * The order carries the contract's recurring lines, addresses and payment method, the
  * gateway data of the origin order (its meta minus per-order keys, and its payment
- * tokens) so the gateway can charge it off-session, and BOGO bonus units for the cycle.
- * The total is the contract's billing total. The order is returned as a saved draft: the
- * caller links it to the cycle first and only then makes it a live pending order.
+ * tokens) so the gateway can charge it off-session. The total is the contract's billing
+ * total. The order is returned as a saved draft: the caller links it to the cycle first
+ * and only then makes it a live pending order.
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal
  */
@@ -20,9 +20,6 @@ use Automattic\WooCommerce\SubscriptionsEngine\Api\View\ContractView;
 use Automattic\WooCommerce\SubscriptionsEngine\Api\View\CycleView;
 use Automattic\WooCommerce\SubscriptionsLite\Contracts\AddressFields;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\Plans\ContractTerms;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PriceCalculator;
-use Automattic\WooCommerce\SubscriptionsLite\Pricing\PricingTerms;
 use Throwable;
 use WC_Meta_Data;
 use WC_Order;
@@ -75,12 +72,11 @@ final class RenewalOrderBuilder {
 	/**
 	 * Build the draft renewal order for `$cycle` of `$contract`.
 	 *
-	 * @param ContractView                     $contract     The contract being renewed (read with its items and addresses).
-	 * @param CycleView                        $cycle        The cycle the order bills.
-	 * @param array<int, array<string, mixed>> $billed_items The items the cycle bills ({@see self::get_billed_items()}).
+	 * @param ContractView $contract The contract being renewed (read with its items and addresses).
+	 * @param CycleView    $cycle    The cycle the order bills (its currency).
 	 * @return WC_Order|null The saved `checkout-draft` order; null when it could not be built (logged).
 	 */
-	public function build( ContractView $contract, CycleView $cycle, array $billed_items ): ?WC_Order {
+	public function build( ContractView $contract, CycleView $cycle ): ?WC_Order {
 		$contract_id = $contract->get_id();
 		$order       = wc_create_order(
 			[
@@ -100,7 +96,7 @@ final class RenewalOrderBuilder {
 			$order->set_payment_method( (string) $contract->get_payment_method() );
 			$order->set_payment_method_title( (string) $contract->get_payment_method_title() );
 			$this->set_addresses( $order, $contract );
-			$this->add_lines( $order, $billed_items );
+			$this->add_lines( $order, $contract );
 			$order->set_total( $contract->get_billing_total() );
 			$this->copy_gateway_data( $order, $contract );
 			$order->save();
@@ -132,40 +128,13 @@ final class RenewalOrderBuilder {
 	}
 
 	/**
-	 * The contract's item rows with the quantity the cycle's order bills: BOGO bonus units of the
-	 * contract's saved terms are added to it (money-neutral: the amounts stay the contract's).
+	 * Add one product line per contract item, at its stored quantity.
 	 *
-	 * @param ContractView $contract The contract (read with its items).
-	 * @param CycleView    $cycle    The cycle being billed.
-	 * @return array<int, array<string, mixed>>
+	 * @param WC_Order     $order    The renewal order.
+	 * @param ContractView $contract The contract.
 	 */
-	public function get_billed_items( ContractView $contract, CycleView $cycle ): array {
-		$items = $contract->get_items() ?? [];
-		$terms = ContractTerms::get_pricing_terms_for( $contract );
-		if ( null === $terms || ! $terms->has_type( PricingTerms::TYPE_BOGO ) ) {
-			return $items;
-		}
-
-		$calculator = new PriceCalculator( $terms );
-		foreach ( $items as $index => $item ) {
-			$quantity = (float) self::item_string( $item, 'quantity' );
-			$bonus    = $calculator->bonus_quantity( $quantity, (int) $cycle->get_count() );
-			if ( $bonus > 0 ) {
-				$items[ $index ]['quantity'] = $quantity + $bonus;
-			}
-		}
-
-		return $items;
-	}
-
-	/**
-	 * Add one product line per billed item.
-	 *
-	 * @param WC_Order                         $order        The renewal order.
-	 * @param array<int, array<string, mixed>> $billed_items The items the cycle bills.
-	 */
-	private function add_lines( WC_Order $order, array $billed_items ): void {
-		foreach ( $billed_items as $item ) {
+	private function add_lines( WC_Order $order, ContractView $contract ): void {
+		foreach ( $contract->get_items() ?? [] as $item ) {
 			$line = new WC_Order_Item_Product();
 			$line->set_name( self::item_string( $item, 'item_name' ) );
 			$line->set_product_id( self::item_int( $item, 'product_id' ) );

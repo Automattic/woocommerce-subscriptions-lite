@@ -3,7 +3,7 @@
  * PlanOrderController - REST route that saves Lite's plan display order.
  *
  * `POST wc/v3/subscriptions-lite/plans/reorder` with `{ ids: [ ... ] }` writes
- * the {@see PlanOrder} option. Every id must be a Lite-owned plan (any status);
+ * the {@see PlanOrder} option. Every id must be an existing Lite-owned plan;
  * the response echoes the saved ids, and plans that cannot be read answer a 500.
  * The engine's plans REST carries no order.
  *
