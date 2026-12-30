@@ -74,6 +74,13 @@ list whenever a diff introduces a predicate a view consults.
   compare the copy and the shown hash with the current plan, and `Checkout\OrderItemPlan` saves
   the copy on the order line, the only terms `Checkout\ContractCreationHandler` reads. The order
   payment page charges the order's saved terms and is not checked.
+- **Agreement checkbox.** Views: `Checkout\ClassicTermsAgreement` and
+  `Checkout\Blocks\TermsAgreementBlock` show it when `TermsAgreement\AgreementCheckboxSetting::is_enabled()`
+  and the cart has a subscription. Sinks: `refuse_classic_checkout()` and `refuse_store_api_checkout()`
+  in `Checkout\AgreementCheck`. They deliberately do not repeat the views' rule: they go by what the
+  page sent (`_wcsl_agreement_checkbox`, or `checkbox_checked` in the Store API) and refuse only "shown
+  and not ticked". A missing value is accepted, because the page did not show the checkbox: a hidden
+  block, or a theme's older template. Reading the setting there would refuse those orders.
 - **Merchant actions.** Trace `Admin\SubscriptionsListTable` and `Admin\MetaBoxes\Actions`
   through `Admin\RowActionController`. Both screens take their controls from the
   `Admin\PageController::get_*_form()` methods.

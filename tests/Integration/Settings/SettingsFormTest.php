@@ -23,9 +23,10 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 
 	private const FIELDS_MODULE_ID = 'woocommerce-subscriptions-lite/settings-fields';
 
-	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'renewal_line' ];
+	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'agreement_checkbox_label', 'renewal_line' ];
 
-	private const TERMS_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'order_button_text', 'renewal_line' ];
+	// The children of the terms agreement card, in order.
+	private const TERMS_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_checkbox', 'agreement_sentence', 'agreement_checkbox_label', 'order_button_text', 'renewal_line' ];
 
 	public function set_up(): void {
 		parent::set_up();
@@ -88,7 +89,18 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertStringNotContainsString( '[order_button]', $fields['cancellation_instructions']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['disclosure']['description'] );
 		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_sentence']['description'] );
+		$this->assertStringContainsString( '[order_button], [cancellation_instructions],', $fields['agreement_checkbox_label']['description'] );
 		$this->assertStringContainsString( 'Placeholders: [cancellation_instructions], ', $fields['renewal_line']['description'], 'The product page has no order button.' );
+	}
+
+	public function test_the_agreement_checkbox_is_a_toggle_that_says_the_terms_show_either_way(): void {
+		$fields = array_column( wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), null, 'id' );
+		$toggle = $fields['agreement_checkbox'];
+
+		$this->assertSame( 'boolean', $toggle['type'] );
+		$this->assertSame( 'toggle', $toggle['Edit'] );
+		$this->assertNotEmpty( $toggle['label'] );
+		$this->assertStringContainsString( 'shown at checkout either way', $toggle['description'] );
 	}
 
 	public function test_the_order_button_box_shows_the_default_label_while_empty(): void {

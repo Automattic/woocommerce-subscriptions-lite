@@ -16,6 +16,7 @@ module.exports = [
 			'import/core-modules': [
 				'@woocommerce/block-data',
 				'@woocommerce/blocks-checkout',
+				'@woocommerce/blocks-components',
 				'@woocommerce/blocks-registry',
 				'@woocommerce/price-format',
 				'@woocommerce/settings',

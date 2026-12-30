@@ -70,10 +70,25 @@ describe( 'fieldParts', () => {
 			'cancellation_instructions',
 			'disclosure',
 			'agreement_sentence',
+			'agreement_checkbox_label',
 			'renewal_line',
 		].forEach( ( id ) =>
 			expect( fieldParts[ id ].Edit ).toBe( TextWithReset )
 		);
+	} );
+
+	it( 'shows the text in use for the toggle, as edited', () => {
+		const getVisible = ( settings ) =>
+			[ 'agreement_sentence', 'agreement_checkbox_label' ].filter(
+				( id ) => fieldParts[ id ].isVisible( settings )
+			);
+
+		expect( getVisible( { agreement_checkbox: false } ) ).toEqual( [
+			'agreement_sentence',
+		] );
+		expect( getVisible( { agreement_checkbox: true } ) ).toEqual( [
+			'agreement_checkbox_label',
+		] );
 	} );
 
 	it( 'shows the warning only when the record has one', () => {

@@ -12,14 +12,15 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Checkout;
 use WC_Cart;
 use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSetting;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Prints the disclosure and the agreement sentence above the order button. WooCommerce prints
- * this part of the checkout again when the cart changes.
+ * Prints the disclosure, with the agreement checkbox or the agreement sentence, above the order
+ * button. WooCommerce prints this part of the checkout again when the cart changes.
  */
 final class ClassicTermsAgreement {
 
@@ -52,20 +53,25 @@ final class ClassicTermsAgreement {
 		// The script updates the label in this element.
 		$order_button_html = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( $order_button_label ) . '</span>';
 		$texts             = [
-			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
-			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+			'disclosure'               => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
+			// Passed with the checkbox too: a theme's older copy of the template prints only the sentence.
+			'agreement_sentence'       => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+			'agreement_checkbox_label' => AgreementCheckboxSetting::is_enabled() ? TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL ) : '',
 		];
 
 		wc_get_template(
 			self::TEMPLATE,
-			str_replace( '[order_button]', $order_button_html, $texts ),
+			str_replace( '[order_button]', $order_button_html, $texts ) + [
+				'agreement_checkbox_field' => AgreementCheck::CHECKBOX_FIELD,
+				'agreement_checkbox_id'    => AgreementCheck::CHECKBOX_ID,
+			],
 			'',
 			Package::get_path() . '/templates/'
 		);
 	}
 
 	/**
-	 * Load the script that keeps the button's label in the texts up to date.
+	 * Load the script that keeps the button's label in the texts up to date, and the shopper's tick.
 	 */
 	private static function enqueue_script(): void {
 		$asset = Package::get_build_asset( 'scripts/classic-checkout' );

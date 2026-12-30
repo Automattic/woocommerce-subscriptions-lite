@@ -15,6 +15,14 @@ export const fieldParts = {
 	plans: { Edit: PlanManager },
 	cancellation_instructions: { Edit: TextWithReset },
 	disclosure: { Edit: TextWithReset },
-	agreement_sentence: { Edit: TextWithReset },
+	// The one in use, by the toggle as edited, before it is saved.
+	agreement_sentence: {
+		Edit: TextWithReset,
+		isVisible: ( settings ) => ! settings.agreement_checkbox,
+	},
+	agreement_checkbox_label: {
+		Edit: TextWithReset,
+		isVisible: ( settings ) => settings.agreement_checkbox,
+	},
 	renewal_line: { Edit: TextWithReset },
 };

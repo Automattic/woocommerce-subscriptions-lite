@@ -59,9 +59,11 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 					'id'                        => 'general',
 					'renewal_gateway_notice'    => '',
 					'default_texts'             => $defaults,
+					'agreement_checkbox'        => false,
 					'cancellation_instructions' => $defaults['cancellation_instructions'],
 					'disclosure'                => $defaults['disclosure'],
 					'agreement_sentence'        => $defaults['agreement_sentence'],
+					'agreement_checkbox_label'  => $defaults['agreement_checkbox_label'],
 					'order_button_text'         => '',
 					'renewal_line'              => $defaults['renewal_line'],
 				],
@@ -142,6 +144,35 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'rest_invalid_param', $response->get_data()['code'] );
 		$this->assertSame( 'rest_too_long', $response->get_data()['data']['details']['disclosure']['code'] );
 		$this->assertSame( $longest, get_option( 'woocommerce_subscriptions_lite_disclosure' ) );
+	}
+
+	public function test_the_agreement_checkbox_is_saved_and_leaves_the_texts_alone(): void {
+		$this->save_settings_as( 'administrator', [ 'agreement_sentence' => 'Edited' ] );
+
+		$response = $this->save_settings_as( 'shop_manager', [ 'agreement_checkbox' => true ] );
+
+		$this->assertSame( 200, $response->get_status() );
+		$this->assertTrue( $response->get_data()['agreement_checkbox'] );
+		$this->assertSame( 'Edited', $response->get_data()['agreement_sentence'], 'The text that is not shown keeps its wording.' );
+		$this->assertFalse( get_option( 'woocommerce_subscriptions_lite_agreement_checkbox_label' ) );
+
+		$record = $this->save_settings_as( 'administrator', [ 'agreement_checkbox_label' => 'I agree' ] )->get_data();
+		$this->assertTrue( $record['agreement_checkbox'], 'A request without the setting leaves it alone.' );
+		$this->assertSame( 'I agree', $record['agreement_checkbox_label'] );
+
+		$record = $this->save_settings_as( 'administrator', [ 'agreement_checkbox' => false ] )->get_data();
+		$this->assertFalse( $record['agreement_checkbox'] );
+		$this->assertSame( 'I agree', $record['agreement_checkbox_label'], 'The text that is not shown keeps its wording.' );
+		$this->assertFalse( $this->get_settings_as( 'administrator' )->get_data()['agreement_checkbox'] );
+	}
+
+	public function test_an_agreement_checkbox_value_that_is_not_a_boolean_is_refused(): void {
+		foreach ( [ 'maybe', null, [ true ] ] as $value ) {
+			$response = $this->save_settings_as( 'administrator', [ 'agreement_checkbox' => $value ] );
+
+			$this->assertSame( 400, $response->get_status(), (string) wp_json_encode( $value ) );
+		}
+		$this->assertFalse( get_option( 'woocommerce_subscriptions_lite_agreement_checkbox' ) );
 	}
 
 	public function test_other_users_are_refused(): void {

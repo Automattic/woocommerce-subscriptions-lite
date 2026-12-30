@@ -12,6 +12,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks;
 use Automattic\WooCommerce\Blocks\Integrations\IntegrationInterface;
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderButtonText;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSetting;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use WP_Block_Type_Registry;
@@ -19,11 +20,18 @@ use WP_Block_Type_Registry;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Shows the disclosure and the agreement sentence in the block checkout, and gives the order button
- * the merchant's text. WordPress adds the block before "Actions" on pages saved without it
- * (`blockHooks` in block.json); the editor script adds it to a Checkout block added in the editor.
+ * Shows the disclosure, with the agreement checkbox or the agreement sentence, in the block
+ * checkout, and gives the order button the merchant's text. WordPress adds the block before
+ * "Actions" on pages saved without it (`blockHooks` in block.json); the editor script adds it to a
+ * Checkout block added in the editor.
  */
 final class TermsAgreementBlock implements IntegrationInterface {
+
+	/**
+	 * Name of the integration, and namespace of the block's data in the checkout request. The
+	 * scripts repeat it.
+	 */
+	public const INTEGRATION_NAME = 'woocommerce-subscriptions-lite-terms-agreement';
 
 	private const BLOCK_NAME = 'woocommerce-subscriptions-lite/terms-agreement';
 
@@ -46,7 +54,7 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	 * Integration name. The scripts read the data under it.
 	 */
 	public function get_name(): string {
-		return 'woocommerce-subscriptions-lite-terms-agreement';
+		return self::INTEGRATION_NAME;
 	}
 
 	/**
@@ -116,16 +124,18 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Texts for the scripts: the first two as safe HTML, with `[order_button]` left for the scripts;
-	 * the order button's as plain text, empty when the button keeps the store's label.
+	 * Texts for the scripts. The order button's is plain text, empty when the button keeps the store's
+	 * label. The others are safe HTML, with `[order_button]` left for the scripts; the checkbox label
+	 * is empty when the setting is off.
 	 *
 	 * @return array<string, string>
 	 */
 	public function get_script_data(): array {
 		return [
-			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
-			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
-			'order_button_text'  => OrderButtonText::get_merchant_text(),
+			'disclosure'               => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
+			'agreement_sentence'       => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+			'agreement_checkbox_label' => AgreementCheckboxSetting::is_enabled() ? TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL ) : '',
+			'order_button_text'        => OrderButtonText::get_merchant_text(),
 		];
 	}
 }

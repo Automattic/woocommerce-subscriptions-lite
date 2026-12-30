@@ -11,6 +11,7 @@ namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout\Bl
 
 use Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks\TermsAgreementBlock;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSetting;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
 use WP_Block_Type_Registry;
 use WP_REST_Request;
@@ -129,17 +130,34 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 		$this->assertArrayNotHasKey( 'default', $block_type->attributes['lock'] ?? [] );
 	}
 
-	public function test_the_scripts_get_the_texts_as_safe_html(): void {
+	public function test_the_scripts_get_the_texts_as_safe_html_and_no_checkbox_label_with_the_setting_off(): void {
 		update_option( 'woocommerce_subscriptions_lite_disclosure', '<strong onclick="alert(1)">Renews.</strong>' );
 		$block = new TermsAgreementBlock();
 
 		$this->assertSame(
 			[
-				'disclosure'         => '<strong>Renews.</strong>',
-				'agreement_sentence' => 'By selecting [order_button], you expressly agree to these charges.',
-				'order_button_text'  => '',
+				'disclosure'               => '<strong>Renews.</strong>',
+				'agreement_sentence'       => 'By selecting [order_button], you expressly agree to these charges.',
+				'agreement_checkbox_label' => '',
+				'order_button_text'        => '',
 			],
 			$block->get_script_data()
+		);
+	}
+
+	public function test_the_scripts_get_the_checkbox_label_with_the_setting_on(): void {
+		AgreementCheckboxSetting::set_enabled( true );
+		update_option( 'woocommerce_subscriptions_lite_disclosure', 'Renews.' );
+		update_option( 'woocommerce_subscriptions_lite_agreement_checkbox_label', '<strong onclick="alert(1)">I agree</strong>: [order_button].' );
+
+		$this->assertSame(
+			[
+				'disclosure'               => 'Renews.',
+				'agreement_sentence'       => 'By selecting [order_button], you expressly agree to these charges.',
+				'agreement_checkbox_label' => '<strong>I agree</strong>: [order_button].',
+				'order_button_text'        => '',
+			],
+			( new TermsAgreementBlock() )->get_script_data()
 		);
 	}
 
@@ -185,6 +203,13 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 		$this->assertContains( 'wc-blocks-checkout', wp_scripts()->registered[ $checkout_script ]->deps );
 		$this->assertContains( 'wc-settings', wp_scripts()->registered[ $checkout_script ]->deps );
 		$this->assertContains( 'wc-settings', wp_scripts()->registered[ $editor_script ]->deps );
+		foreach ( [ $checkout_script, $editor_script ] as $handle ) {
+			$dependencies = wp_scripts()->registered[ $handle ]->deps;
+			$this->assertContains( 'wc-blocks-components', $dependencies );
+			foreach ( $dependencies as $dependency ) {
+				$this->assertTrue( wp_script_is( $dependency, 'registered' ), "$dependency is registered; an unknown one keeps the checkout from loading." );
+			}
+		}
 		// In the footer. For a script in the header, WooCommerce logs a warning on every page.
 		$this->assertSame( 1, wp_scripts()->get_data( $checkout_script, 'group' ) );
 		$this->assertSame( 1, wp_scripts()->get_data( $editor_script, 'group' ) );

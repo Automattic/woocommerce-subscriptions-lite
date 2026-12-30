@@ -758,12 +758,32 @@ abstract class LiteIntegrationTestCase extends WP_UnitTestCase {
 	}
 
 	/**
+	 * Log in a new customer who can check out with cash on delivery, and make a virtual product on
+	 * a plan for them.
+	 *
+	 * @return array{0: int, 1: int} Product id, plan id.
+	 */
+	protected function prepare_checkout_on_plan(): array {
+		$this->enable_only_gateways( [ 'cod' ] );
+		$this->support_engine_charges( 'cod' );
+		wp_set_current_user( $this->create_customer() );
+
+		[ $product_id, $plan_id ] = $this->make_product_on_plan();
+		$this->make_virtual( $product_id );
+
+		return [ $product_id, $plan_id ];
+	}
+
+	/**
 	 * Submit the classic checkout form as its AJAX request does, paying by cash on delivery.
 	 *
 	 * @param array<string, mixed> $fields More posted fields.
 	 * @return array<string, mixed> The JSON response.
 	 */
 	protected function submit_classic_checkout( array $fields = [] ): array {
+		// WooCommerce keeps the fields an earlier test built, with that test's required state.
+		WC()->checkout()->checkout_fields = null;
+
 		// phpcs:disable WordPress.Security.NonceVerification -- The test builds the request; checkout verifies its nonce.
 		$post_before    = $_POST;
 		$request_before = $_REQUEST;

@@ -5,7 +5,7 @@
 	"version": "0.0.1-dev",
 	"title": "Subscription terms",
 	"category": "woocommerce",
-	"description": "Shows the subscription disclosure and the agreement sentence when the cart contains a subscription.",
+	"description": "Shows the subscription disclosure, with the agreement sentence or the agreement checkbox, when the cart contains a subscription.",
 	"textdomain": "woocommerce-subscriptions-lite",
 	"parent": [ "woocommerce/checkout-fields-block" ],
 	"blockHooks": {

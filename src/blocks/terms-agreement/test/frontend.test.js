@@ -12,9 +12,20 @@ import {
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
+let mockCheckboxLabel = '';
+let mockIsDisplayed = true;
+const mockSetElement = jest.fn();
 let mockOrderButtonText = '';
 
 jest.mock( '../style.scss', () => ( {} ) );
+jest.mock( '../agreement-checkbox', () => ( {
+	AgreementCheckbox: ( { label } ) => (
+		<div className="checkbox">{ label }</div>
+	),
+} ) );
+jest.mock( '../use-is-displayed', () => ( {
+	useIsDisplayed: () => [ mockSetElement, mockIsDisplayed ],
+} ) );
 jest.mock( '../use-order-button-label', () => ( {
 	useOrderButtonLabel: () => '<b>Pay</b> $& go',
 } ) );
@@ -36,6 +47,7 @@ jest.mock(
 						'[order_button] renews. <a href="/account">Cancel</a>.',
 					agreement_sentence:
 						'By selecting [order_button], you agree. [order_button]!',
+					agreement_checkbox_label: mockCheckboxLabel,
 					order_button_text: mockOrderButtonText,
 				},
 			} )[ name ],
@@ -58,11 +70,16 @@ describe( 'terms agreement block', () => {
 		);
 
 	beforeEach( () => {
+		mockSetElement.mockClear();
 		container = document.createElement( 'div' );
 		root = createRoot( container );
 	} );
 
-	afterEach( () => act( () => root.unmount() ) );
+	afterEach( () => {
+		act( () => root.unmount() );
+		mockCheckboxLabel = '';
+		mockIsDisplayed = true;
+	} );
 
 	it( 'is a block of the main column of the checkout', () => {
 		expect( metadata.name ).toBe(
@@ -87,6 +104,32 @@ describe( 'terms agreement block', () => {
 		expect( sentence.textContent ).toBe(
 			'By selecting <b>Pay</b> $& go, you agree. <b>Pay</b> $& go!'
 		);
+	} );
+
+	it( 'shows the checkbox of the storefront when it has a label', () => {
+		mockCheckboxLabel = 'I agree.';
+		render( {
+			'woocommerce-subscriptions-lite': { has_subscriptions: true },
+		} );
+
+		expect( container.querySelectorAll( '.theme p' ) ).toHaveLength( 1 );
+		expect(
+			container.querySelector( '.theme .checkbox' ).textContent
+		).toBe( 'I agree.' );
+	} );
+
+	it( 'has neither the checkbox nor the sentence while the disclosure is not displayed', () => {
+		mockCheckboxLabel = 'I agree.';
+		mockIsDisplayed = false;
+		render( {
+			'woocommerce-subscriptions-lite': { has_subscriptions: true },
+		} );
+
+		const disclosure = container.querySelector( '.theme p' );
+		expect( container.querySelector( '.theme' ).children ).toHaveLength(
+			1
+		);
+		expect( mockSetElement ).toHaveBeenCalledWith( disclosure );
 	} );
 
 	it( 'follows the cart', () => {

@@ -26,6 +26,8 @@ final class TermsAgreementTexts {
 
 	public const AGREEMENT_SENTENCE = 'agreement_sentence';
 
+	public const AGREEMENT_CHECKBOX_LABEL = 'agreement_checkbox_label';
+
 	/**
 	 * Text of the order button. Plain text, and empty by default: the button keeps the store's label.
 	 */
@@ -36,12 +38,12 @@ final class TermsAgreementTexts {
 	private const OPTION_PREFIX = 'woocommerce_subscriptions_lite_';
 
 	/**
-	 * Get the ids of the texts, in the order the settings page shows them.
+	 * Get the ids of the texts.
 	 *
 	 * @return string[]
 	 */
 	public static function get_ids(): array {
-		return [ self::CANCELLATION_INSTRUCTIONS, self::DISCLOSURE, self::AGREEMENT_SENTENCE, self::ORDER_BUTTON_TEXT, self::RENEWAL_LINE ];
+		return [ self::CANCELLATION_INSTRUCTIONS, self::DISCLOSURE, self::AGREEMENT_SENTENCE, self::AGREEMENT_CHECKBOX_LABEL, self::ORDER_BUTTON_TEXT, self::RENEWAL_LINE ];
 	}
 
 	/**
@@ -60,6 +62,7 @@ final class TermsAgreementTexts {
 			self::DISCLOSURE                => __( 'Your cart contains an automatically renewing subscription. You\'ll be charged the recurring amount shown automatically until the subscription ends or you cancel. [cancellation_instructions]', 'woocommerce-subscriptions-lite' ),
 			/* translators: Keep [order_button] as it is. It becomes the label of the button that places the order. */
 			self::AGREEMENT_SENTENCE        => __( 'By selecting [order_button], you expressly agree to these charges.', 'woocommerce-subscriptions-lite' ),
+			self::AGREEMENT_CHECKBOX_LABEL  => __( 'I agree to be charged the recurring amount shown automatically until I cancel.', 'woocommerce-subscriptions-lite' ),
 			self::ORDER_BUTTON_TEXT         => '',
 			self::RENEWAL_LINE              => __( 'Renews automatically. Cancel anytime.', 'woocommerce-subscriptions-lite' ),
 		];

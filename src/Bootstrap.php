@@ -103,9 +103,10 @@ final class Bootstrap {
 		Cart\Blocks\Integration::register();
 		Checkout\Blocks\TermsAgreementBlock::register();
 
-		// Checkout: refuse an order on terms that changed since the page showed them, and save
-		// the terms on the order line.
+		// Checkout: refuse an order on terms that changed since the page showed them, or without a
+		// tick in the agreement checkbox the page showed, and save the terms on the order line.
 		Checkout\PlanTermsCheck::register();
+		Checkout\AgreementCheck::register();
 		Checkout\OrderItemPlan::register();
 
 		// Checkout: say on the classic page why a cart with a subscription cannot be checked out.
