@@ -56,6 +56,8 @@ final class StatusLabels {
 	 */
 	public static function history_type_label( string $type ): string {
 		switch ( $type ) {
+			case History::TYPE_AGREEMENT:
+				return __( 'Subscription terms agreed', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_CREATED:
 				return __( 'Subscription created', 'woocommerce-subscriptions-lite' );
 			case History::TYPE_PAST_DUE:

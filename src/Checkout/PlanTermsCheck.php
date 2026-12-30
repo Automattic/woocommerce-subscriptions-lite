@@ -83,8 +83,10 @@ final class PlanTermsCheck {
 	}
 
 	/**
-	 * Describe what the checkout request can carry: the `terms_hash` of each cart item the page
-	 * showed, by cart item key. Optional, because not every client sends it.
+	 * Describe what the checkout request can carry under Lite's namespace: the `terms_hash` of each
+	 * cart item the page showed, by cart item key, and what {@see AgreementCapture} reads. Optional,
+	 * because not every client sends it. One schema per namespace and endpoint: a second
+	 * registration would replace this one.
 	 *
 	 * @return array<string, mixed>
 	 */
@@ -96,7 +98,7 @@ final class PlanTermsCheck {
 				'context'              => [],
 				'additionalProperties' => [ 'type' => 'string' ],
 			],
-		];
+		] + AgreementCapture::get_checkout_schema();
 	}
 
 	/**

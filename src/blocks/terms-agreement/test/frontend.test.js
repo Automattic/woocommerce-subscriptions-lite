@@ -1,5 +1,5 @@
 /**
- * Storefront block tests: when the texts show, and what they contain.
+ * Storefront block tests: when the texts show, what they contain, and the label sent with the order.
  */
 
 // eslint-disable-next-line import/no-extraneous-dependencies
@@ -9,7 +9,12 @@ import { registerCheckoutBlock } from '@woocommerce/blocks-checkout';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
+const mockSetExtensionData = jest.fn();
+
 jest.mock( '../style.scss', () => ( {} ) );
+jest.mock( '@wordpress/data', () => ( {
+	dispatch: () => ( { setExtensionData: mockSetExtensionData } ),
+} ) );
 jest.mock( '../use-order-button-label', () => ( {
 	useOrderButtonLabel: () => '<b>Pay</b> $& go',
 } ) );
@@ -53,7 +58,10 @@ describe( 'terms agreement block', () => {
 		root = createRoot( container );
 	} );
 
-	afterEach( () => act( () => root.unmount() ) );
+	afterEach( () => {
+		act( () => root.unmount() );
+		mockSetExtensionData.mockClear();
+	} );
 
 	it( 'is a block of the main column of the checkout', () => {
 		expect( metadata.name ).toBe(
@@ -78,6 +86,23 @@ describe( 'terms agreement block', () => {
 		expect( sentence.textContent ).toBe(
 			'By selecting <b>Pay</b> $& go, you agree. <b>Pay</b> $& go!'
 		);
+	} );
+
+	it( 'sends the label it shows with the order, for a cart with a subscription', () => {
+		render( {
+			'woocommerce-subscriptions-lite': { has_subscriptions: true },
+		} );
+
+		expect( mockSetExtensionData ).toHaveBeenCalledTimes( 1 );
+		expect( mockSetExtensionData ).toHaveBeenCalledWith(
+			'woocommerce-subscriptions-lite',
+			{ order_button_label: '<b>Pay</b> $& go' }
+		);
+
+		render( {
+			'woocommerce-subscriptions-lite': { has_subscriptions: false },
+		} );
+		expect( mockSetExtensionData ).toHaveBeenCalledTimes( 1 );
 	} );
 
 	it( 'follows the cart', () => {

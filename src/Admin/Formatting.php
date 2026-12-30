@@ -47,6 +47,22 @@ final class Formatting {
 	}
 
 	/**
+	 * Format a GMT timestamp string into the site's time zone and WooCommerce's date and time
+	 * formats, as the History box shows a moment.
+	 *
+	 * @param string|null $gmt Engine GMT timestamp (`Y-m-d H:i:s`), or null.
+	 * @return string Localized date and time, or the placeholder when absent/unparseable.
+	 */
+	public static function date_time( ?string $gmt ): string {
+		$timestamp = null === $gmt || '' === $gmt ? false : strtotime( $gmt . ' UTC' );
+		if ( false === $timestamp ) {
+			return Formatter::PLACEHOLDER;
+		}
+
+		return (string) wp_date( wc_date_format() . ' ' . wc_time_format(), $timestamp );
+	}
+
+	/**
 	 * A stopped subscription has no next payment, even if a date is still stored.
 	 *
 	 * @param ContractView $contract Subscription to display.

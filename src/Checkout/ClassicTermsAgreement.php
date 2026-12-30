@@ -46,11 +46,8 @@ final class ClassicTermsAgreement {
 			return;
 		}
 
-		// The label WooCommerce gives the button, in woocommerce_checkout_payment().
-		// phpcs:ignore WordPress.WP.I18n.TextDomainMismatch, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's string and filter.
-		$order_button_label = (string) apply_filters( 'woocommerce_order_button_text', __( 'Place order', 'woocommerce' ) );
 		// The script updates the label in this element.
-		$order_button_html = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( $order_button_label ) . '</span>';
+		$order_button_html = '<span class="wc-subscriptions-lite-order-button-label">' . esc_html( self::get_order_button_label() ) . '</span>';
 		$texts             = [
 			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
 			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
@@ -62,6 +59,15 @@ final class ClassicTermsAgreement {
 			'',
 			Package::get_path() . '/templates/'
 		);
+	}
+
+	/**
+	 * The label WooCommerce gives the order button, in woocommerce_checkout_payment(), before a
+	 * payment method changes it in the browser.
+	 */
+	public static function get_order_button_label(): string {
+		// phpcs:ignore WordPress.WP.I18n.TextDomainMismatch, WordPress.NamingConventions.PrefixAllGlobals.NonPrefixedHooknameFound -- WooCommerce's string and filter.
+		return (string) apply_filters( 'woocommerce_order_button_text', __( 'Place order', 'woocommerce' ) );
 	}
 
 	/**

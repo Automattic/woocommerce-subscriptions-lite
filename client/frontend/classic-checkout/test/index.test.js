@@ -1,5 +1,6 @@
 /**
- * Classic checkout tests: the agreement sentence shows the label of the order button.
+ * Classic checkout tests: the agreement sentence shows the label of the order button, and the
+ * label is sent with the order.
  */
 
 const mockHandlers = {};
@@ -24,25 +25,38 @@ describe( 'classic checkout', () => {
 			( { textContent } ) => textContent
 		);
 
+	const getField = () =>
+		document.querySelector(
+			'.wc-subscriptions-lite-order-button-label-field'
+		).value;
+
 	const render = ( button ) => {
 		const label =
 			'<span class="wc-subscriptions-lite-order-button-label">Place order</span>';
-		document.body.innerHTML = `<p>${ label } renews.</p><p>By selecting ${ label }, you agree.</p>${ button }`;
+		const field =
+			'<input type="hidden" name="_wcsl_order_button_label" class="wc-subscriptions-lite-order-button-label-field" value="Place order" />';
+		document.body.innerHTML = `<p>${ label } renews.</p><p>By selecting ${ label }, you agree.</p>${ field }${ button }`;
 	};
 
-	it.each( [ 'payment_method_selected', 'updated_checkout' ] )(
-		'every label follows the button on %s, as plain text',
+	it.each( [
+		'payment_method_selected',
+		'updated_checkout',
+		'checkout_place_order',
+	] )(
+		'every label and the field follow the button on %s, as plain text',
 		( event ) => {
 			render(
 				'<button id="place_order">Pay &lt;b&gt;now&lt;/b&gt; &amp; <i>go</i></button>'
 			);
 
-			mockHandlers[ event ]();
+			const result = mockHandlers[ event ]();
 
 			expect( getTexts() ).toEqual( [
 				'Pay <b>now</b> & go renews.',
 				'By selecting Pay <b>now</b> & go, you agree.',
 			] );
+			expect( getField() ).toBe( 'Pay <b>now</b> & go' );
+			expect( result ).not.toBe( false );
 		}
 	);
 
@@ -55,5 +69,6 @@ describe( 'classic checkout', () => {
 			'Place order renews.',
 			'By selecting Place order, you agree.',
 		] );
+		expect( getField() ).toBe( 'Place order' );
 	} );
 } );

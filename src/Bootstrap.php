@@ -107,6 +107,7 @@ final class Bootstrap {
 		// the terms on the order line.
 		Checkout\PlanTermsCheck::register();
 		Checkout\OrderItemPlan::register();
+		Checkout\AgreementCapture::register();
 
 		// Checkout: say on the classic page why a cart with a subscription cannot be checked out.
 		Checkout\CartErrorNotices::register();

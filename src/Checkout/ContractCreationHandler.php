@@ -41,6 +41,7 @@ use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingDay;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\BillingTerms;
 use Automattic\WooCommerce\SubscriptionsLite\Pricing\RecurringTotals;
+use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementRecord;
 use Automattic\WooCommerce\SubscriptionsLite\Utilities\ScheduledActions;
 use Automattic\WooCommerce\SubscriptionsLite\Lifecycle\Renewal\RenewalOrderBuilder;
 
@@ -610,8 +611,9 @@ final class ContractCreationHandler {
 
 	/**
 	 * Finish a draft under its lock: link its terms (unless it has them), then cycle 1 (unless it
-	 * has it) with what it billed, the billing day and activation, then the `created` history entry
-	 * (once per contract). Every step can be repeated, so a run cut short is finished by the next.
+	 * has it) with what it billed, the billing day and activation, then the history entries: the
+	 * `agreement` the order carries from checkout, if any, then `created` (each once per contract).
+	 * Every step can be repeated, so a run cut short is finished by the next.
 	 *
 	 * @param WC_Order          $order         The paid order.
 	 * @param ContractView      $contract      The draft, with its items.
@@ -665,10 +667,46 @@ final class ContractCreationHandler {
 			$lock
 		);
 		if ( null !== $activated ) {
+			self::record_agreement( $order, $activated );
 			History::add( $activated, History::TYPE_CREATED, [ 'creation_key' => 'created' ] );
 		}
 
 		return $activated;
+	}
+
+	/**
+	 * Copy the record of what the customer agreed to at checkout, kept on the order by
+	 * {@see AgreementCapture}, to the contract's history as the customer's entry, tied to the order.
+	 * An order without one (not placed through a checkout) gets no entry; an order whose record is
+	 * unreadable gets none either, and the problems are logged.
+	 *
+	 * @param WC_Order     $order    The paid order.
+	 * @param ContractView $contract The active contract.
+	 */
+	private static function record_agreement( WC_Order $order, ContractView $contract ): void {
+		$saved = $order->get_meta( AgreementRecord::ORDER_META_KEY );
+		if ( '' === $saved || null === $saved ) {
+			return;
+		}
+
+		$record = AgreementRecord::from_payload( $saved );
+		if ( null === $record ) {
+			wc_get_logger()->error(
+				sprintf( 'ContractCreationHandler: the agreement record of order %d is unreadable, so contract %d has no agreement entry: %s.', $order->get_id(), $contract->get_id(), implode( '; ', AgreementRecord::get_problems( $saved ) ) ),
+				[ 'source' => self::LOG_SOURCE ]
+			);
+			return;
+		}
+
+		History::add_as_customer(
+			$contract->get_id(),
+			History::TYPE_AGREEMENT,
+			[
+				'creation_key' => 'agreement',
+				'payload'      => $record->with_order_id( $order->get_id() )->to_payload(),
+			],
+			$contract->get_customer_id()
+		);
 	}
 
 	/**

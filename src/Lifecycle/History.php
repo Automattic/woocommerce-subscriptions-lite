@@ -5,7 +5,8 @@
  * Every entry carries Lite's `actor` (a role and a user id) in its payload: a store manager
  * acting in wp-admin is the merchant, even on their own subscription; elsewhere the
  * subscription's customer is the customer; a background run is the system; an admin tool may
- * record its entries as the merchant outright ({@see self::add_as_merchant()}). The write uses the
+ * record its entries as the merchant outright ({@see self::add_as_merchant()}), and a flow that
+ * records what the customer did earlier as the customer ({@see self::add_as_customer()}). The write uses the
  * lock this request holds on the contract ({@see HeldLocks}), so a flow that lost its lock
  * records nothing; a note, written outside any flow, holds no lock. An entry describes a
  * contract write that has already happened, so a failed history write is logged and never
@@ -29,6 +30,13 @@ defined( 'ABSPATH' ) || exit;
  * Writes Lite's contract history entries.
  */
 final class History {
+
+	/**
+	 * Entry type: the customer agreed to the subscription terms; its payload is an
+	 * {@see \Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementRecord}. The first entry
+	 * of a subscription created from a checkout.
+	 */
+	public const TYPE_AGREEMENT = 'agreement';
 
 	/**
 	 * Entry type: the subscription was created and activated.
@@ -182,6 +190,30 @@ final class History {
 			[
 				'role'    => self::ROLE_MERCHANT,
 				'user_id' => $user_id > 0 ? $user_id : null,
+			]
+		);
+	}
+
+	/**
+	 * Record an entry done by the subscription's customer, whatever the request: for an agreement
+	 * the customer gave at checkout, recorded when their order is paid, which may be in a background
+	 * run or by a store manager marking it paid.
+	 *
+	 * @param int                  $contract_id Contract id.
+	 * @param string               $type        Entry type, one of the `TYPE_*` constants.
+	 * @param array<string, mixed> $fields      Optional `cycle_id`, `payload` (beyond the actor) and `creation_key`.
+	 * @param int|null             $customer_id The customer's user id, or null without one.
+	 * @return bool Whether the entry was recorded; false after a logged failure or a taken creation key.
+	 */
+	public static function add_as_customer( int $contract_id, string $type, array $fields, ?int $customer_id ): bool {
+		return self::write(
+			$contract_id,
+			$type,
+			$fields,
+			null,
+			[
+				'role'    => self::ROLE_CUSTOMER,
+				'user_id' => null !== $customer_id && $customer_id > 0 ? $customer_id : null,
 			]
 		);
 	}
