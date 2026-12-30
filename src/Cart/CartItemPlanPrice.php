@@ -5,7 +5,9 @@
  * The plan is applied inside WooCommerce's price filters at priority 99, as Premium does: the
  * plan's unit price on the price the earlier filters produced. A filter that runs after
  * 99 applies to the plan price. The stored price is never changed, so every read, before or
- * after the totals, gives the same price, and a price another plugin sets is the new base.
+ * after the totals, gives the same price, and a price another plugin sets is the new base. The
+ * one exception is {@see CartItemPlanPrice::get_one_time_price()}, which reads the price without
+ * the plan.
  *
  * The filter gets only the product, and a cart item keeps its plan's terms beside its product,
  * not on it. So this class maps each cart item's product object to a calculator. Premium stores
@@ -40,6 +42,13 @@ final class CartItemPlanPrice {
 	 * @var SplObjectStorage<WC_Product, PriceCalculator>
 	 */
 	private $calculators;
+
+	/**
+	 * Whether the price being read is the one-time price ({@see self::get_one_time_price()}).
+	 *
+	 * @var bool
+	 */
+	private static $is_one_time_read = false;
 
 	/**
 	 * Start with no cart item products.
@@ -109,8 +118,24 @@ final class CartItemPlanPrice {
 	}
 
 	/**
+	 * The current one-time price of a cart item's product, the sale price during a sale: the price
+	 * the plan applies to, with the prices of other plugins.
+	 *
+	 * @param WC_Product $product Cart item's product.
+	 */
+	public static function get_one_time_price( WC_Product $product ): float {
+		self::$is_one_time_read = true;
+		try {
+			return (float) $product->get_price();
+		} finally {
+			self::$is_one_time_read = false;
+		}
+	}
+
+	/**
 	 * The plan's unit price for a cart item's product on a plan; any other product, and a
-	 * product without a price, keeps the filtered price.
+	 * product without a price, keeps the filtered price. So does every read made while
+	 * {@see self::get_one_time_price()} runs.
 	 *
 	 * The arguments are untyped and checked here, because a filter guarantees no types.
 	 *
@@ -119,7 +144,7 @@ final class CartItemPlanPrice {
 	 * @return mixed
 	 */
 	public function get_price( $price, $product = null ) {
-		if ( ! $product instanceof WC_Product || ! isset( $this->calculators[ $product ] ) || ! is_numeric( $price ) ) {
+		if ( self::$is_one_time_read || ! $product instanceof WC_Product || ! isset( $this->calculators[ $product ] ) || ! is_numeric( $price ) ) {
 			return $price;
 		}
 

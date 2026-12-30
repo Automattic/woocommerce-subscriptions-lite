@@ -19,6 +19,8 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  */
 final class CartItemDisplayTest extends LiteIntegrationTestCase {
 
+	use FillsCart;
+
 	/**
 	 * @testWith [null, "$36.00 / month"]
 	 *           [12, "$36.00 / month for 12 payments"]
@@ -80,6 +82,46 @@ final class CartItemDisplayTest extends LiteIntegrationTestCase {
 		$html = ( new CartItemDisplay() )->cart_item_price( '<span>$18.00</span>', $cart_item );
 
 		$this->assertStringContainsString( '<span class="wc-subscriptions-lite-cadence">/ month</span>', $html, 'The cadence is wrapped so it can be styled.' );
+	}
+
+	/**
+	 * The unit price and the subtotal of the cart's only line, as the classic cart shows them.
+	 *
+	 * @param int $quantity Quantity.
+	 * @return array{0: string, 1: string}
+	 */
+	private function get_line_prices( int $quantity ): array {
+		$cart = WC()->cart;
+		$key  = (string) array_key_first( $cart->get_cart() );
+		$cart->set_quantity( $key, $quantity );
+		$item = $cart->get_cart()[ $key ];
+
+		return [
+			(string) apply_filters( 'woocommerce_cart_item_price', $cart->get_product_price( $item['data'] ), $item, $key ),
+			(string) apply_filters( 'woocommerce_cart_item_subtotal', $cart->get_product_subtotal( $item['data'], $quantity ), $item, $key ),
+		];
+	}
+
+	public function test_a_cheaper_plan_crosses_out_the_sale_price(): void {
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id(), '15.00', '12.00' );
+
+		[ $price, $subtotal ] = $this->get_line_prices( 2 );
+
+		$this->assertMatchesRegularExpression( '~<del[^>]*>.*12\.00.*</del>.*10\.80.*/ month~', $price );
+		$this->assertMatchesRegularExpression( '~<del[^>]*>.*24\.00.*</del>.*21\.60.*/ month~', $subtotal );
+	}
+
+	public function test_the_crossed_out_price_follows_the_cart_tax_display(): void {
+		$this->enable_taxes( 'incl' );
+		$this->add_new_product_to_cart( $this->make_policy_plan( 'percentage', 10.0 )->get_id() );
+
+		$this->assertMatchesRegularExpression( '~<del[^>]*>.*22\.00.*</del>.*19\.80~', $this->get_line_prices( 1 )[0] );
+	}
+
+	public function test_a_plan_without_a_saving_crosses_out_nothing(): void {
+		$this->add_new_product_to_cart( $this->make_plan()->get_id(), '15.00', '12.00' );
+
+		$this->assertStringNotContainsString( '<del', implode( '', $this->get_line_prices( 1 ) ) );
 	}
 
 	/**

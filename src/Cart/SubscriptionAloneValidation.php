@@ -37,7 +37,7 @@ final class SubscriptionAloneValidation {
 	 */
 	public function refuse_classic_checkout(): void {
 		$cart  = WC()->cart;
-		$error = $cart instanceof WC_Cart ? $this->get_cart_error( $cart ) : null;
+		$error = $cart instanceof WC_Cart ? self::get_cart_error( $cart ) : null;
 		if ( null !== $error && ! wc_has_notice( $error->get_error_message(), 'error' ) ) {
 			wc_add_notice( $error->get_error_message(), 'error' );
 		}
@@ -56,7 +56,7 @@ final class SubscriptionAloneValidation {
 		if ( ! $errors instanceof WP_Error || ! $cart instanceof WC_Cart ) {
 			return;
 		}
-		$error = $this->get_cart_error( $cart );
+		$error = self::get_cart_error( $cart );
 		if ( null !== $error ) {
 			$errors->merge_from( $error );
 		}
@@ -69,7 +69,7 @@ final class SubscriptionAloneValidation {
 	 *
 	 * @param WC_Cart $cart Cart.
 	 */
-	private function get_cart_error( WC_Cart $cart ): ?WP_Error {
+	public static function get_cart_error( WC_Cart $cart ): ?WP_Error {
 		$subscription = null;
 		$purchases    = [];
 		foreach ( $cart->get_cart() as $cart_item ) {

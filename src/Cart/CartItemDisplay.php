@@ -14,6 +14,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart;
 
 use Automattic\WooCommerce\SubscriptionsLite\Plans\PlanSnapshot;
+use Automattic\WooCommerce\SubscriptionsLite\Pricing\PlanDisplayPrice;
 use Automattic\WooCommerce\SubscriptionsLite\ProductPage\PlanOptionFormatter;
 use WC_Product;
 
@@ -80,45 +81,69 @@ final class CartItemDisplay {
 	}
 
 	/**
-	 * Append the cadence to the classic cart/checkout unit price
-	 * ("$21.60 every 1 month"). The price value is already the line's plan price
-	 * ({@see CartItemPlanPrice}).
+	 * Show the plan on the classic cart's unit price: `<del>$24.00</del> $21.60 / month`. The price
+	 * value is already the line's plan price ({@see CartItemPlanPrice}).
 	 *
 	 * @param mixed $price_html Formatted price HTML.
 	 * @param mixed $cart_item  Cart item row.
 	 * @return mixed
 	 */
 	public function cart_item_price( $price_html, $cart_item = [] ) {
-		return $this->append_cadence( $price_html, $cart_item );
+		return $this->format_plan_price( $price_html, $cart_item, 1 );
 	}
 
 	/**
-	 * Append the cadence to the classic cart/checkout line subtotal.
+	 * Show the plan on the classic cart/checkout line subtotal, as on the unit price.
 	 *
 	 * @param mixed $subtotal_html Formatted subtotal HTML.
 	 * @param mixed $cart_item     Cart item row.
 	 * @return mixed
 	 */
 	public function cart_item_subtotal( $subtotal_html, $cart_item = [] ) {
-		return $this->append_cadence( $subtotal_html, $cart_item );
+		return $this->format_plan_price( $subtotal_html, $cart_item, $cart_item['quantity'] ?? 1 );
 	}
 
 	/**
-	 * Append " {cadence}" to a formatted price string for a plan line. A line without saved
-	 * terms appends nothing. The arguments come from a filter, which guarantees no types: a price
-	 * that is neither a string nor a number is returned as is.
+	 * Append " {cadence}" to a formatted price string for a plan line, and put the one-time price
+	 * crossed out before it when the plan is cheaper. A line without saved terms is unchanged. The
+	 * arguments come from a filter, which guarantees no types: a price that is neither a string nor
+	 * a number is returned as is.
 	 *
 	 * @param mixed $html      Formatted price/subtotal HTML.
 	 * @param mixed $cart_item Cart item row.
+	 * @param mixed $quantity  Quantity the price is for.
 	 * @return mixed
 	 */
-	private function append_cadence( $html, $cart_item ) {
+	private function format_plan_price( $html, $cart_item, $quantity ) {
 		$terms = is_array( $cart_item ) ? PlanSnapshot::from_cart_item( $cart_item ) : null;
 		if ( null === $terms || ! ( is_string( $html ) || is_numeric( $html ) ) ) {
 			return $html;
 		}
+		$product        = $cart_item['data'] ?? null;
+		$one_time_price = $product instanceof WC_Product ? $this->get_crossed_out_price( $product, (float) $quantity ) : null;
+		if ( null !== $one_time_price ) {
+			$html = wc_format_sale_price( $one_time_price, $html );
+		}
 		// Wrap the suffix so it is styleable and does not inherit stray styling
 		// from a preceding closed price element.
 		return $html . ' <span class="wc-subscriptions-lite-cadence">' . esc_html( PlanOptionFormatter::cadence_suffix( $terms->get_billing_terms() ) ) . '</span>';
+	}
+
+	/**
+	 * The one-time price of a cart item at the cart's tax display, or null when the plan is not
+	 * cheaper.
+	 *
+	 * @param WC_Product $product  Cart item's product, priced on its plan.
+	 * @param float      $quantity Quantity the price is for.
+	 */
+	private function get_crossed_out_price( WC_Product $product, float $quantity ): ?float {
+		$args           = [
+			'qty'             => $quantity,
+			'display_context' => 'cart',
+		];
+		$plan_price     = (float) wc_get_price_to_display( $product, $args );
+		$one_time_price = (float) wc_get_price_to_display( $product, $args + [ 'price' => CartItemPlanPrice::get_one_time_price( $product ) ] );
+
+		return PlanDisplayPrice::is_lower_display_price( $plan_price, $one_time_price ) ? $one_time_price : null;
 	}
 }

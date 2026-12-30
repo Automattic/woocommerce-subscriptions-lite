@@ -59,7 +59,7 @@ The storefront must look like the merchant's **theme**, not wp-admin:
 
 - **Do not use `@wordpress/components` here** - it carries wp-admin styling and clashes with themes.
 - **Render server-side** (overridable PHP templates under `templates/`, the WooCommerce way) and add interactivity with the **[Interactivity API](https://developer.wordpress.org/block-editor/reference-guides/interactivity-api/)** via view modules (the `build:modules` pipeline; blocks via `build:blocks`). Same approach as WooCommerce's cart / mini-cart blocks: PHP-rendered markup, light JS, framework-agnostic styling.
-- **Exception: blocks inside the Checkout block** (`src/blocks/terms-agreement/`). WooCommerce renders that block with React, so a block inside it is a React component registered with `registerCheckoutBlock()`. Its look still comes from the theme.
+- **Exception: content inside the Cart and Checkout blocks** (`src/blocks/terms-agreement/`, `client/frontend/checkout/`). WooCommerce renders those blocks with React, so what Lite adds to them is a React component, built from the components of `@woocommerce/blocks-checkout` where one fits. Its look still comes from the theme.
 - **Inherit theme + WooCommerce styles.** Use WooCommerce's storefront classes and `theme.json` CSS custom properties; ship only minimal *structural* SCSS (layout, spacing) and let the theme own colour and typography.
 - **Progressive enhancement:** the core flow should work from server-rendered markup; JS enhances rather than gating it, where feasible.
 

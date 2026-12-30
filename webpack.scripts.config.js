@@ -1,7 +1,7 @@
 /**
  * Classic-scripts build.
  *
- * Builds the admin bundles and the scripts of the classic and block checkouts,
+ * Builds the admin bundles, the classic cart's stylesheet and the scripts of the classic and block checkouts,
  * plus their extracted `style-*.css` (and RTL variants), into `build/scripts/`.
  * Blocks are built by `webpack.blocks.config.js`.
  *
@@ -43,6 +43,13 @@ module.exports = {
 			'client',
 			'frontend',
 			'checkout',
+			'index.js'
+		),
+		'classic-cart': path.resolve(
+			process.cwd(),
+			'client',
+			'frontend',
+			'classic-cart',
 			'index.js'
 		),
 		'classic-checkout': path.resolve(

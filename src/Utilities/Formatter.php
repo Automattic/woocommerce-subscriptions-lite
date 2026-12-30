@@ -80,6 +80,31 @@ final class Formatter {
 	}
 
 	/**
+	 * The name of a recurring total in the block cart and checkout: `Monthly recurring total` at
+	 * interval 1, else `Recurring total every 2 months`.
+	 *
+	 * @param string $period   Period unit: 'day' | 'week' | 'month' | 'year'.
+	 * @param int    $interval Period count.
+	 */
+	public static function recurring_total_label( string $period, int $interval ): string {
+		if ( 1 === $interval ) {
+			switch ( $period ) {
+				case 'day':
+					return __( 'Daily recurring total', 'woocommerce-subscriptions-lite' );
+				case 'week':
+					return __( 'Weekly recurring total', 'woocommerce-subscriptions-lite' );
+				case 'month':
+					return __( 'Monthly recurring total', 'woocommerce-subscriptions-lite' );
+				case 'year':
+					return __( 'Yearly recurring total', 'woocommerce-subscriptions-lite' );
+			}
+		}
+
+		/* translators: %s: how often the subscription bills (e.g. "every 2 months"). */
+		return trim( sprintf( __( 'Recurring total %s', 'woocommerce-subscriptions-lite' ), self::price_cadence( $period, $interval ) ) );
+	}
+
+	/**
 	 * The price cadence a customer reads next to an amount: `/ month` at interval 1,
 	 * else `every 2 weeks`. Used by the PDP picker, the cart line cadence, and the
 	 * customer portal's recurring summary, so a single translation covers them all.
