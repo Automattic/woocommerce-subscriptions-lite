@@ -129,7 +129,7 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 		$this->assertArrayNotHasKey( 'default', $block_type->attributes['lock'] ?? [] );
 	}
 
-	public function test_the_scripts_get_both_texts_as_safe_html(): void {
+	public function test_the_scripts_get_the_texts_as_safe_html(): void {
 		update_option( 'woocommerce_subscriptions_lite_disclosure', '<strong onclick="alert(1)">Renews.</strong>' );
 		$block = new TermsAgreementBlock();
 
@@ -137,6 +137,7 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 			[
 				'disclosure'         => '<strong>Renews.</strong>',
 				'agreement_sentence' => 'By selecting [order_button], you expressly agree to these charges.',
+				'order_button_text'  => '',
 			],
 			$block->get_script_data()
 		);

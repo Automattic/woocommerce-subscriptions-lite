@@ -143,6 +143,14 @@ final class SettingsForm {
 					),
 				],
 				[
+					'id'          => TermsAgreementTexts::ORDER_BUTTON_TEXT,
+					'type'        => 'text',
+					'label'       => __( 'Order button text', 'woocommerce-subscriptions-lite' ),
+					'description' => __( 'Shown on the order button when the cart contains a subscription. Leave empty to keep your store\'s label. Some places require this button to say clearly that placing the order means paying, so check what applies to you.', 'woocommerce-subscriptions-lite' ),
+					// phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- WooCommerce's default label.
+					'placeholder' => __( 'Place order', 'woocommerce' ),
+				],
+				[
 					'id'          => TermsAgreementTexts::RENEWAL_LINE,
 					'type'        => 'text',
 					'label'       => __( 'Product page renewal line', 'woocommerce-subscriptions-lite' ),
@@ -200,7 +208,7 @@ final class SettingsForm {
 						[
 							'id'          => 'terms-agreement-card',
 							'label'       => __( 'Terms agreement', 'woocommerce-subscriptions-lite' ),
-							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links.', 'woocommerce-subscriptions-lite' ),
+							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links, except in the order button text.', 'woocommerce-subscriptions-lite' ),
 							'layout'      => $card,
 							'children'    => TermsAgreementTexts::get_ids(),
 						],
