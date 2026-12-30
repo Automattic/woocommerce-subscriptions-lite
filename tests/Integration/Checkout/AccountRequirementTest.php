@@ -52,6 +52,30 @@ final class AccountRequirementTest extends LiteIntegrationTestCase {
 		$this->assertTrue( ( new AccountRequirement() )->require_account_for_subscriptions( true ) );
 	}
 
+	/**
+	 * What prints above the account fields of the classic checkout.
+	 */
+	private static function get_account_fields_text(): string {
+		ob_start();
+		do_action( 'woocommerce_before_checkout_registration_form', WC()->checkout() );
+
+		return self::as_text( (string) ob_get_clean() );
+	}
+
+	public function test_tells_a_guest_with_a_plan_why_an_account_is_needed(): void {
+		wp_set_current_user( 0 );
+		$this->add_new_product_to_cart( $this->make_plan()->get_id() );
+
+		$this->assertSame( 'You need an account to manage your subscription.', self::get_account_fields_text() );
+	}
+
+	public function test_says_nothing_to_a_guest_without_a_plan(): void {
+		wp_set_current_user( 0 );
+		$this->add_new_product_to_cart( null );
+
+		$this->assertSame( '', self::get_account_fields_text() );
+	}
+
 	public function test_the_bootstrap_bound_filter_forces_registration_for_a_guest_plan_cart(): void {
 		wp_set_current_user( 0 );
 		$this->add_new_product_to_cart( $this->make_plan()->get_id() );

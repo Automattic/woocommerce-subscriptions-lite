@@ -28,6 +28,7 @@ final class TermsAgreementTextsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'By selecting [order_button], you expressly agree to these charges.', TermsAgreementTexts::get( TermsAgreementTexts::AGREEMENT_SENTENCE ) );
 		$this->assertSame( 'I agree to be charged the recurring amount shown automatically until I cancel.', TermsAgreementTexts::get( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL ) );
 		$this->assertSame( 'Renews automatically. Cancel anytime.', TermsAgreementTexts::get( TermsAgreementTexts::RENEWAL_LINE ) );
+		$this->assertSame( '', TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT ) );
 		$this->assertSame( TermsAgreementTexts::get_ids(), array_keys( TermsAgreementTexts::get_defaults() ) );
 	}
 
@@ -44,6 +45,20 @@ final class TermsAgreementTextsTest extends LiteIntegrationTestCase {
 		TermsAgreementTexts::set( TermsAgreementTexts::DISCLOSURE, 'It <strong onclick="alert(1)">renews</strong>.' );
 
 		$this->assertSame( 'It <strong>renews</strong>.', get_option( self::DISCLOSURE_OPTION ) );
+	}
+
+	/**
+	 * @testWith [" Buy <strong>now</strong> & pay ", "Buy now & pay"]
+	 *           ["<3 Subscribe & \"pay\"", "<3 Subscribe & \"pay\""]
+	 *           ["%20 off, pay now", "%20 off, pay now"]
+	 *
+	 * @param string $text     Text to save.
+	 * @param string $expected Text on the button.
+	 */
+	public function test_the_order_button_text_is_plain_text( string $text, string $expected ): void {
+		TermsAgreementTexts::set( TermsAgreementTexts::ORDER_BUTTON_TEXT, $text );
+
+		$this->assertSame( $expected, TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT ) );
 	}
 
 	/**

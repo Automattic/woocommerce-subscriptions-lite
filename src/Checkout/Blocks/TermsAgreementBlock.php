@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks;
 
 use Automattic\WooCommerce\Blocks\Integrations\IntegrationInterface;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderButtonText;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\AgreementCheckboxSetting;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
@@ -20,8 +21,9 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Shows the disclosure, with the agreement checkbox or the agreement sentence, in the block
- * checkout. WordPress adds the block before "Actions" on pages saved without it (`blockHooks` in
- * block.json); the editor script adds it to a Checkout block added in the editor.
+ * checkout, and gives the order button the merchant's text. WordPress adds the block before
+ * "Actions" on pages saved without it (`blockHooks` in block.json); the editor script adds it to a
+ * Checkout block added in the editor.
  */
 final class TermsAgreementBlock implements IntegrationInterface {
 
@@ -122,8 +124,9 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Texts for both scripts, as safe HTML. `[order_button]` is left for the scripts. The checkbox
-	 * label is empty when the setting is off.
+	 * Texts for the scripts. The order button's is plain text, empty when the button keeps the store's
+	 * label. The others are safe HTML, with `[order_button]` left for the scripts; the checkbox label
+	 * is empty when the setting is off.
 	 *
 	 * @return array<string, string>
 	 */
@@ -132,6 +135,7 @@ final class TermsAgreementBlock implements IntegrationInterface {
 			'disclosure'               => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
 			'agreement_sentence'       => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
 			'agreement_checkbox_label' => AgreementCheckboxSetting::is_enabled() ? TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_CHECKBOX_LABEL ) : '',
+			'order_button_text'        => OrderButtonText::get_merchant_text(),
 		];
 	}
 }

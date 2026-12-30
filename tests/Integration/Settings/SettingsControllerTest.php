@@ -64,6 +64,7 @@ final class SettingsControllerTest extends LiteIntegrationTestCase {
 					'disclosure'                => $defaults['disclosure'],
 					'agreement_sentence'        => $defaults['agreement_sentence'],
 					'agreement_checkbox_label'  => $defaults['agreement_checkbox_label'],
+					'order_button_text'         => '',
 					'renewal_line'              => $defaults['renewal_line'],
 				],
 				$response->get_data(),

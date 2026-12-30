@@ -4,6 +4,7 @@
 		<key name="woocommerce_subscriptions_lite_disclosure" />
 		<key name="woocommerce_subscriptions_lite_agreement_sentence" />
 		<key name="woocommerce_subscriptions_lite_agreement_checkbox_label" />
+		<key name="woocommerce_subscriptions_lite_order_button_text" />
 		<key name="woocommerce_subscriptions_lite_renewal_line" />
 	</admin-texts>
 </wpml-config>

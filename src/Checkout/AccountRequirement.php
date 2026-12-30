@@ -26,10 +26,12 @@ defined( 'ABSPATH' ) || exit;
 final class AccountRequirement {
 
 	/**
-	 * Wire the registration-required filter. Called once from the bootstrap.
+	 * Wire the hooks. Called once from the bootstrap.
 	 */
 	public static function register(): void {
-		add_filter( 'woocommerce_checkout_registration_required', [ new self(), 'require_account_for_subscriptions' ] );
+		$instance = new self();
+		add_filter( 'woocommerce_checkout_registration_required', [ $instance, 'require_account_for_subscriptions' ] );
+		add_action( 'woocommerce_before_checkout_registration_form', [ $instance, 'print_reason' ] );
 	}
 
 	/**
@@ -40,10 +42,26 @@ final class AccountRequirement {
 	 * @return bool
 	 */
 	public function require_account_for_subscriptions( $required ): bool {
-		if ( ! is_user_logged_in() && WC()->cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( WC()->cart ) ) {
-			return true;
-		}
+		return $this->needs_account() || (bool) $required;
+	}
 
-		return (bool) $required;
+	/**
+	 * Tell a guest above the classic checkout's account fields why the account is required. The
+	 * block checkout shows the same text from its script.
+	 */
+	public function print_reason(): void {
+		if ( $this->needs_account() ) {
+			printf(
+				'<p class="wc-subscriptions-lite-account-reason">%s</p>',
+				esc_html__( 'You need an account to manage your subscription.', 'woocommerce-subscriptions-lite' )
+			);
+		}
+	}
+
+	/**
+	 * Whether the shopper is a guest with a subscription in the cart.
+	 */
+	private function needs_account(): bool {
+		return ! is_user_logged_in() && WC()->cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( WC()->cart );
 	}
 }

@@ -869,6 +869,7 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 	}
 
 	public function test_renew_now_requires_a_matching_cycle_on_an_active_lite_contract_to_bill_a_new_period(): void {
+		$this->support_engine_charges( 'cod' );
 		$contract_id = $this->make_contract();
 		$contract    = $this->get_contract( $contract_id );
 		$head        = $this->head( $contract_id );
@@ -1027,6 +1028,54 @@ final class RenewalProcessorTest extends LiteIntegrationTestCase {
 		$this->assertSame( CycleStatus::BILLED, $this->head( $contract_id )->get_status() );
 		$this->assertSame( 2, $this->head( $contract_id )->get_count() );
 		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_renew_now_pays_at_most_one_period_ahead(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract( [ 'date_paid' => $this->from_now( '-1 day' ) ] );
+		$due_at      = (string) $this->get_contract( $contract_id )->get_next_payment_gmt();
+
+		$this->assertInstanceOf( WC_Order::class, $this->renew_now( $contract_id ) );
+
+		$paid_ahead = $this->head( $contract_id );
+		$contract   = $this->get_contract( $contract_id );
+		$this->assertSame( CycleStatus::BILLED, $paid_ahead->get_status() );
+		$this->assertSame( $due_at, $paid_ahead->get_starts_at_gmt(), 'The payment buys the next period.' );
+		$this->assertSame( $paid_ahead->get_ends_at_gmt(), $contract->get_next_payment_gmt(), 'The renewal date moves one period later.' );
+
+		$this->assertFalse( RenewalProcessor::can_renew_now( $contract, $paid_ahead ) );
+		$this->assertNull( $this->renew_now( $contract_id ), 'A submitted form is refused too.' );
+		$this->assertSame( 1, $this->charge_count() );
+		$this->assertSame( $paid_ahead->get_id(), $this->head( $contract_id )->get_id() );
+		$this->assertSame( $contract->get_next_payment_gmt(), $this->get_contract( $contract_id )->get_next_payment_gmt() );
+		$this->assert_lock_released( $contract_id );
+	}
+
+	public function test_renew_now_is_available_again_once_the_period_paid_ahead_starts(): void {
+		$this->support_engine_charges( 'cod' );
+		$contract_id = $this->make_contract();
+		$this->create_renewal_order( $contract_id, $this->get_contract( $contract_id )->get_customer_id() );
+		$head = $this->head( $contract_id );
+		$this->assertSame( CycleStatus::BILLED, $head->get_status() );
+		$this->assertLessThanOrEqual( $this->from_now( '' ), $head->get_starts_at_gmt(), 'The newest paid period has started.' );
+		$this->assertGreaterThan( $this->from_now( '' ), $head->get_ends_at_gmt() );
+
+		$this->assertTrue( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ), $head ) );
+	}
+
+	public function test_renew_now_on_an_active_contract_needs_a_gateway_that_charges_automatically(): void {
+		$contract_id = $this->make_contract();
+		$head        = $this->head( $contract_id );
+
+		$this->assertFalse( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ), $head ) );
+		$this->assertNull( $this->renew_now( $contract_id ) );
+		$this->assertSame( [], $this->renewal_order_ids() );
+		$this->assertSame( ContractStatus::ACTIVE, $this->get_contract( $contract_id )->get_status() );
+
+		$this->renew( $contract_id );
+
+		$this->assertSame( ContractStatus::PAST_DUE, $this->get_contract( $contract_id )->get_status(), 'The renewal date still creates the order to pay.' );
+		$this->assertTrue( RenewalProcessor::can_renew_now( $this->get_contract( $contract_id ), $this->head( $contract_id ) ), 'A past due renewal can still be retried.' );
 	}
 
 	public function test_renew_now_refuses_suspension_and_another_extensions_contract(): void {

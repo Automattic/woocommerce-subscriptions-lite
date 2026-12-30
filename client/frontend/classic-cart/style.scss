@@ -1,0 +1,5 @@
+// WooCommerce hides every heading of its responsive tables on small screens.
+// The other rows get their label from `data-title`; this row is only a heading.
+.woocommerce-page table.shop_table_responsive tbody .recurring-totals th {
+	display: table-cell;
+}

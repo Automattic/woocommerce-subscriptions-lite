@@ -139,6 +139,7 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 				'disclosure'               => '<strong>Renews.</strong>',
 				'agreement_sentence'       => 'By selecting [order_button], you expressly agree to these charges.',
 				'agreement_checkbox_label' => '',
+				'order_button_text'        => '',
 			],
 			$block->get_script_data()
 		);
@@ -154,6 +155,7 @@ final class TermsAgreementBlockTest extends LiteIntegrationTestCase {
 				'disclosure'               => 'Renews.',
 				'agreement_sentence'       => 'By selecting [order_button], you expressly agree to these charges.',
 				'agreement_checkbox_label' => '<strong>I agree</strong>: [order_button].',
+				'order_button_text'        => '',
 			],
 			( new TermsAgreementBlock() )->get_script_data()
 		);

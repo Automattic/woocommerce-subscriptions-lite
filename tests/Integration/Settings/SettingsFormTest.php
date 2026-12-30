@@ -26,7 +26,7 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 	private const TEXT_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_sentence', 'agreement_checkbox_label', 'renewal_line' ];
 
 	// The children of the terms agreement card, in order.
-	private const TERMS_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_checkbox', 'agreement_sentence', 'agreement_checkbox_label', 'renewal_line' ];
+	private const TERMS_FIELD_IDS = [ 'cancellation_instructions', 'disclosure', 'agreement_checkbox', 'agreement_sentence', 'agreement_checkbox_label', 'order_button_text', 'renewal_line' ];
 
 	public function set_up(): void {
 		parent::set_up();
@@ -101,6 +101,12 @@ final class SettingsFormTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'toggle', $toggle['Edit'] );
 		$this->assertNotEmpty( $toggle['label'] );
 		$this->assertStringContainsString( 'shown at checkout either way', $toggle['description'] );
+	}
+
+	public function test_the_order_button_box_shows_the_default_label_while_empty(): void {
+		$fields = array_column( wp_get_registered_entity_fields( SettingsForm::ENTITY_KIND, SettingsForm::ENTITY_NAME ), null, 'id' );
+
+		$this->assertSame( 'Place order', $fields['order_button_text']['placeholder'] );
 	}
 
 	public function test_every_listed_placeholder_is_filled_in(): void {

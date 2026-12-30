@@ -1,17 +1,21 @@
 /**
- * Storefront block tests: when the texts show, and what they contain.
+ * Storefront block tests: when the texts show, what they contain, and the order button's label.
  */
 
 // eslint-disable-next-line import/no-extraneous-dependencies
 import { act } from 'react';
 import { createRoot } from '@wordpress/element';
-import { registerCheckoutBlock } from '@woocommerce/blocks-checkout';
+import {
+	registerCheckoutBlock,
+	registerCheckoutFilters,
+} from '@woocommerce/blocks-checkout';
 
 global.IS_REACT_ACT_ENVIRONMENT = true;
 
 let mockCheckboxLabel = '';
 let mockIsDisplayed = true;
 const mockSetElement = jest.fn();
+let mockOrderButtonText = '';
 
 jest.mock( '../style.scss', () => ( {} ) );
 jest.mock( '../agreement-checkbox', () => ( {
@@ -27,7 +31,10 @@ jest.mock( '../use-order-button-label', () => ( {
 } ) );
 jest.mock(
 	'@woocommerce/blocks-checkout',
-	() => ( { registerCheckoutBlock: jest.fn() } ),
+	() => ( {
+		registerCheckoutBlock: jest.fn(),
+		registerCheckoutFilters: jest.fn(),
+	} ),
 	{ virtual: true }
 );
 jest.mock(
@@ -41,6 +48,7 @@ jest.mock(
 					agreement_sentence:
 						'By selecting [order_button], you agree. [order_button]!',
 					agreement_checkbox_label: mockCheckboxLabel,
+					order_button_text: mockOrderButtonText,
 				},
 			} )[ name ],
 	} ),
@@ -134,5 +142,16 @@ describe( 'terms agreement block', () => {
 
 		render( {} );
 		expect( container.innerHTML ).toBe( '' );
+	} );
+
+	it( "puts the merchant's text on the order button, when there is one", () => {
+		const { placeOrderButtonLabel } =
+			registerCheckoutFilters.mock.calls[ 0 ][ 1 ];
+
+		mockOrderButtonText = 'Buy now';
+		expect( placeOrderButtonLabel( 'Place Order' ) ).toBe( 'Buy now' );
+
+		mockOrderButtonText = '';
+		expect( placeOrderButtonLabel( 'Place Order' ) ).toBe( 'Place Order' );
 	} );
 } );
