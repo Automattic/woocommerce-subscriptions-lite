@@ -107,6 +107,11 @@ final class TermsAgreementTexts {
 	 * @param string $text    Text.
 	 */
 	private static function clean( string $text_id, string $text ): string {
-		return self::ORDER_BUTTON_TEXT === $text_id ? sanitize_text_field( $text ) : trim( wp_kses_post( $text ) );
+		if ( self::ORDER_BUTTON_TEXT === $text_id ) {
+			// Not sanitize_text_field(): it removes "%20" from "%20 off" and stores a lone "<" as "&lt;".
+			return wp_specialchars_decode( wp_strip_all_tags( wp_pre_kses_less_than( $text ), true ), ENT_QUOTES );
+		}
+
+		return trim( wp_kses_post( $text ) );
 	}
 }

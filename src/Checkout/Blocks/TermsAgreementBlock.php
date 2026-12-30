@@ -10,6 +10,7 @@ declare( strict_types=1 );
 namespace Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks;
 
 use Automattic\WooCommerce\Blocks\Integrations\IntegrationInterface;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderButtonText;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTextRenderer;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
@@ -18,9 +19,9 @@ use WP_Block_Type_Registry;
 defined( 'ABSPATH' ) || exit;
 
 /**
- * Shows the disclosure and the agreement sentence in the block checkout. WordPress adds the block
- * before "Actions" on pages saved without it (`blockHooks` in block.json); the editor script adds
- * it to a Checkout block added in the editor.
+ * Shows the disclosure and the agreement sentence in the block checkout, and gives the order button
+ * the merchant's text. WordPress adds the block before "Actions" on pages saved without it
+ * (`blockHooks` in block.json); the editor script adds it to a Checkout block added in the editor.
  */
 final class TermsAgreementBlock implements IntegrationInterface {
 
@@ -115,7 +116,8 @@ final class TermsAgreementBlock implements IntegrationInterface {
 	}
 
 	/**
-	 * Texts for both scripts, as safe HTML. `[order_button]` is left for the scripts.
+	 * Texts for the scripts: the first two as safe HTML, with `[order_button]` left for the scripts;
+	 * the order button's as plain text, empty when the button keeps the store's label.
 	 *
 	 * @return array<string, string>
 	 */
@@ -123,6 +125,7 @@ final class TermsAgreementBlock implements IntegrationInterface {
 		return [
 			'disclosure'         => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::DISCLOSURE ),
 			'agreement_sentence' => TermsAgreementTextRenderer::get_html( TermsAgreementTexts::AGREEMENT_SENTENCE ),
+			'order_button_text'  => OrderButtonText::get_merchant_text(),
 		];
 	}
 }

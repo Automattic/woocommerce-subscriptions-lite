@@ -46,10 +46,18 @@ final class TermsAgreementTextsTest extends LiteIntegrationTestCase {
 		$this->assertSame( 'It <strong>renews</strong>.', get_option( self::DISCLOSURE_OPTION ) );
 	}
 
-	public function test_the_order_button_text_is_plain_text(): void {
-		TermsAgreementTexts::set( TermsAgreementTexts::ORDER_BUTTON_TEXT, ' Buy <strong>now</strong> & pay ' );
+	/**
+	 * @testWith [" Buy <strong>now</strong> & pay ", "Buy now & pay"]
+	 *           ["<3 Subscribe & \"pay\"", "<3 Subscribe & \"pay\""]
+	 *           ["%20 off, pay now", "%20 off, pay now"]
+	 *
+	 * @param string $text     Text to save.
+	 * @param string $expected Text on the button.
+	 */
+	public function test_the_order_button_text_is_plain_text( string $text, string $expected ): void {
+		TermsAgreementTexts::set( TermsAgreementTexts::ORDER_BUTTON_TEXT, $text );
 
-		$this->assertSame( 'Buy now & pay', TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT ) );
+		$this->assertSame( $expected, TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT ) );
 	}
 
 	/**

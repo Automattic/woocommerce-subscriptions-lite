@@ -9,7 +9,7 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Checkout;
 
-use Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\Integration;
+use Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks\TermsAgreementBlock;
 use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\Cart\FillsCart;
 use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTestCase;
@@ -19,14 +19,16 @@ use Automattic\WooCommerce\SubscriptionsLite\Tests\Integration\LiteIntegrationTe
  * block checkout gets the text as script data.
  *
  * @covers \Automattic\WooCommerce\SubscriptionsLite\Checkout\OrderButtonText
- * @covers \Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\Integration
+ * @covers \Automattic\WooCommerce\SubscriptionsLite\Checkout\Blocks\TermsAgreementBlock
  */
 final class OrderButtonTextTest extends LiteIntegrationTestCase {
 
-	use FillsCart;
+	use FillsCart {
+		set_up as private set_up_cart;
+	}
 
 	public function set_up(): void {
-		parent::set_up();
+		$this->set_up_cart();
 		// A country plugin's label.
 		add_filter(
 			'woocommerce_order_button_text',
@@ -51,7 +53,7 @@ final class OrderButtonTextTest extends LiteIntegrationTestCase {
 	 * Get the text that the block checkout's script receives.
 	 */
 	private function get_block_text(): string {
-		return ( new Integration() )->get_script_data()['order_button_text'];
+		return ( new TermsAgreementBlock() )->get_script_data()['order_button_text'];
 	}
 
 	public function test_a_subscription_cart_shows_the_merchant_s_text(): void {

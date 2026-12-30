@@ -6,8 +6,7 @@
  * Cart and Checkout blocks (not on every front-end page). The script registers
  * `registerCheckoutFilters` that read {@see StoreApiExtension}'s per-item and
  * cart-level data to append the billing cadence to the price and relabel the
- * order total "Total due today", and one that puts the merchant's text on the
- * order button.
+ * order total "Total due today".
  *
  * @package Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks
  */
@@ -16,11 +15,8 @@ declare( strict_types=1 );
 
 namespace Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks;
 
-use WC_Cart;
 use Automattic\WooCommerce\Blocks\Integrations\IntegrationInterface;
-use Automattic\WooCommerce\SubscriptionsLite\Cart\CartItemPlan;
 use Automattic\WooCommerce\SubscriptionsLite\Package;
-use Automattic\WooCommerce\SubscriptionsLite\TermsAgreement\TermsAgreementTexts;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -101,15 +97,11 @@ final class Integration implements IntegrationInterface {
 	}
 
 	/**
-	 * Data passed to the script: the merchant's text for the order button, empty when the button
-	 * keeps the store's label. The other data rides the Store API extension.
+	 * Data passed to the script (none - all data rides the Store API extension).
 	 *
 	 * @return array<string, mixed>
 	 */
 	public function get_script_data(): array {
-		$cart             = WC()->cart;
-		$has_subscription = $cart instanceof WC_Cart && CartItemPlan::has_item_with_plan( $cart );
-
-		return [ 'order_button_text' => $has_subscription ? TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT ) : '' ];
+		return [];
 	}
 }

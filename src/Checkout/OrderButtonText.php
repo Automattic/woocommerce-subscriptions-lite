@@ -17,8 +17,8 @@ defined( 'ABSPATH' ) || exit;
 
 /**
  * Replaces the button's text when the cart contains a subscription. A payment method with its own
- * text still replaces it in the browser. {@see \Automattic\WooCommerce\SubscriptionsLite\Cart\Blocks\Integration}
- * does the same for the block checkout.
+ * text still replaces it in the browser. {@see Blocks\TermsAgreementBlock} gives the
+ * text to the block checkout.
  */
 final class OrderButtonText {
 
@@ -30,18 +30,26 @@ final class OrderButtonText {
 	}
 
 	/**
-	 * Get the button's text: the merchant's for a cart with a subscription, when there is one.
+	 * Get the button's text: the merchant's, when there is one for this cart.
 	 *
 	 * @param mixed $text Text of the button.
 	 * @return mixed
 	 */
 	public function get_order_button_text( $text ) {
-		$merchant_text = TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT );
-		$cart          = WC()->cart;
-		if ( '' === $merchant_text || ! $cart instanceof WC_Cart || ! CartItemPlan::has_item_with_plan( $cart ) ) {
-			return $text;
+		$merchant_text = self::get_merchant_text();
+
+		return '' === $merchant_text ? $text : $merchant_text;
+	}
+
+	/**
+	 * Get the merchant's text for the current cart; empty when the button keeps the store's label.
+	 */
+	public static function get_merchant_text(): string {
+		$cart = WC()->cart;
+		if ( ! $cart instanceof WC_Cart || ! CartItemPlan::has_item_with_plan( $cart ) ) {
+			return '';
 		}
 
-		return $merchant_text;
+		return TermsAgreementTexts::get( TermsAgreementTexts::ORDER_BUTTON_TEXT );
 	}
 }

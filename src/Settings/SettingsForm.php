@@ -208,7 +208,7 @@ final class SettingsForm {
 						[
 							'id'          => 'terms-agreement-card',
 							'label'       => __( 'Terms agreement', 'woocommerce-subscriptions-lite' ),
-							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links.', 'woocommerce-subscriptions-lite' ),
+							'description' => __( 'The terms shoppers agree to when they buy a subscription. Adjust the wording as the places you sell to require. You can use HTML links, except in the order button text.', 'woocommerce-subscriptions-lite' ),
 							'layout'      => $card,
 							'children'    => TermsAgreementTexts::get_ids(),
 						],
